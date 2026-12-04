@@ -49,8 +49,8 @@ jobs:
            const service=new KaspiService(db);
            for(let i=0;i<20;i++){
             const r=await service.process({command:'check',txn_id:String(700000000000000000n+BigInt(i)),account,sum:'ignored',fio:'untrusted input'});
-            assert.equal(r.result,0);assert.deepEqual(r.fields.field3,{'@name':'fio','#text':fio});
-            assert.deepEqual(r.fields.field1,{'@name':'account','#text':account});
+            assert.equal(r.result,0);assert.deepEqual(r.fields.field1,{'@name':'fio','#text':fio});
+            assert.deepEqual(Object.keys(r.fields).sort(),['field1','field2']);
             assert.equal(r.fields.field2['@name'],'service');
            }
            assert.deepEqual(await db.wallet.findUnique({where:{id:wallet.id}}),wallet);

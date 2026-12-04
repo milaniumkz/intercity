@@ -45,7 +45,7 @@ export class KaspiService {
                 if(!user?.driverProfile||!user.wallet||user.blockedAt)return reply(txnId,1,'Счёт не найден или недоступен');
                 const fio=kaspiDriverFio(user.name);
                 if(!fio)return reply(txnId,1,'Для пополнения Kaspi необходимо полное ФИО водителя');
-                return reply(txnId,0,'Счёт доступен для пополнения',{fields:{field1:{'@name':'account','#text':account},field2:{'@name':'service','#text':'InterCity — баланс водителя'},field3:{'@name':'fio','#text':fio}}});
+                return reply(txnId,0,'Счёт доступен для пополнения',{fields:{field1:{'@name':'fio','#text':fio},field2:{'@name':'service','#text':'InterCity — баланс водителя'}}});
             }catch(_){return reply(txnId,5,'Временная ошибка провайдера');}
         }
         const cents=kaspiAmount(scalar(query.sum)),txnDate=scalar(query.txn_date);

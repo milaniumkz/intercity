@@ -10,7 +10,7 @@ test('Kaspi validates money and dates without losing 18-digit transaction IDs',a
  assert(kaspiDate('20261112123456'));assert(!kaspiDate('20260230120000'));assert(!kaspiDate('20261112240000'));
  const svc=new KaspiService({user:{findUnique:async()=>({name:'Иванов Иван Иванович',driverProfile:{},wallet:{}})}});
  const r=await svc.process({command:'check',txn_id:'999999999999999999',account:'70000000001',sum:'fictional'});
- assert.equal(r.result,0);assert.deepEqual(r.fields.field3,{'@name':'fio','#text':'Иванов Иван Иванович'});assert.equal(r.txn_id,'999999999999999999');
+ assert.equal(r.result,0);assert.deepEqual(r.fields.field1,{'@name':'fio','#text':'Иванов Иван Иванович'});assert.equal(r.txn_id,'999999999999999999');
  assert.equal((await svc.process({command:['check'],txn_id:'1',account:'70000000001'})).result,5);
 });
 test('Kaspi rejects untrusted IP and ignores forged forwarded headers',async()=>{
@@ -37,7 +37,7 @@ test('Kaspi requires complete FIO, preserves Kazakh letters and never substitute
   assert.equal(r.result,1);assert.match(r.comment,/ФИО/);assert.equal(r.fields,undefined);
  }
  const service=new KaspiService({user:{findUnique:async()=>({name:'Тестов Тест Тестович',driverProfile:{},wallet:{}})}});
- for(let i=0;i<20;i++){const r=await service.process({command:'check',txn_id:String(i+1),account:'70000000001'});assert.equal(r.fields.field3['@name'],'fio');assert.equal(r.fields.field3['#text'],'Тестов Тест Тестович');}
+ for(let i=0;i<20;i++){const r=await service.process({command:'check',txn_id:String(i+1),account:'70000000001'});assert.equal(r.fields.field1['@name'],'fio');assert.equal(r.fields.field1['#text'],'Тестов Тест Тестович');}
 });
 
 const database=process.env.DISPATCH_TEST_DATABASE_URL||process.env.TARIFF_TEST_DATABASE_URL;
@@ -48,7 +48,7 @@ test('Kaspi credits once under concurrent retries, preserves bank date and rolls
   user=await p.user.create({data:{phone:'+700'+String(Date.now()).slice(-8),name:'Тестов Тест Тестович',password:'not-a-login-hash',refCode:key,refLink:'',role:'DRIVER',wallet:{create:{money:10,moneyRub:55}},driverProfile:{create:{status:'PENDING'}}},include:{wallet:true}});
   const service=new KaspiService(p);
   const before=(await p.wallet.findUnique({where:{id:user.wallet.id}})).money;
-  for(let i=0;i<20;i++){const check=await service.process({command:'check',txn_id:String(800+i),account:user.phone.slice(1)});assert.equal(check.result,0);assert.equal(check.fields.field3['#text'],'Тестов Тест Тестович');}
+  for(let i=0;i<20;i++){const check=await service.process({command:'check',txn_id:String(800+i),account:user.phone.slice(1)});assert.equal(check.result,0);assert.equal(check.fields.field1['#text'],'Тестов Тест Тестович');}
   assert.equal((await p.wallet.findUnique({where:{id:user.wallet.id}})).money,before);
   assert.equal(await p.topupRequest.count({where:{walletId:user.wallet.id}}),0);
   await p.user.update({where:{id:user.id},data:{name:'Тест'}});
