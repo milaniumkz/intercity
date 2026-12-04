@@ -11,7 +11,7 @@ jobs:
   verify:
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.head_sha == '0c796cc3e31b0a2079205321215d5abdd684bc21' && github.event.workflow_run.conclusion == 'success')
+      (github.event.workflow_run.head_sha == '19d212914feaa8a9068ed75a2a5e9bb5ace1d773' && github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment: production
@@ -40,7 +40,7 @@ jobs:
           const {KaspiService}=require('./dist/src/wallet/kaspi.service');
           const db=new PrismaClient();
           (async()=>{
-           assert.equal(process.env.RELEASE_SHA,'0c796cc3e31b0a2079205321215d5abdd684bc21');
+           assert.equal(process.env.RELEASE_SHA,'19d212914feaa8a9068ed75a2a5e9bb5ace1d773');
            const users=await db.user.findMany({where:{phone:{not:{startsWith:'erased:'}}},select:{id:true,phone:true,name:true,role:true,blockedAt:true,driverProfile:{select:{status:true}}}});
            const user=users.find(u=>createHash('sha256').update('kaspi-certification-20261127:'+u.phone.replace(/\D/g,'')).digest('hex')==='010976e515b5e8a13664e1d96b561c6e22c6b1037a6ad654a423b581cc4e7a7f');
            assert(user);assert.equal(user.role,'DRIVER');assert(user.driverProfile);assert.equal(user.blockedAt,null);
