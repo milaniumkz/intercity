@@ -113,7 +113,10 @@ class _DriverVerificationPageState extends State<DriverVerificationPage>
   }
 
   Future<void> _refreshApproval() async {
-    if (!mounted || _checkingApproval || _loading || _docUploadingType != null) {
+    if (!mounted ||
+        _checkingApproval ||
+        _loading ||
+        _docUploadingType != null) {
       return;
     }
     _checkingApproval = true;
@@ -1762,34 +1765,14 @@ class _DriverVerificationPageState extends State<DriverVerificationPage>
             ),
           ),
           const SizedBox(height: 12),
-          _docRow(
-            theme,
-            Icons.person_pin_rounded,
-            'Селфи',
-            'Загружено',
-            true,
-          ),
-          _docRow(
-            theme,
-            Icons.badge_rounded,
-            'Удостоверение личности / паспорт',
-            'Загружен',
-            true,
-          ),
-          _docRow(
-            theme,
-            Icons.drive_eta_rounded,
-            'Водительское удостоверение РК',
-            'Загружен',
-            true,
-          ),
-          _docRow(
-            theme,
-            Icons.directions_car_rounded,
-            'Техпаспорт автомобиля',
-            'На проверке',
-            true,
-          ),
+          for (final (type, icon, label) in _docTypes)
+            _docRow(
+              theme,
+              icon,
+              label,
+              _uploadedDocTypes.contains(type) ? 'Загружено' : 'Не загружено',
+              _uploadedDocTypes.contains(type),
+            ),
           const SizedBox(height: 4),
           Text(
             'Проверка занимает до 24 часов. После подтверждения водитель получает больше доступных заказов.',

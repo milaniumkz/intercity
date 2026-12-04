@@ -328,11 +328,12 @@ class _DriverHomePageState extends State<DriverHomePage>
       final res = await _api.get('/driver/profile');
       final profile = Map<String, dynamic>.from(res.data as Map);
       unawaited(_notifyDailyBonus(profile));
-      if (metricsOnly) {
+      final status = profile['status']?.toString();
+      if (metricsOnly && _hasResolvedDriverProfile && status == _driverStatus) {
         if (mounted) setState(() => _driverProfile = profile);
         return;
       }
-      if (isApprovedDriverStatus(profile['status']?.toString())) {
+      if (isApprovedDriverStatus(status)) {
         unawaited(AppModeManager.rememberDriverMode());
       }
       final online = profile['online'] is Map
@@ -342,7 +343,7 @@ class _DriverHomePageState extends State<DriverHomePage>
       setState(() {
         _driverProfile = profile;
         _hasResolvedDriverProfile = true;
-        _driverStatus = profile['status']?.toString();
+        _driverStatus = status;
         _isOnline = (online?['isOnline'] ?? false) == true;
         _acceptIntercity = (profile['acceptIntercity'] ?? true) == true;
         if (!_acceptIntercity) _myIntercityTrips = const [];
@@ -385,7 +386,7 @@ class _DriverHomePageState extends State<DriverHomePage>
       }
       unawaited(_connectDriverRealtime());
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || metricsOnly) return;
       setState(() {
         _hasResolvedDriverProfile = true;
         _driverStatus = null;

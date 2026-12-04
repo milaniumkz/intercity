@@ -57,13 +57,14 @@ export class DriverService {
         });
 
         if (existingProfile) {
+            const preserveApproval = ['ACTIVE', 'APPROVED'].includes(existingProfile.status) &&
+                existingProfile.carModel === dto.carModel && existingProfile.carNumber === dto.carNumber;
             return this.prisma.driverProfile.update({
                 where: { userId },
                 data: {
                     carModel: dto.carModel,
                     carNumber: dto.carNumber,
-                    status: 'PENDING',
-                    rejectionReason: null,
+                    ...(preserveApproval ? {} : { status: 'PENDING', rejectionReason: null }),
                     ...this.driverAcceptModesData(dto),
                 },
             });
