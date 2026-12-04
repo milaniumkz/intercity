@@ -230,7 +230,7 @@ class _DriverWalletPageState extends State<DriverWalletPage>
     }
   }
 
-  Future<bool> _askTopupAmount({bool vtb = false, bool kaspi = false}) async {
+  Future<bool> _askTopupAmount({bool vtb = false}) async {
     _topupCtrl.clear();
     final form = GlobalKey<FormState>();
     return await showDialog<bool>(
@@ -249,7 +249,7 @@ class _DriverWalletPageState extends State<DriverWalletPage>
                                 labelText: 'Сумма пополнения',
                                 suffixText: _currencySymbol,
                                 helperText:
-                                    kaspi ? 'Эту сумму нужно также указать в Kaspi' : vtb ? 'Тестовая операция не пополняет настоящий баланс' : 'Укажите сумму, которую хотите внести'),
+                                    vtb ? 'Тестовая операция не пополняет настоящий баланс' : 'Укажите сумму, которую хотите внести'),
                             validator: (value) {
                               final amount = double.tryParse(
                                   (value ?? '').replaceAll(',', '.'));
@@ -302,7 +302,7 @@ class _DriverWalletPageState extends State<DriverWalletPage>
                       leading: const Icon(Icons.account_balance_wallet),
                       title: const Text('Kaspi'),
                       subtitle: Text(_currency == 'KZT'
-                          ? 'Пополнение через Kaspi.kz'
+                          ? 'Укажите сумму и подтвердите оплату в Kaspi.kz'
                           : 'Доступно для баланса в тенге'))),
               TextButton(
                   onPressed: () => Navigator.pop(ctx),
@@ -322,7 +322,6 @@ class _DriverWalletPageState extends State<DriverWalletPage>
     final account = (data['account'] ?? '').toString();
     final url = (data['paymentUrl'] ?? '').toString();
     if (url.isNotEmpty) {
-      if (!await _askTopupAmount(kaspi: true) || !mounted) return;
       final opener = widget.paymentOpener;
       final opened = opener != null
           ? await opener(context, url)
