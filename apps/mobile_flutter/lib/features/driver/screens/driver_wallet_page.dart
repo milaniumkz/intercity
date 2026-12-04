@@ -310,6 +310,13 @@ class _DriverWalletPageState extends State<DriverWalletPage>
             ],
           ));
 
+  Future<bool> _openKaspi(String url) {
+    final opener = widget.paymentOpener;
+    if (opener != null) return opener(context, url);
+    return launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication,
+        webOnlyWindowName: '_self');
+  }
+
   Future<void> _showKaspiTopup() async {
     final res = await _api.get('/wallet/kaspi/instructions');
     if (!mounted) return;
@@ -322,11 +329,7 @@ class _DriverWalletPageState extends State<DriverWalletPage>
     final account = (data['account'] ?? '').toString();
     final url = (data['paymentUrl'] ?? '').toString();
     if (url.isNotEmpty) {
-      final opener = widget.paymentOpener;
-      final opened = opener != null
-          ? await opener(context, url)
-          : await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication,
-              webOnlyWindowName: '_self');
+      final opened = await _openKaspi(url);
       if (mounted) {
         if (opened) {
           await _load();
