@@ -37,14 +37,19 @@ jobs:
             const p=await db.driverProfile.findUniqueOrThrow({where:{userId:user.id}});
             const { IdentityService } = require('./dist/src/identity/identity.service');
             const identity = new IdentityService(db);
-            const [documentsRequired, identityRequired, vehicle] = await Promise.all([
+            const [documentsRequired, identityRequired, bio, vehicle] = await Promise.all([
               identity.driverDocumentsRequired(user.id),
               identity.needsVerification(user.id, 'DRIVER'),
+              db.biometricProfile.findUnique({where:{userId:user.id},select:{driverConsent:true,driverDocumentHash:true,vehicleDocumentHash:true,vehicleData:true}}),
               db.vehicle.findFirst({where:{driverId:p.id,isActive:true},select:{verificationStatus:true},orderBy:{updatedAt:'desc'}}),
             ]);
             console.log('PROFILE_RESULT', JSON.stringify({
               status:p.status, blocked:!!user.blockedAt, hasRejectionReason:!!p.rejectionReason,
               documentsRequired, identityRequired, vehicleStatus:vehicle?.verificationStatus ?? null,
+              driverConsent:!!bio?.driverConsent, driverDocumentVerified:!!bio?.driverDocumentHash,
+              vehicleDocumentVerified:!!bio?.vehicleDocumentHash,
+              documents:Object.fromEntries(['passportUrl','driverLicenseUrl','techPassportFrontUrl','techPassportBackUrl']
+                .map(key => [key, p[key] ? (p[key].startsWith('/api/driver/docs/files/') ? 'PROTECTED' : 'LEGACY') : 'MISSING'])),
             }));
           })().catch(()=>{process.exitCode=1}).finally(()=>db.$disconnect());
           JS
