@@ -37,7 +37,7 @@ test('Kaspi requires complete FIO, preserves Kazakh letters and never substitute
   assert.equal(r.result,1);assert.match(r.comment,/ФИО/);assert.equal(r.fields,undefined);
  }
  const service=new KaspiService({user:{findUnique:async()=>({name:'Тестов Тест Тестович',driverProfile:{},wallet:{}})}});
- for(let i=0;i<20;i++){const r=await service.process({command:'check',txn_id:String(i+1),account:'70000000001'});assert.equal(r.fields.field1['@name'],'fio');assert.equal(r.fields.field1['#text'],'Тестов Тест Тестович');}
+ for(let i=0;i<20;i++){const r=await service.process({command:'check',txn_id:String(i+1),account:new URLSearchParams('account='+['','+','%2B'][i%3]+'70000000001').get('account')});assert.equal(r.fields.field1['@name'],'fio');assert.equal(r.fields.field1['#text'],'Тестов Тест Тестович');}
 });
 
 const database=process.env.DISPATCH_TEST_DATABASE_URL||process.env.TARIFF_TEST_DATABASE_URL;
@@ -56,7 +56,7 @@ test('Kaspi credits once under concurrent retries, preserves bank date and rolls
   assert.equal(incomplete.result,1);assert.equal((await p.wallet.findUnique({where:{id:user.wallet.id}})).money,before);
   await p.user.update({where:{id:user.id},data:{name:'Тестов Тест Тестович'}});
   const q={command:'pay',txn_id:String(Date.now())+'111',account:user.phone.slice(1),sum:'123.45',txn_date:'20261112120001'};
-  const results=await Promise.all(Array.from({length:12},()=>service.process(q)));
+  const results=await Promise.all(Array.from({length:12},(_,i)=>service.process({...q,account:new URLSearchParams('account='+['','+','%2B'][i%3]+q.account).get('account')})));
   for(const r of results){assert.equal(r.result,0);assert.equal(r.prv_txn_id,results[0].prv_txn_id);assert.match(r.prv_txn_id,/^\d{1,20}$/);assert.equal(r.sum,'123.45');}
   let wallet=await p.wallet.findUnique({where:{id:user.wallet.id}});assert.equal(wallet.money,133.45);assert.equal(wallet.moneyRub,55);
   const ledger=await p.walletTransaction.findMany({where:{walletId:wallet.id}});assert.equal(ledger.length,1);assert.equal(JSON.parse(ledger[0].note).txn_date,q.txn_date);assert.equal(ledger[0].createdAt.toISOString(),'2026-11-12T07:00:01.000Z');assert(JSON.parse(ledger[0].note).received_at);

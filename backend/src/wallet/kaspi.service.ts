@@ -38,7 +38,7 @@ export class KaspiService {
             message:paymentUrl ? 'Откройте Kaspi.kz, проверьте услугу InterCity и укажите номер счёта. После оплаты обновите баланс.' : 'Оплата Kaspi находится на подключении у банка. После появления услуги InterCity в Kaspi.kz → Платежи укажите этот номер счёта. До подключения используйте онлайн-оплату картой.'};
     }
     async process(query:Record<string,unknown>) {
-        const txnId=scalar(query.txn_id),command=scalar(query.command),account=scalar(query.account);
+        const txnId=scalar(query.txn_id),command=scalar(query.command),account=scalar(query.account).replace(/^[+ ](?=7[0-9]{10}$)/, ''); // Query decoding turns a literal + into one ASCII space.
         if(!/^\d{1,18}$/.test(txnId)||!/^7\d{10}$/.test(account)||!['check','pay'].includes(command))return reply(txnId,5,'Некорректные параметры');
         if(command==='check') {
             try {const user=await this.prisma.user.findUnique({where:{phone:'+'+account},include:{driverProfile:true,wallet:true}});

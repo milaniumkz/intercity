@@ -11,7 +11,7 @@ jobs:
   verify:
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.head_sha == '19d212914feaa8a9068ed75a2a5e9bb5ace1d773' && github.event.workflow_run.conclusion == 'success')
+      (github.event.workflow_run.head_commit.message == 'Kaspi: принимать account с плюсом и без него' && github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment: production
@@ -33,14 +33,14 @@ jobs:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
         run: |
-          ssh "$VPS_USER@$VPS_HOST" bash -s <<'REMOTE'
+          ssh "$VPS_USER@$VPS_HOST" bash -s -- "${{ github.event.workflow_run.head_sha || github.sha }}" <<'REMOTE'
           set -euo pipefail
-          docker exec -i intercity-backend node <<'JS'
+          docker exec -e EXPECTED_SHA="$1" -i intercity-backend node <<'JS'
           const assert=require('node:assert/strict'),{createHash}=require('node:crypto'),{PrismaClient}=require('@prisma/client');
           const {KaspiService}=require('./dist/src/wallet/kaspi.service');
           const db=new PrismaClient();
           (async()=>{
-           assert.equal(process.env.RELEASE_SHA,'19d212914feaa8a9068ed75a2a5e9bb5ace1d773');
+           assert.equal(process.env.RELEASE_SHA,process.env.EXPECTED_SHA);
            const users=await db.user.findMany({where:{phone:{not:{startsWith:'erased:'}}},select:{id:true,phone:true,name:true,role:true,blockedAt:true,driverProfile:{select:{status:true}}}});
            const user=users.find(u=>createHash('sha256').update('kaspi-certification-20261127:'+u.phone.replace(/\D/g,'')).digest('hex')==='010976e515b5e8a13664e1d96b561c6e22c6b1037a6ad654a423b581cc4e7a7f');
            assert(user);assert.equal(user.role,'DRIVER');assert(user.driverProfile);assert.equal(user.blockedAt,null);
@@ -48,7 +48,7 @@ jobs:
            const wallet=await db.wallet.findUniqueOrThrow({where:{userId:user.id}}),topups=await db.topupRequest.count({where:{walletId:wallet.id}}),history=await db.walletTransaction.count({where:{walletId:wallet.id}});
            const service=new KaspiService(db);
            for(let i=0;i<20;i++){
-            const r=await service.process({command:'check',txn_id:String(700000000000000000n+BigInt(i)),account,sum:'ignored',fio:'untrusted input'});
+            const r=await service.process({command:'check',txn_id:String(700000000000000000n+BigInt(i)),account:new URLSearchParams('account='+['','+','%2B'][i%3]+account).get('account'),sum:'ignored',fio:'untrusted input'});
             assert.equal(r.result,0);assert.deepEqual(r.fields.field1,{'@name':'fio','#text':fio});
             assert.deepEqual(Object.keys(r.fields).sort(),['field1','field2']);
             assert.equal(r.fields.field2['@name'],'service');
