@@ -1,0 +1,46 @@
+name: Audit Kaspi receipt
+on:
+  push:
+    paths: ['.github/workflows/kaspi_receipt_audit.yml']
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: production
+    steps:
+      - name: Configure SSH
+        env:
+          VPS_SSH_PRIVATE_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+          eval "$(ssh-agent -s)"
+          ssh-add - <<< "$VPS_SSH_PRIVATE_KEY"
+          echo "SSH_AUTH_SOCK=$SSH_AUTH_SOCK" >> "$GITHUB_ENV"
+      - name: Verify receipt in read-only transaction
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          ssh "$VPS_USER@$VPS_HOST" docker exec -i intercity-backend node <<'JS'
+          const {PrismaClient}=require('@prisma/client'),{createHash}=require('crypto'),assert=require('assert/strict');
+          const db=new PrismaClient();
+          db.$transaction(async tx=>{
+            await tx.$executeRawUnsafe('SET TRANSACTION READ ONLY');
+            const key='kaspi:234593894081';
+            const t=await tx.topupRequest.findUniqueOrThrow({where:{externalOrderId:key},include:{wallet:{include:{user:true}}}});
+            assert(t.status==='APPROVED' && t.currency==='KZT' && t.provider==='KASPI' && Number(t.amount)===1);
+            assert(createHash('sha256').update('kaspi-certification-20261127:'+t.wallet.user.phone.replace(/\D/g,'')).digest('hex')==='010976e515b5e8a13664e1d96b561c6e22c6b1037a6ad654a423b581cc4e7a7f');
+            const entries=await tx.walletTransaction.findMany({where:{OR:[{topupRequestId:t.id},{idempotencyKey:key}]}});
+            assert(entries.length===1);
+            const e=entries[0];
+            assert(e.walletId===t.walletId && e.topupRequestId===t.id && e.idempotencyKey===key && e.type==='TOPUP_KASPI' && e.direction==='CREDIT' && e.currency==='KZT' && e.balanceSource==='MONEY' && Number(e.amount)===1);
+            console.log('VERIFIED_SINGLE_DRIVER_CREDIT_1_KZT');
+          },{isolationLevel:'RepeatableRead'}).catch(()=>{process.exitCode=1}).finally(()=>db.$disconnect());
+          JS
