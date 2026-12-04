@@ -1,0 +1,39 @@
+name: Driver profile diagnostic
+on:
+  push:
+    paths: ['.github/workflows/driver_profile_diagnostic.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: production
+    steps:
+      - name: Configure SSH
+        env:
+          VPS_SSH_PRIVATE_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+          eval "$(ssh-agent -s)"
+          ssh-add - <<< "$VPS_SSH_PRIVATE_KEY"
+          echo "SSH_AUTH_SOCK=$SSH_AUTH_SOCK" >> "$GITHUB_ENV"
+      - name: Read profile status and document presence
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          ssh "$VPS_USER@$VPS_HOST" docker exec -i intercity-backend node <<'JS'
+          const {PrismaClient}=require('@prisma/client'),{createHash}=require('crypto'), db=new PrismaClient();
+          (async()=>{
+            const users=await db.user.findMany({where:{role:'DRIVER'},select:{id:true,phone:true}});
+            const user=users.find(u=>createHash('sha256').update('kaspi-certification-20261127:'+u.phone.replace(/\D/g,'')).digest('hex')==='010976e515b5e8a13664e1d96b561c6e22c6b1037a6ad654a423b581cc4e7a7f');
+            if(!user)throw Error('account missing');
+            const p=await db.driverProfile.findUniqueOrThrow({where:{userId:user.id}});
+            console.log('PROFILE_RESULT',JSON.stringify({status:p.status,hasRejectionReason:!!p.rejectionReason,missing:['selfieUrl','techPassportFrontUrl','techPassportBackUrl','driverLicenseUrl','passportUrl','carModel','carNumber'].filter(k=>!p[k])}));
+          })().catch(()=>{process.exitCode=1}).finally(()=>db.$disconnect());
+          JS
