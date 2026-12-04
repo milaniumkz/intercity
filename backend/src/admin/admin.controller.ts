@@ -221,7 +221,7 @@ export class AdminController {
     }
 
     private requiredReason(reasonRaw?: string): string {
-        const reason = (reasonRaw ?? '').trim();
+        const reason = typeof reasonRaw === 'string' ? reasonRaw.trim() : '';
         if (!reason) {
             throw new BadRequestException('Reason is required for this action');
         }
@@ -260,6 +260,19 @@ export class AdminController {
             `DriverProfile:${id}`,
             { reason },
             () => this.adminService.rejectDriver(id, reason),
+        );
+    }
+
+    @Post('drivers/:id/return-to-review')
+    async returnDriverToReview(@Request() req, @Param('id') id: string, @Body() body?: { reason?: string }) {
+        await this.ensurePermission(req, 'drivers.manage');
+        const reason = this.requiredReason(body?.reason);
+        return this.runTracked(
+            req,
+            'driver.returnToReview',
+            `DriverProfile:${id}`,
+            { reason },
+            () => this.adminService.returnDriverToReview(id),
         );
     }
 

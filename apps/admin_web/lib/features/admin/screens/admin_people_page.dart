@@ -662,6 +662,35 @@ class _AdminPersonPageState extends State<AdminPersonPage> {
     }
   }
 
+  Future<void> _changeDriverStatus(Map driver) async {
+    final current =
+        driver['status'] == 'APPROVED' ? 'ACTIVE' : driver['status'];
+    const actions = {
+      'ACTIVE': ('Одобрить', 'approve'),
+      'PENDING': ('Вернуть на проверку', 'return-to-review'),
+      'REJECTED': ('Отклонить', 'reject'),
+    };
+    final status = await showDialog<String>(
+      context: context,
+      builder: (dialog) => SimpleDialog(
+        title: const Text('Изменить статус водителя'),
+        children: [
+          for (final entry in actions.entries)
+            if (entry.key != current)
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(dialog, entry.key),
+                child: Text(entry.value.$1),
+              ),
+        ],
+      ),
+    );
+    if (status == null || !mounted) return;
+    final (label, action) = actions[status]!;
+    final reason = await recordReason(context, '$label?');
+    if (reason == null || !mounted) return;
+    await _action('/admin/drivers/${driver['id']}/$action', {'reason': reason});
+  }
+
   Future<void> _block() async {
     final blocked = _data!['user']['blockedAt'] != null;
     final reason = await recordReason(
@@ -838,35 +867,12 @@ class _AdminPersonPageState extends State<AdminPersonPage> {
                         label: Text(entry.key))
                 ]),
                 const SizedBox(height: 12),
-                if (d['status'] == 'PENDING')
-                  Wrap(spacing: 8, children: [
-                    FilledButton(
-                        onPressed: _busy
-                            ? null
-                            : () async {
-                                final reason = await recordReason(
-                                    context, 'Одобрить водителя?');
-                                if (reason != null) {
-                                  await _action(
-                                      '/admin/drivers/${d['id']}/approve',
-                                      {'reason': reason});
-                                }
-                              },
-                        child: const Text('Одобрить')),
-                    OutlinedButton(
-                        onPressed: _busy
-                            ? null
-                            : () async {
-                                final reason = await recordReason(
-                                    context, 'Отклонить анкету?');
-                                if (reason != null) {
-                                  await _action(
-                                      '/admin/drivers/${d['id']}/reject',
-                                      {'reason': reason});
-                                }
-                              },
-                        child: const Text('Отклонить'))
-                  ])
+                if (_data!['permissions']['manageDrivers'] == true)
+                  OutlinedButton.icon(
+                    onPressed: _busy ? null : () => _changeDriverStatus(d),
+                    icon: const Icon(Icons.fact_check_outlined),
+                    label: const Text('Изменить статус'),
+                  )
               ]),
           ]
         ]));

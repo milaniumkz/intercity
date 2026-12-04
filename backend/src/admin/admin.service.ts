@@ -136,21 +136,45 @@ export class AdminService {
             await tx.$executeRaw`SELECT id FROM "User" WHERE id=${profile.userId} FOR UPDATE`;
             await this.identityDocuments?.assertVerified(profile.userId,tx);
             await tx.driverProfile.update({where:{id:driverId},data:{status:'ACTIVE',rejectionReason:null}});
-            await tx.driverServiceStats.update({where:{driverId},data:{serviceStartAt:new Date()}});
+            await tx.driverServiceStats.upsert({
+                where: { driverId },
+                update: {},
+                create: { driverId },
+            });
+            await tx.driverServiceStats.updateMany({
+                where: { driverId, serviceStartAt: null },
+                data: { serviceStartAt: new Date() },
+            });
         });
 
         return { success: true };
     }
 
     async rejectDriver(driverId: string, reason?: string) {
+        return this.setDriverReviewStatus(driverId, 'REJECTED', reason);
+    }
+
+    async returnDriverToReview(driverId: string) {
+        return this.setDriverReviewStatus(driverId, 'PENDING');
+    }
+
+    private async setDriverReviewStatus(driverId: string, status: 'PENDING' | 'REJECTED', reason?: string) {
         const profile = await this.prisma.driverProfile.findUnique({
             where: { id: driverId },
+            select: { userId: true },
         });
         if (!profile) throw new NotFoundException('Driver not found');
 
-        return this.prisma.driverProfile.update({
-            where: { id: driverId },
-            data: { status: 'REJECTED', rejectionReason: reason || null },
+        return this.prisma.$transaction(async tx => {
+            await tx.$executeRaw`SELECT id FROM "User" WHERE id=${profile.userId} FOR UPDATE`;
+            await tx.driverOnline.updateMany({
+                where: { driverId, isOnline: true },
+                data: { isOnline: false },
+            });
+            return tx.driverProfile.update({
+                where: { id: driverId },
+                data: { status, rejectionReason: reason || null },
+            });
         });
     }
 
