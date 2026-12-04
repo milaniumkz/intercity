@@ -31,11 +31,12 @@ export class KaspiService {
         if (!user?.driverProfile || user.blockedAt) return {available:false,message:'Пополнение Kaspi доступно водителям с действующим счётом.'};
         const fio=kaspiDriverFio(user.name);
         if(!fio)return {available:false,account:user.phone.replace(/\D/g,''),currency:'KZT',fioRequired:true,message:'Для пополнения через Kaspi укажите полное ФИО: фамилию, имя и отчество. Обратитесь в поддержку для обновления карточки водителя.'};
-        const setting=await this.prisma.appSettings.findUnique({where:{key:'kaspiPaymentUrl'}});
-        let paymentUrl:string|null=null;
-        try {const url=new URL(setting?.value||'');if(url.protocol==='https:' && ['kaspi.kz','pay.kaspi.kz'].includes(url.hostname) && !url.username && !url.password) paymentUrl=url.toString();}catch(_){}
-        return {available:true,account:user.phone.replace(/\D/g,''),fio,currency:'KZT',paymentUrl,bankConnectionReady:!!paymentUrl,
-            message:paymentUrl ? 'Откройте Kaspi.kz, проверьте услугу InterCity и укажите номер счёта. После оплаты обновите баланс.' : 'Оплата Kaspi находится на подключении у банка. После появления услуги InterCity в Kaspi.kz → Платежи укажите этот номер счёта. До подключения используйте онлайн-оплату картой.'};
+        const account=user.phone.replace(/\D/g,'');
+        if (!/^7\d{10}$/.test(account)) return {available:false,message:'Проверьте номер телефона в профиле водителя.'};
+        const url=new URL('https://kaspi.kz/pay/InterCity');
+        url.searchParams.set('22134', account.slice(1));
+        return {available:true,account,fio,currency:'KZT',paymentUrl:url.href,bankConnectionReady:true,
+            message:'Проверьте номер и сумму на странице Kaspi перед оплатой.'};
     }
     async process(query:Record<string,unknown>) {
         const txnId=scalar(query.txn_id),command=scalar(query.command),account=scalar(query.account).replace(/^[+ ](?=7[0-9]{10}$)/, ''); // Query decoding turns a literal + into one ASCII space.
