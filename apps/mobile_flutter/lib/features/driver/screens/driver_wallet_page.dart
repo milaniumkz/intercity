@@ -1,6 +1,7 @@
 import '../../../core/services/vtb_sandbox_checkout.dart';
 import 'dart:async';
 import 'package:go_router/go_router.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'package:flutter/material.dart';
 import 'package:intercity_shared/intercity_shared.dart';
@@ -229,7 +230,7 @@ class _DriverWalletPageState extends State<DriverWalletPage>
     }
   }
 
-  Future<bool> _askTopupAmount({bool vtb = false}) async {
+  Future<bool> _askTopupAmount({bool vtb = false, bool kaspi = false}) async {
     _topupCtrl.clear();
     final form = GlobalKey<FormState>();
     return await showDialog<bool>(
@@ -248,7 +249,7 @@ class _DriverWalletPageState extends State<DriverWalletPage>
                                 labelText: 'Сумма пополнения',
                                 suffixText: _currencySymbol,
                                 helperText:
-                                    vtb ? 'Тестовая операция не пополняет настоящий баланс' : 'Укажите сумму, которую хотите внести'),
+                                    kaspi ? 'Эту сумму нужно также указать в Kaspi' : vtb ? 'Тестовая операция не пополняет настоящий баланс' : 'Укажите сумму, которую хотите внести'),
                             validator: (value) {
                               final amount = double.tryParse(
                                   (value ?? '').replaceAll(',', '.'));
@@ -320,6 +321,22 @@ class _DriverWalletPageState extends State<DriverWalletPage>
     }
     final account = (data['account'] ?? '').toString();
     final url = (data['paymentUrl'] ?? '').toString();
+    if (url.isNotEmpty) {
+      if (!await _askTopupAmount(kaspi: true) || !mounted) return;
+      final opener = widget.paymentOpener;
+      final opened = opener != null
+          ? await opener(context, url)
+          : await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication,
+              webOnlyWindowName: '_self');
+      if (mounted) {
+        if (opened) {
+          await _load();
+        } else {
+          setState(() => _message = 'Не удалось открыть Kaspi. Попробуйте ещё раз.');
+        }
+      }
+      return;
+    }
     await showDialog<void>(
         context: context,
         builder: (ctx) => AlertDialog(
@@ -352,15 +369,6 @@ class _DriverWalletPageState extends State<DriverWalletPage>
                 TextButton(
                     onPressed: () => Navigator.pop(ctx),
                     child: const Text('Закрыть')),
-                if (url.isNotEmpty)
-                  FilledButton(
-                      onPressed: () async {
-                        Navigator.pop(ctx);
-                        await (widget.paymentOpener ?? showPaymentModal)(
-                            context, url);
-                        if (mounted) await _load();
-                      },
-                      child: const Text('Открыть Kaspi')),
                 TextButton(
                     onPressed: () async {
                       Navigator.pop(ctx);
