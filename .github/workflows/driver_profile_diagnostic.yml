@@ -23,33 +23,66 @@ jobs:
           eval "$(ssh-agent -s)"
           ssh-add - <<< "$VPS_SSH_PRIVATE_KEY"
           echo "SSH_AUTH_SOCK=$SSH_AUTH_SOCK" >> "$GITHUB_ENV"
-      - name: Read profile status and document presence
+      - name: Run existing document checks and approve only after verification
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
         run: |
-          ssh "$VPS_USER@$VPS_HOST" docker exec -i intercity-backend node <<'JS'
-          const {PrismaClient}=require('@prisma/client'),{createHash}=require('crypto'), db=new PrismaClient();
-          (async()=>{
-            const users=await db.user.findMany({where:{driverProfile:{isNot:null}},select:{id:true,phone:true,blockedAt:true}});
-            const user=users.find(u=>createHash('sha256').update('kaspi-certification-20261127:'+u.phone.replace(/\D/g,'')).digest('hex')==='010976e515b5e8a13664e1d96b561c6e22c6b1037a6ad654a423b581cc4e7a7f');
-            if(!user)throw Error('account missing');
-            const p=await db.driverProfile.findUniqueOrThrow({where:{userId:user.id}});
-            const { IdentityService } = require('./dist/src/identity/identity.service');
-            const identity = new IdentityService(db);
-            const [documentsRequired, identityRequired, bio, vehicle] = await Promise.all([
-              identity.driverDocumentsRequired(user.id),
-              identity.needsVerification(user.id, 'DRIVER'),
-              db.biometricProfile.findUnique({where:{userId:user.id},select:{driverConsent:true,driverDocumentHash:true,vehicleDocumentHash:true,vehicleData:true}}),
-              db.vehicle.findFirst({where:{driverId:p.id,isActive:true},select:{verificationStatus:true},orderBy:{updatedAt:'desc'}}),
-            ]);
-            console.log('PROFILE_RESULT', JSON.stringify({
-              status:p.status, blocked:!!user.blockedAt, hasRejectionReason:!!p.rejectionReason,
-              documentsRequired, identityRequired, vehicleStatus:vehicle?.verificationStatus ?? null,
-              driverConsent:!!bio?.driverConsent, driverDocumentVerified:!!bio?.driverDocumentHash,
-              vehicleDocumentVerified:!!bio?.vehicleDocumentHash,
-              documents:Object.fromEntries(['passportUrl','driverLicenseUrl','techPassportFrontUrl','techPassportBackUrl']
-                .map(key => [key, p[key] ? (p[key].startsWith('/api/driver/docs/files/') ? 'PROTECTED' : 'LEGACY') : 'MISSING'])),
+          ssh "$VPS_USER@$VPS_HOST" bash -s <<'REMOTE'
+          set -eu
+          app_root=/opt/intercity
+          deployed=$(cat "$app_root/current_commit")
+          case "$deployed" in
+            7a4f2f1d134c5d9b0c9591f3e23125acfa0a68fe|52b43f2f23860934142b8c2f92e131621bafa6a5|1abb4df6952b958ba3250b0d3d3517e12f751328) ;;
+            *) echo 'Unexpected deployed commit'; exit 1 ;;
+          esac
+          test "$(basename "$(readlink -f "$app_root/current")")" = "$deployed"
+          umask 077
+          backup=$(mktemp -d "$app_root/backups/driver-review.XXXXXX")
+          docker exec intercity-postgres sh -c 'exec pg_dump -Fc -U "$POSTGRES_USER" -d "$POSTGRES_DB"' > "$backup/database.dump"
+          docker exec -i intercity-postgres pg_restore --list < "$backup/database.dump" > "$backup/contents.txt"
+          test -s "$backup/contents.txt"
+          test "$(cat "$app_root/current_commit")" = "$deployed"
+          echo 'Verified pre-operation database backup'
+          docker exec -i intercity-backend node <<'JS'
+          const { PrismaClient } = require('@prisma/client');
+          const { createHash } = require('node:crypto');
+          const { IdentityService } = require('./dist/src/identity/identity.service');
+          const { IdentityEngine } = require('./dist/src/identity/identity-engine');
+          const { IdentityPushService } = require('./dist/src/identity/identity-push.service');
+          const { DriverDocumentService } = require('./dist/src/identity/driver-document.service');
+          const { TechnicalService } = require('./dist/src/technical/technical.service');
+          const { AdminService } = require('./dist/src/admin/admin.service');
+          const db = new PrismaClient();
+          (async () => {
+            const accountHash = '010976e515b5e8a13664e1d96b561c6e22c6b1037a6ad654a423b581cc4e7a7f';
+            const users = await db.user.findMany({
+              where: { blockedAt: null, driverProfile: { isNot: null } },
+              select: { id: true, phone: true, driverProfile: { select: { id: true, status: true } } },
+            });
+            const matches = users.filter(user => createHash('sha256')
+              .update('kaspi-certification-20261127:' + user.phone.replace(/\D/g, '')).digest('hex') === accountHash);
+            if (matches.length !== 1) throw new Error('Driver lookup did not return one account');
+            const user = matches[0];
+            const push = new IdentityPushService(db);
+            const engine = new IdentityEngine();
+            const identity = new IdentityService(db, engine, push);
+            await identity.vault.init();
+            const documents = new DriverDocumentService(db, identity, engine, new TechnicalService(db), push);
+            const check = await documents.check(user.id);
+            if (!check.enabled) throw new Error('Document verification is disabled');
+            const documentsRequired = await identity.driverDocumentsRequired(user.id);
+            if (!documentsRequired && user.driverProfile.status === 'PENDING') {
+              await new AdminService(db, undefined, undefined, documents).approveDriver(user.driverProfile.id);
+            }
+            const profile = await db.driverProfile.findUniqueOrThrow({ where: { userId: user.id }, select: { status: true } });
+            console.log('DRIVER_REVIEW_RESULT', JSON.stringify({
+              status: profile.status, identity: check.identityStatus, vehicle: check.vehicleStatus, documentsRequired,
             }));
-          })().catch(()=>{process.exitCode=1}).finally(()=>db.$disconnect());
+          })().catch(error => {
+            if (error.name === 'BadRequestException') console.error('Document check blocked:', error.message);
+            else console.error('Driver review operation failed:', error.name);
+            process.exitCode = 1;
+          }).finally(() => db.$disconnect());
           JS
+          REMOTE
