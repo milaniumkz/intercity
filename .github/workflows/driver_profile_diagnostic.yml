@@ -1,0 +1,50 @@
+name: Driver profile diagnostic
+on:
+  push:
+    branches: [driver-status-live-check]
+    paths: ['.github/workflows/driver_profile_diagnostic.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: production
+    steps:
+      - name: Configure SSH
+        env:
+          VPS_SSH_PRIVATE_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+          eval "$(ssh-agent -s)"
+          ssh-add - <<< "$VPS_SSH_PRIVATE_KEY"
+          echo "SSH_AUTH_SOCK=$SSH_AUTH_SOCK" >> "$GITHUB_ENV"
+      - name: Read profile status and document presence
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          ssh "$VPS_USER@$VPS_HOST" docker exec -i intercity-backend node <<'JS'
+          const {PrismaClient}=require('@prisma/client'),{createHash}=require('crypto'), db=new PrismaClient();
+          (async()=>{
+            const users=await db.user.findMany({where:{driverProfile:{isNot:null}},select:{id:true,phone:true,blockedAt:true}});
+            const user=users.find(u=>createHash('sha256').update('kaspi-certification-20261127:'+u.phone.replace(/\D/g,'')).digest('hex')==='010976e515b5e8a13664e1d96b561c6e22c6b1037a6ad654a423b581cc4e7a7f');
+            if(!user)throw Error('account missing');
+            const p=await db.driverProfile.findUniqueOrThrow({where:{userId:user.id}});
+            const { IdentityService } = require('./dist/src/identity/identity.service');
+            const identity = new IdentityService(db);
+            const [documentsRequired, identityRequired, vehicle] = await Promise.all([
+              identity.driverDocumentsRequired(user.id),
+              identity.needsVerification(user.id, 'DRIVER'),
+              db.vehicle.findFirst({where:{driverId:p.id,isActive:true},select:{verificationStatus:true},orderBy:{updatedAt:'desc'}}),
+            ]);
+            console.log('PROFILE_RESULT', JSON.stringify({
+              status:p.status, blocked:!!user.blockedAt, hasRejectionReason:!!p.rejectionReason,
+              documentsRequired, identityRequired, vehicleStatus:vehicle?.verificationStatus ?? null,
+            }));
+          })().catch(()=>{process.exitCode=1}).finally(()=>db.$disconnect());
+          JS
