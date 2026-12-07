@@ -1,0 +1,74 @@
+name: Enable direct referral installs
+on:
+  workflow_dispatch:
+    inputs:
+      expected_release:
+        description: Expected deployed production commit
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: intercity-production-vps
+  cancel-in-progress: false
+jobs:
+  enable:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure existing VPS access
+        env:
+          VPS_SSH_PRIVATE_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+          eval "$(ssh-agent -s)"
+          ssh-add - <<< "$VPS_SSH_PRIVATE_KEY"
+          echo "SSH_AUTH_SOCK=$SSH_AUTH_SOCK" >> "$GITHUB_ENV"
+      - name: Compare production, back up and enable both install handlers
+        env:
+          EXPECTED_RELEASE: ${{ inputs.expected_release }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          [[ "$EXPECTED_RELEASE" =~ ^[a-f0-9]{40}$ ]]
+          controller_sha="$(sha256sum backend/src/app-runtime.controller.ts | cut -d' ' -f1)"
+          ssh "$VPS_USER@$VPS_HOST" "python3 - '$EXPECTED_RELEASE' '$controller_sha'" <<'PY'
+          import datetime, hashlib, json, os, pathlib, ssl, subprocess, sys, urllib.request
+          expected, source_hash = sys.argv[1:]
+          root = pathlib.Path('/opt/intercity')
+          assert (root/'current_commit').read_text().strip() == expected, 'Production release changed'
+          source = root/'current/backend/src/app-runtime.controller.ts'
+          assert hashlib.sha256(source.read_bytes()).hexdigest() == source_hash, 'Runtime controller differs from repository'
+          actual = subprocess.check_output(['docker','exec','intercity-backend','printenv','RELEASE_SHA'], text=True).strip()
+          assert actual == expected, 'Container release differs from published source'
+          backup = root/'backups'/('referral-installs-' + datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%d-%H%M%S'))
+          backup.mkdir(mode=0o700)
+          os.umask(0o077)
+          with (backup/'postgres.sql').open('wb') as output:
+              subprocess.run(['docker','exec','intercity-postgres','sh','-c','exec pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"'],stdout=output,check=True)
+          assert b'PostgreSQL database dump complete' in (backup/'postgres.sql').read_bytes()[-4096:]
+          subprocess.run(['tar','-C',str(root/'shared'),'-czf',str(backup/'uploads.tar.gz'),'uploads'],check=True)
+          subprocess.run(['tar','-tzf',str(backup/'uploads.tar.gz')],stdout=subprocess.DEVNULL,check=True)
+          def node(code, data=None):
+              return subprocess.check_output(['docker','exec','-i','intercity-backend','node','-e',code],input=data)
+          common = 'const {PrismaClient}=require("@prisma/client");const p=new PrismaClient();const keys=["androidInstallReferrerEnabled","iosDeferredReferralEnabled"];'
+          before = node(common + 'p.appSettings.findMany({where:{key:{in:keys}},select:{key:true,value:true}}).then(r=>console.log(JSON.stringify(r))).finally(()=>p.$disconnect());')
+          json.loads(before)
+          (backup/'flags.before.json').write_bytes(before)
+          (backup/'release.before').write_text(expected+'\n')
+          try:
+              node(common + 'p.$transaction(keys.map(key=>p.appSettings.upsert({where:{key},create:{key,value:"true"},update:{value:"true"}}))).finally(()=>p.$disconnect());')
+              context = ssl.create_default_context()
+              with urllib.request.urlopen('https://api.intercity.89-207-255-27.sslip.io/api/app/runtime-settings',context=context,timeout=30) as response:
+                  settings = json.load(response)
+              assert all(settings.get(key) is True for key in ['androidInstallReferrerEnabled','iosDeferredReferralEnabled']), 'Public settings did not enable both handlers'
+              print('Both direct referral install handlers enabled; verified backup:',backup)
+          except Exception:
+              node(common + 'const before=JSON.parse(require("fs").readFileSync(0,"utf8"));p.$transaction(async tx=>{for(const key of keys){const old=before.find(r=>r.key===key);if(old)await tx.appSettings.upsert({where:{key},create:{key,value:old.value},update:{value:old.value}});else await tx.appSettings.deleteMany({where:{key}});}}).finally(()=>p.$disconnect());',before)
+              raise
+          PY
