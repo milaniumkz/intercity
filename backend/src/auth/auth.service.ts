@@ -328,19 +328,25 @@ export class AuthService {
         const claim=await this.prisma.recoveryProof.updateMany({where:{id:state,status:'PENDING',verifier:proof.verifier},data:{status:'PROCESSING',verifier:null}});
         if(!claim.count)return {status:'pending'};
         let encrypted:string|undefined;
+        let failure='CONFIGURATION';
         try {
             const config=browserProvider(proof.provider);
+            failure='EXCHANGE_NETWORK';
             const response=await fetch(config.exchange,{method:'POST',signal:AbortSignal.timeout(8000),body:new URLSearchParams({
                 code,client_id:config.client,client_secret:config.secret,redirect_uri:config.redirect,grant_type:'authorization_code',
                 ...(proof.provider==='GOOGLE'?{code_verifier:proof.verifier}:{})})});
+            failure='EXCHANGE_HTTP_'+response.status;
             if(!response.ok) throw new Error('Provider exchange rejected');
             const data=await response.json();
+            failure='TOKEN_VALIDATION';
             if(proof.provider==='APPLE' && typeof data.refresh_token==='string' && data.refresh_token.length<=16000) encrypted=sealProviderToken(data.refresh_token,config.client);
             const subject=await verifiedSubject(proof.provider,data.id_token,state);
+            failure='PERSISTENCE';
             const saved=await this.prisma.recoveryProof.updateMany({where:{id:state,status:'PROCESSING',expiresAt:{gt:new Date()}},data:{status:'VERIFIED',verifiedSubject:subject,providerTokenCiphertext:encrypted}});
             if(!saved.count) { await queueProviderRevocation(this.prisma,proof.provider,encrypted); return {status:'failed'}; }
             return {status:'verified'};
         } catch {
+            console.warn('RecoveryProviderFailure', JSON.stringify({provider:proof.provider,stage:failure}));
             await queueProviderRevocation(this.prisma,proof.provider,encrypted);
             await this.prisma.recoveryProof.updateMany({where:{id:state,status:'PROCESSING'},data:{status:'FAILED'}});
             return {status:'failed'};

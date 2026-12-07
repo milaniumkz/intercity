@@ -2,13 +2,13 @@ import '../../../core/utils/app_mode_manager.dart';
 import 'package:dio/dio.dart';
 import 'provider_sign_in.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import '../../../core/api/api_client.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/utils/navigation_back.dart';
 import '../../../core/utils/phone_input_formatter.dart';
 import '../../../core/widgets/ic_premium.dart';
-import '../../../core/utils/error_message_ru.dart';
 
 class ForgotPasswordScreen extends StatefulWidget {
   const ForgotPasswordScreen({super.key});
@@ -35,6 +35,13 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   final api = ApiClient();
 
   Future<void> advance() async {
+    if (kIsWeb) {
+      await openInterCityAccountFlow(link: false);
+      if (mounted) {
+        setState(() => notice = 'Продолжите в приложении InterCity.');
+      }
+      return;
+    }
     if (_sending || !_formKey.currentState!.validate()) return;
     setState(() {
       _sending = true;
@@ -99,7 +106,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
           await providerSignIn(api, provider, active: () => mounted);
       if (mounted) setState(() => grant = verified['grant'] as String);
     } catch (e) {
-      if (mounted) setState(() => notice = errorMessageRu(e));
+      if (mounted) setState(() => notice = providerSignInError(e));
     } finally {
       if (mounted) setState(() => _sending = false);
     }

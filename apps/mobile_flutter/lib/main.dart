@@ -1,6 +1,8 @@
 import 'core/api/review_demo.dart';
 import 'core/utils/driver_entry.dart';
 import 'core/services/identity_session.dart';
+import 'core/services/auth_return.dart';
+import 'features/auth/screens/linked_accounts_page.dart';
 import 'features/auth/screens/face_verification_page.dart';
 import 'core/services/chat_message_notices.dart';
 import 'core/services/sse_service.dart';
@@ -137,6 +139,10 @@ GoRouter createRouter({
         GoRoute(
           path: '/forgot-password',
           builder: (context, state) => const ForgotPasswordScreen(),
+        ),
+        GoRoute(
+          path: '/linked-accounts',
+          builder: (context, state) => const LinkedAccountsPage(),
         ),
         GoRoute(
           path: '/order',
@@ -300,6 +306,26 @@ class IntercityApp extends ConsumerStatefulWidget {
 }
 
 class _IntercityAppState extends ConsumerState<IntercityApp> {
+  final _authReturn = AuthReturn();
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_authReturn.start((mode) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _router
+              .go(mode == 'recover' ? '/forgot-password' : '/linked-accounts');
+        }
+      });
+    }));
+  }
+
+  @override
+  void dispose() {
+    _authReturn.dispose();
+    super.dispose();
+  }
+
   final _chatMessenger = GlobalKey<ScaffoldMessengerState>();
   late final GoRouter _router = createRouter(
     initialLocation: _initialLocationFromUri(),

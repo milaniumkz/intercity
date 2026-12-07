@@ -1,8 +1,11 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intercity_mobile/core/api/api_client.dart';
+import 'package:intercity_mobile/core/services/auth_return.dart';
 import 'package:intercity_mobile/features/auth/screens/linked_accounts_page.dart';
 import 'package:intercity_mobile/features/auth/screens/provider_sign_in.dart';
 
@@ -70,7 +73,60 @@ class _LinksApi extends ApiClient {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
+  tearDown(() {
+    debugDefaultTargetPlatformOverride = null;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(AuthReturn.channel, null);
+  });
+  test('iPhone uses its system authentication session and returns to the app',
+      () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    var opened = 0;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(AuthReturn.channel, (call) async {
+      expect(call.method, 'open');
+      expect(Uri.parse(call.arguments['url'] as String).host,
+          'accounts.google.com');
+      opened++;
+      return true;
+    });
+    final result = await providerSignIn(_ProviderApi(), 'GOOGLE',
+        active: () => true, wait: (_) async {});
+    expect(result['grant'], 'fixture-grant');
+    expect(opened, 1);
+    expect(providerSignInError(PlatformException(code: 'CANCELLED')),
+        'Подтверждение отменено.');
+  });
+  testWidgets('cold and warm app returns accept navigation hints only',
+      (tester) async {
+    final destinations = <String>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(AuthReturn.channel, (call) async {
+      expect(call.method, 'getInitialReturn');
+      return 'recover';
+    });
+    final bridge = AuthReturn();
+    await bridge.start(destinations.add);
+    expect(destinations, ['recover']);
+    void nativeReturn(String value) {
+      // ignore: deprecated_member_use
+      tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+          'intercity/auth_session',
+          const StandardMethodCodec()
+              .encodeMethodCall(MethodCall('onReturn', value)),
+          (_) {});
+    }
+
+    nativeReturn('https://foreign.example/?grant=forged');
+    await tester.pump();
+    expect(destinations, ['recover']);
+    nativeReturn('link');
+    await tester.pump();
+    expect(destinations, ['recover', 'link']);
+    bridge.dispose();
+  });
   test(
       'provider verification survives temporary loss of connection without opening another consent flow',
       () async {
