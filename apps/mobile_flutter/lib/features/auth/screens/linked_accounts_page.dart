@@ -28,6 +28,7 @@ class _LinkedAccountsState extends State<LinkedAccountsPage> {
   Set<String>? linked;
   Map<String, dynamic> available = {};
   bool busy = false;
+  bool demonstration = false;
   String message = '';
 
   @override
@@ -43,6 +44,7 @@ class _LinkedAccountsState extends State<LinkedAccountsPage> {
       if (mounted) {
         setState(() {
           linked = providers;
+          demonstration = result.data['demonstration'] == true;
           available =
               Map<String, dynamic>.from(result.data['available'] as Map? ?? {});
           message = '';
@@ -98,6 +100,13 @@ class _LinkedAccountsState extends State<LinkedAccountsPage> {
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(title: const Text('Аккаунты для восстановления')),
         body: ListView(children: [
+          if (demonstration)
+            const Padding(
+              padding: EdgeInsets.all(16),
+              child: Text(
+                  'Демонстрационный аккаунт использует тестовые данные. '
+                  'Привязка личного Google или Apple доступна в обычном аккаунте InterCity.'),
+            ),
           for (final provider in defaultTargetPlatform == TargetPlatform.iOS
               ? ['APPLE', 'GOOGLE']
               : ['GOOGLE', 'APPLE'])

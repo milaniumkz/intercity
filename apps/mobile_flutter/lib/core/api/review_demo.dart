@@ -115,6 +115,13 @@ class ReviewDemo {
         : <String, dynamic>{};
     final write = options.method != 'GET';
     if (path == '/me' || path == '/auth/me') return {...user};
+    if (path == '/auth/recovery/links') {
+      return {
+        'providers': [],
+        'available': {'GOOGLE': false, 'APPLE': false},
+        'demonstration': true,
+      };
+    }
     if (path == '/auth/delete-account') {
       reset();
       return {'success': true};
