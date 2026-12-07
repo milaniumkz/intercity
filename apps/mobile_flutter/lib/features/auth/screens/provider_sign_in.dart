@@ -1,6 +1,33 @@
 import 'package:url_launcher/url_launcher.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import '../../../core/api/api_client.dart';
+import '../../../core/utils/error_message_ru.dart';
+
+String providerSignInError(Object error) {
+  if (error is PlatformException && error.code == 'CANCELLED') {
+    return 'Подтверждение отменено.';
+  }
+  if (error is StateError &&
+      {
+        'Продолжите в приложении InterCity.',
+        'Подтверждение отменено',
+        'Время подтверждения истекло',
+        'Не удалось открыть сервис входа',
+        'Недопустимый адрес входа',
+      }.contains(error.message)) {
+    return error.message;
+  }
+  return errorMessageRu(error);
+}
+
+Future<bool> openInterCityAccountFlow({required bool link}) => launchUrl(
+      Uri.https('inter-city-pkzpps.firebaseapp.com', '/recovery/complete',
+          {'mode': link ? 'link' : 'recover'}),
+      mode: LaunchMode.externalApplication,
+      webOnlyWindowName: '_self',
+    );
 
 Future<Map> providerSignIn(ApiClient api, String provider,
     {String? password,
@@ -8,6 +35,10 @@ Future<Map> providerSignIn(ApiClient api, String provider,
     Future<bool> Function(Uri)? openProvider,
     Future<void> Function(Duration)? wait,
     DateTime Function()? clock}) async {
+  if (kIsWeb) {
+    await openInterCityAccountFlow(link: password != null);
+    throw StateError('Продолжите в приложении InterCity.');
+  }
   final now = clock ?? DateTime.now;
   final mode = password == null ? 'provider' : 'link';
   final start = await api
@@ -21,8 +52,15 @@ Future<Map> providerSignIn(ApiClient api, String provider,
   }
   final opened = openProvider != null
       ? await openProvider(url)
-      : await launchUrl(url,
-          mode: LaunchMode.externalApplication, webOnlyWindowName: '_blank');
+      : !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS
+          ? await const MethodChannel('intercity/auth_session')
+                  .invokeMethod<bool>('open', {'url': url.toString()}) ??
+              false
+          : await launchUrl(url,
+              mode: !kIsWeb && defaultTargetPlatform == TargetPlatform.android
+                  ? LaunchMode.inAppBrowserView
+                  : LaunchMode.externalApplication,
+              webOnlyWindowName: '_blank');
   if (!opened) {
     throw StateError('Не удалось открыть сервис входа');
   }

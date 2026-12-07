@@ -66,13 +66,18 @@ def main():
     hashes = {item['path']: item['hash'] for item in files}
     uploads = {}
     for source, target in [('callback.html', '/recovery/callback'), ('callback.js', '/recovery/callback.js'),
-                           ('index.html', '/recovery/index.html'), ('privacy.html', '/recovery/privacy.html')]:
+                           ('index.html', '/recovery/index.html'), ('privacy.html', '/recovery/privacy.html'),
+                           ('complete.html', '/recovery/complete'), ('complete.js', '/recovery/complete.js'),
+                           ('apple-app-site-association', '/.well-known/apple-app-site-association'),
+                           ('assetlinks.json', '/.well-known/assetlinks.json')]:
         blob = gzip.compress((ROOT / 'infra/firebase/recovery' / source).read_bytes(), mtime=0)
         digest = hashlib.sha256(blob).hexdigest()
         hashes[target] = digest
         uploads[digest] = blob
     # Exact callback has no extension, so declare its MIME type explicitly.
     config['headers'].append({'glob': '/recovery/callback', 'headers': {'Content-Type': 'text/html; charset=utf-8'}})
+    config['headers'].append({'glob': '/recovery/complete', 'headers': {'Content-Type': 'text/html; charset=utf-8'}})
+    config['headers'].append({'glob': '/.well-known/**', 'headers': {'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=300'}})
     if current()['version']['name'] != old_version:
         raise RuntimeError('Hosting changed after backup; retry with a fresh snapshot')
     name = request('POST', f'sites/{SITE}/versions', {'config': config})['name']

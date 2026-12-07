@@ -35,11 +35,16 @@
       failed: 'Не удалось подтвердить аккаунт. Начните вход в InterCity заново.'
     };
     status.textContent = messages[result.status] || messages.failed;
-    if (result.status === 'verified') {
+    if (['verified', 'cancelled', 'failed', 'pending'].includes(result.status)) {
       if (/Android|iPhone|iPad|iPod/.test(navigator.userAgent) ||
           (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent))) {
         location.href = 'com.milanium.intercity.recovery://complete';
-      } else if (window.opener) window.close();
+        setTimeout(function () {
+          if (document.visibilityState === 'visible') {
+            location.replace('https://inter-city-pkzpps.firebaseapp.com/recovery/complete');
+          }
+        }, 1500);
+      }
     }
   } catch (_) {
     status.textContent = 'Связь прервалась. Вернитесь в InterCity: приложение проверит результат. Если подтверждение не завершилось, начните вход заново.';

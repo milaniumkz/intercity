@@ -2,7 +2,6 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'provider_sign_in.dart';
 import '../../../core/api/api_client.dart';
-import '../../../core/utils/error_message_ru.dart';
 
 class LinkedAccountsEntry extends StatelessWidget {
   const LinkedAccountsEntry({super.key});
@@ -57,6 +56,13 @@ class _LinkedAccountsState extends State<LinkedAccountsPage> {
 
   Future<void> connect(String provider, {bool unlink = false}) async {
     if (busy) return;
+    if (kIsWeb) {
+      await openInterCityAccountFlow(link: true);
+      if (mounted) {
+        setState(() => message = 'Продолжите в приложении InterCity.');
+      }
+      return;
+    }
     String currentPassword = '';
     final approved = await showDialog<bool>(
         context: context,
@@ -88,7 +94,7 @@ class _LinkedAccountsState extends State<LinkedAccountsPage> {
       }
       await load();
     } catch (e) {
-      if (mounted) setState(() => message = errorMessageRu(e));
+      if (mounted) setState(() => message = providerSignInError(e));
     } finally {
       if (mounted) setState(() => busy = false);
     }
