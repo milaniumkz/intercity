@@ -81,9 +81,13 @@ class _RegisterScreenState extends State<RegisterScreen> {
       }
       return;
     }
-    await InstallReferral.restore();
-    final storedCode =
+    var storedCode =
         _normalizeReferralInput(await AppPreferences.getPendingReferralCode());
+    if (storedCode == null) {
+      await InstallReferral.restore();
+      storedCode = _normalizeReferralInput(
+          await AppPreferences.getPendingReferralCode());
+    }
     if (!mounted ||
         generation != _referralGeneration ||
         storedCode == null ||

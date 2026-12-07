@@ -17,6 +17,8 @@ String? referralFromInstall(String raw) {
     return normalizeReferralCode(value);
   } on FormatException {
     return null;
+  } on ArgumentError {
+    return null;
   }
 }
 
