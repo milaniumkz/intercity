@@ -1,12 +1,13 @@
 name: intercity_mobile
 description: INTERCITY Mobile App
 publish_to: 'none'
-version: 1.0.2+8
+version: 1.0.7+20
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
 
 dependencies:
+  crypto: ^3.0.6
   http: ^1.2.0
   flutter:
     sdk: flutter
