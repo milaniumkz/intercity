@@ -2,7 +2,9 @@ import { AccountDeletionService } from './account-deletion.service';
 import { IsString, MinLength, MaxLength } from 'class-validator';
 class ChangePasswordDto { @IsString() @MinLength(1) @MaxLength(72) currentPassword: string; @IsString() @MinLength(12) @MaxLength(72) newPassword: string; }
 class DeleteOwnAccountDto { @IsString() @MinLength(1) password: string; }
-import { Controller, Query, Post, Body, Get, UseGuards, Request, Patch } from '@nestjs/common';
+import { Controller, Query, Post, Body, Get, UseGuards, Request, Patch, Res, Header } from '@nestjs/common';
+import { recoveryProviderAvailability } from './recovery-provider';
+import { recoveryCallbackPage } from './recovery-callback-page';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { AuthService } from './auth.service';
 import { RegisterDto, LoginDto, RefreshTokenDto, ResetPasswordDto, SavePushTokenDto, UpdateMyCityDto } from './dto/auth.dto';
@@ -48,10 +50,27 @@ export class AuthController {
         return this.authService.requestRecoveryHelp(phone);
     }
 
+    @Get('recovery/providers')
+    providers() { return {available: recoveryProviderAvailability()}; }
+
+    private async callbackPage(state:string,code:string,error:string,res:any) {
+        const outcome=await this.authService.providerCallback(state,code,error);
+        const page=recoveryCallbackPage(outcome.status);
+        res.setHeader('Content-Type','text/html; charset=utf-8');
+        res.setHeader('Cache-Control','no-store');
+        res.setHeader('Referrer-Policy','no-referrer');
+        res.setHeader('Content-Security-Policy',page.csp);
+        return page.html;
+    }
+
     @Get('recovery/callback')
-    googleCallback(@Query('state') state:string,@Query('code') code:string) {return this.authService.providerCallback(state,code);}
+    googleCallback(@Query('state') state:string,@Query('code') code:string,@Query('error') error:string,@Res({passthrough:true}) res:any) {return this.callbackPage(state,code,error,res);}
     @Post('recovery/callback')
-    appleCallback(@Body('state') state:string,@Body('code') code:string) {return this.authService.providerCallback(state,code);}
+    appleCallback(@Body('state') state:string,@Body('code') code:string,@Body('error') error:string,@Res({passthrough:true}) res:any) {return this.callbackPage(state,code,error,res);}
+
+    @Post('recovery/browser/complete')
+    @Header('Cache-Control','no-store')
+    browserComplete(@Body() b:any) { return this.authService.providerCallback(b.state,b.code,b.error); }
 
     @Post('recovery/provider/start')
     startRecovery(@Body('provider') provider:string) { return this.authService.startProvider(provider); }
@@ -66,6 +85,10 @@ export class AuthController {
     @UseGuards(JwtAuthGuard)
     @Post('recovery/link/verify')
     verifyLink(@Request() req,@Body() b:any) { return this.authService.finishProvider(b.provider,b.nonce,b.ticket,req.user.sub,b.password); }
+
+    @UseGuards(JwtAuthGuard)
+    @Post('recovery/link/unlink')
+    unlink(@Request() req,@Body() b:any) {return this.authService.unlinkProvider(req.user.sub,b.provider,b.password);}
 
     @Post('recovery/password')
     completeRecovery(@Body() b:any) { return this.authService.completeRecovery(b.grant,b.password); }

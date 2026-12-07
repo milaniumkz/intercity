@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 import '../../../core/utils/navigation_back.dart';
 import '../../../core/utils/phone_input_formatter.dart';
 import '../../../core/widgets/ic_premium.dart';
+import '../../../core/utils/error_message_ru.dart';
 
 class ForgotPasswordScreen extends StatefulWidget {
   const ForgotPasswordScreen({super.key});
@@ -35,31 +36,53 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
 
   Future<void> advance() async {
     if (_sending || !_formKey.currentState!.validate()) return;
-    setState(() { _sending = true; notice = ''; });
+    setState(() {
+      _sending = true;
+      notice = '';
+    });
     try {
       if (challenge == null && grant == null) {
         final result = await api.post('/auth/recovery/whatsapp/start', data: {
           'phone': normalizeKzLocalPhone(_phoneController.text),
         });
         if (!mounted) return;
-        setState(() { challenge = result.data['challenge'] as String; notice = 'Проверьте WhatsApp на указанном номере. Код действует 5 минут.'; });
+        setState(() {
+          challenge = result.data['challenge'] as String;
+          notice =
+              'Проверьте WhatsApp на указанном номере. Код действует 5 минут.';
+        });
       } else if (grant == null) {
-        final result = await api.post('/auth/recovery/whatsapp/verify', data: {'challenge':challenge,'code':code.trim()});
+        final result = await api.post('/auth/recovery/whatsapp/verify',
+            data: {'challenge': challenge, 'code': code.trim()});
         if (!mounted) return;
-        setState(() {grant = result.data['grant'] as String; notice = '';});
+        setState(() {
+          grant = result.data['grant'] as String;
+          notice = '';
+        });
       } else {
-        final result = await api.post('/auth/recovery/password', data: {'grant':grant,'password':password});
-        await api.setTokens(result.data['accessToken'] as String, result.data['refreshToken'] as String);
+        final result = await api.post('/auth/recovery/password',
+            data: {'grant': grant, 'password': password});
+        await api.setTokens(result.data['accessToken'] as String,
+            result.data['refreshToken'] as String);
         final user = result.data['user'];
-        final route = await AppModeManager.resolveHomeRoute(api,role:user['role'] as String,userId:user['id'] as String);
+        final route = await AppModeManager.resolveHomeRoute(api,
+            role: user['role'] as String, userId: user['id'] as String);
         if (mounted) context.go(route);
       }
     } on DioException catch (e) {
       final body = e.response?.data;
       final reason = body is Map ? body['message'] : null;
-      if (mounted) setState(() => notice = reason is String && RegExp('[А-Яа-я]').hasMatch(reason) ? reason : 'Не удалось выполнить действие. Проверьте соединение.');
+      if (mounted) {
+        setState(() => notice =
+            reason is String && RegExp('[А-Яа-я]').hasMatch(reason)
+                ? reason
+                : 'Не удалось выполнить действие. Проверьте соединение.');
+      }
     } catch (_) {
-      if (mounted) setState(() => notice = 'Не удалось завершить восстановление. Попробуйте ещё раз.');
+      if (mounted) {
+        setState(() => notice =
+            'Не удалось завершить восстановление. Попробуйте ещё раз.');
+      }
     } finally {
       if (mounted) setState(() => _sending = false);
     }
@@ -67,12 +90,16 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
 
   Future<void> recoverLinked(String provider) async {
     if (_sending) return;
-    setState(() { _sending = true; notice = ''; });
+    setState(() {
+      _sending = true;
+      notice = '';
+    });
     try {
-      final verified = await providerSignIn(api,provider,active:()=>mounted);
+      final verified =
+          await providerSignIn(api, provider, active: () => mounted);
       if (mounted) setState(() => grant = verified['grant'] as String);
-    } catch (_) {
-      if (mounted) setState(() => notice = 'Не удалось подтвердить привязанный аккаунт. Повторите вход или обратитесь в техподдержку.');
+    } catch (e) {
+      if (mounted) setState(() => notice = errorMessageRu(e));
     } finally {
       if (mounted) setState(() => _sending = false);
     }
@@ -93,13 +120,15 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
       });
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('Если аккаунт найден, обращение передано администратору.'),
+          content:
+              Text('Если аккаунт найден, обращение передано администратору.'),
         ));
       }
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('Не удалось отправить обращение. Проверьте связь и повторите.'),
+          content: Text(
+              'Не удалось отправить обращение. Проверьте связь и повторите.'),
         ));
       }
     } finally {
@@ -149,7 +178,9 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                             const SizedBox(height: 16),
                             TextFormField(
                               controller: _phoneController,
-                              readOnly: challenge != null || grant != null || _sending,
+                              readOnly: challenge != null ||
+                                  grant != null ||
+                                  _sending,
                               keyboardType: TextInputType.phone,
                               autofillHints: const [
                                 AutofillHints.telephoneNumberNational
@@ -161,35 +192,74 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                                 prefixText: '+7 ',
                                 prefixIcon: Icon(Icons.phone_outlined),
                               ),
-                              validator: (value) => grant != null || isValidKzPhone(
-                                      normalizeKzLocalPhone(value ?? ''))
+                              validator: (value) => grant != null ||
+                                      isValidKzPhone(
+                                          normalizeKzLocalPhone(value ?? ''))
                                   ? null
                                   : 'Введите телефон аккаунта полностью',
                             ),
                             const SizedBox(height: 16),
-                            if (challenge != null && grant == null) TextFormField(
-                              key: const ValueKey('whatsapp-code'), keyboardType: TextInputType.number, maxLength: 6,
-                              decoration: const InputDecoration(labelText:'Код из WhatsApp'),
-                              onChanged:(value) => code = value,
-                              validator:(value) => RegExp(r'^\d{6}$').hasMatch(value ?? '') ? null : 'Введите шесть цифр',
-                            ),
-                            if (grant != null) TextFormField(
-                              key: const ValueKey('new-password'), obscureText: true,
-                              decoration: const InputDecoration(labelText:'Новый пароль'),
-                              onChanged:(value) => password = value,
-                              validator:(value) => (value ?? '').length >= 12 ? null : 'Введите не менее 12 символов',
-                            ),
+                            if (challenge != null && grant == null)
+                              TextFormField(
+                                key: const ValueKey('whatsapp-code'),
+                                keyboardType: TextInputType.number,
+                                maxLength: 6,
+                                decoration: const InputDecoration(
+                                    labelText: 'Код из WhatsApp'),
+                                onChanged: (value) => code = value,
+                                validator: (value) =>
+                                    RegExp(r'^\d{6}$').hasMatch(value ?? '')
+                                        ? null
+                                        : 'Введите шесть цифр',
+                              ),
+                            if (grant != null)
+                              TextFormField(
+                                key: const ValueKey('new-password'),
+                                obscureText: true,
+                                decoration: const InputDecoration(
+                                    labelText: 'Новый пароль'),
+                                onChanged: (value) => password = value,
+                                validator: (value) => (value ?? '').length >= 12
+                                    ? null
+                                    : 'Введите не менее 12 символов',
+                              ),
                             if (notice.isNotEmpty) Text(notice),
                             ICGradientButton(
-                              label: grant != null ? 'Сохранить пароль и войти' : challenge != null ? 'Проверить код' : 'Отправить код на WhatsApp',
-                              icon: Icons.lock_outline, onPressed: _sending ? null : advance,
+                              label: grant != null
+                                  ? 'Сохранить пароль и войти'
+                                  : challenge != null
+                                      ? 'Проверить код'
+                                      : 'Отправить код на WhatsApp',
+                              icon: Icons.lock_outline,
+                              onPressed: _sending ? null : advance,
                             ),
                             const SizedBox(height: 12),
                             if (challenge == null && grant == null) ...[
-                              TextButton(onPressed: _sending ? null : () => recoverLinked('GOOGLE'), child: const Text('Восстановить через Google')),
-                              TextButton(onPressed: _sending ? null : () => recoverLinked('APPLE'), child: const Text('Восстановить через Apple')),
+                              TextButton(
+                                  onPressed: _sending
+                                      ? null
+                                      : () => recoverLinked('GOOGLE'),
+                                  child:
+                                      const Text('Восстановить через Google')),
+                              TextButton(
+                                  onPressed: _sending
+                                      ? null
+                                      : () => recoverLinked('APPLE'),
+                                  child:
+                                      const Text('Восстановить через Apple')),
                             ],
-                            if (challenge != null) TextButton(onPressed: _sending ? null : () => setState(() {challenge = null; grant = null; code = ''; password = ''; notice = ''; }), child: const Text('Запросить новый код')),
+                            if (challenge != null)
+                              TextButton(
+                                  onPressed: _sending
+                                      ? null
+                                      : () => setState(() {
+                                            challenge = null;
+                                            grant = null;
+                                            code = '';
+                                            password = '';
+                                            notice = '';
+                                          }),
+                                  child: const Text('Запросить новый код')),
                             OutlinedButton.icon(
                               label: const Text('Написать в техподдержку'),
                               icon: const Icon(Icons.support_agent),

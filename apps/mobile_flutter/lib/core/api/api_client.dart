@@ -249,6 +249,10 @@ class ApiClient {
         normalized.endsWith('/auth/login') ||
         normalized.endsWith('/auth/register') ||
         normalized.endsWith('/auth/reset-password') ||
+        normalized.contains('/auth/recovery/provider/') ||
+        normalized.contains('/auth/recovery/whatsapp/') ||
+        normalized.endsWith('/auth/recovery/password') ||
+        normalized.endsWith('/auth/recovery/admin-request') ||
         normalized.contains('/auth/identity/recovery') ||
         normalized.endsWith('/auth/identity/challenge-status') ||
         normalized.endsWith('/auth/identity/reset-password');
