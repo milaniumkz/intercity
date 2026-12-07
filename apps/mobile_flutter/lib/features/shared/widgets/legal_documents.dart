@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 class LegalDocuments extends StatelessWidget {
   const LegalDocuments({super.key, this.offer = offerText, this.agreement = agreementText});
@@ -35,6 +36,20 @@ class LegalDocuments extends StatelessWidget {
       TextButton(
         onPressed: () => _read(context, 'Пользовательское соглашение', agreement),
         child: const Text('Пользовательское соглашение'),
+      ),
+      TextButton(
+        onPressed: () async {
+          final opened = await launchUrl(
+            Uri.parse('https://inter-city-pkzpps.web.app/recovery/privacy.html'),
+            mode: LaunchMode.externalApplication,
+          );
+          if (!opened && context.mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+              content: Text('Не удалось открыть документ. Попробуйте ещё раз.'),
+            ));
+          }
+        },
+        child: const Text('Политика конфиденциальности'),
       ),
     ],
   );
