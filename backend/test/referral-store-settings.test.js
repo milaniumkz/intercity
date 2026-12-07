@@ -11,6 +11,7 @@ test('runtime settings do not enable direct Play installs before compatible rele
  ]}});
  const settings = await controller.getRuntimeSettings();
  assert.equal(settings.androidInstallReferrerEnabled,false);
+ assert.equal(settings.iosDeferredReferralEnabled,false);
  assert.equal(settings.appStoreUrl,'https://apps.apple.com/app/id6754872589');
  assert.equal(settings.iosDistributionMode,'appstore');
 });

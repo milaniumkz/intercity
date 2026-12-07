@@ -12,5 +12,27 @@ import UIKit
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    let channel = FlutterMethodChannel(
+      name: "intercity/install_referrer",
+      binaryMessenger: engineBridge.applicationRegistrar.messenger())
+    channel.setMethodCallHandler { call, result in
+      guard call.method == "hasURLCandidate" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      if #available(iOS 15.0, *) {
+        let urlPattern: PartialKeyPath<UIPasteboard.DetectedValues> = \.probableWebURL
+        UIPasteboard.general.detectPatterns(for: [urlPattern], inItemSet: nil) { detection in
+          DispatchQueue.main.async {
+            switch detection {
+            case .success(let patterns): result(patterns.contains { $0.contains(urlPattern) })
+            case .failure(_): result(false)
+            }
+          }
+        }
+      } else {
+        result(false)
+      }
+    }
   }
 }
