@@ -34,5 +34,5 @@ test('store migration updates published iOS distribution, is repeatable and pres
   assert.equal((await tx.appSettings.findUnique({where:{key:'appStoreUrl'}})).value,'https://apps.apple.com/kz/app/id6754872589');
   assert.equal(await tx.user.count(),before);
   throw rollback;
- }),e=>e===rollback)}finally{await p.$disconnect()}
+ },{isolationLevel:'RepeatableRead'}),e=>e===rollback)}finally{await p.$disconnect()}
 });
