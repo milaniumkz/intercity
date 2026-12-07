@@ -42,6 +42,7 @@ import 'features/auth/screens/register_role_choice_screen.dart';
 import 'features/auth/screens/onboarding_screen.dart';
 import 'features/auth/screens/forgot_password_screen.dart';
 import 'features/referral/screens/referral_landing_page.dart';
+import 'core/services/install_referral.dart';
 
 GoRouter createRouter({
   String initialLocation = '/startup',
@@ -276,6 +277,7 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await LocalizationService.init();
   await ApiClient.init();
+  await InstallReferral.restore();
   unawaited(_initializeBackgroundServices());
   runApp(const ProviderScope(child: IntercityApp()));
   WidgetsBinding.instance.addPostFrameCallback((_) => removeWebSplash());

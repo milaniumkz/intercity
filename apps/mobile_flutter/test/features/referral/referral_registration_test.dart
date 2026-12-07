@@ -179,4 +179,36 @@ void main() {
     expect(await AppPreferences.getPendingReferralCode(), isNull);
     expect(find.textContaining('Приглашение сохранено'), findsNothing);
   });
+  testWidgets(
+      'invitation signup reaches download without redundant login or account-linking dialog',
+      (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    tester.view.physicalSize = const Size(600, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final api = _Api()..failLogin = true;
+    final router = GoRouter(initialLocation: '/register', routes: [
+      GoRoute(
+          path: '/register',
+          builder: (_, __) => RegisterScreen(
+              referralCode: 'INVITE42',
+              downloadAfterRegistration: true,
+              apiClient: api)),
+      GoRoute(
+          path: '/ref/INVITE42/download',
+          builder: (_, __) => const Scaffold(body: Text('Download ready'))),
+    ]);
+    addTearDown(router.dispose);
+    await tester.pumpWidget(MaterialApp.router(routerConfig: router));
+    await tester.pumpAndSettle();
+    await fill(tester);
+    await tester.ensureVisible(find.text('Создать аккаунт'));
+    await tester.tap(find.text('Создать аккаунт'));
+    await tester.pumpAndSettle();
+    expect(api.registration!['referralCode'], 'INVITE42');
+    expect(find.text('Download ready'), findsOneWidget);
+    expect(find.text('Восстановление доступа'), findsNothing);
+    expect(await AppPreferences.getPendingReferralCode(), isNull);
+    expect(tester.takeException(), isNull);
+  });
 }

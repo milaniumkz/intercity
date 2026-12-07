@@ -20,12 +20,13 @@ export class AppRuntimeController {
     @Get('runtime-settings')
     @ApiOperation({ summary: 'Get public runtime settings for mobile apps' })
     async getRuntimeSettings() {
-        const keys = ['passengerMapHomeEnabled', 'appStoreUrl', 'googlePlayUrl', 'testFlightUrl', 'iosDistributionMode', 'driverTaxIntegrationPaused'];
+        const keys = ['passengerMapHomeEnabled', 'appStoreUrl', 'googlePlayUrl', 'testFlightUrl', 'iosDistributionMode', 'driverTaxIntegrationPaused', 'androidInstallReferrerEnabled'];
         const settings = await this.prisma.appSettings.findMany({
             where: { key: { in: keys } },
         });
         const byKey = new Map(settings.map((item) => [item.key, item.value]));
         return {
+            androidInstallReferrerEnabled: byKey.get('androidInstallReferrerEnabled') === 'true',
             driverTaxIntegrationPaused: byKey.get('driverTaxIntegrationPaused') === 'true',
             iosDistributionMode: ['web','testflight','appstore'].includes(byKey.get('iosDistributionMode')) ? byKey.get('iosDistributionMode') : 'web',
             appStoreUrl: this.storeUrl(byKey.get('appStoreUrl'), 'apps.apple.com'),

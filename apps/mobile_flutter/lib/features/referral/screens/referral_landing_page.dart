@@ -38,6 +38,8 @@ class _ReferralLandingPageState extends State<ReferralLandingPage> {
   String? _accountError;
   bool get _isIos => defaultTargetPlatform == TargetPlatform.iOS;
   String? _googlePlayUrl;
+  bool _navigationStarted = false;
+  bool _autoStoreOpened = false;
 
   @override
   void initState() {
@@ -58,6 +60,8 @@ class _ReferralLandingPageState extends State<ReferralLandingPage> {
       _accountReady = false;
       _invitationConfirmed = false;
       _accountError = null;
+      _navigationStarted = false;
+      _autoStoreOpened = false;
       if (!widget.downloadOnly) {
         _saveReferral();
       } else {
@@ -85,6 +89,20 @@ class _ReferralLandingPageState extends State<ReferralLandingPage> {
           }).toString();
         }
       });
+      if (kIsWeb && !widget.downloadOnly && !_navigationStarted) {
+        _navigationStarted = true;
+        // Play's install-referrer flow is enabled only after a compatible
+        // Android build is available. Older installs keep guaranteed signup.
+        final directPlay = defaultTargetPlatform == TargetPlatform.android &&
+            response.data['androidInstallReferrerEnabled'] == true &&
+            _googlePlayUrl != null;
+        if (directPlay) {
+          await _openStore(_googlePlayUrl!);
+        } else {
+          context.go('/register/passenger?ref=$_code&download=1');
+        }
+      }
+      _openConfirmedStore();
     } catch (_) {
       // Registration remains available independently of store settings.
     }
@@ -103,6 +121,7 @@ class _ReferralLandingPageState extends State<ReferralLandingPage> {
             (response.data['referredBy'] ?? '').toString().isNotEmpty;
         _invitationConfirmed = response.data['referredBy'] == _code;
       });
+      _openConfirmedStore();
     } catch (_) {
       if (mounted) {
         setState(() => _accountError =
@@ -111,9 +130,28 @@ class _ReferralLandingPageState extends State<ReferralLandingPage> {
     }
   }
 
+  void _openConfirmedStore() {
+    if (!kIsWeb ||
+        !widget.downloadOnly ||
+        !_accountReady ||
+        !_invitationConfirmed ||
+        _autoStoreOpened) {
+      return;
+    }
+    final url = _isIos
+        ? (_iosMode == 'appstore' ? _appStoreUrl : null)
+        : (defaultTargetPlatform == TargetPlatform.android
+            ? _googlePlayUrl
+            : null);
+    if (url == null) return;
+    _autoStoreOpened = true;
+    _openStore(url);
+  }
+
   Future<void> _openStore(String url) async {
-    final opened =
-        await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+    final opened = await launchUrl(Uri.parse(url),
+        mode: LaunchMode.externalApplication,
+        webOnlyWindowName: kIsWeb ? '_self' : null);
     if (!opened && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Не удалось открыть магазин приложений')),
@@ -225,13 +263,15 @@ class _ReferralLandingPageState extends State<ReferralLandingPage> {
                         widget.downloadOnly
                             ? (_accountReady
                                 ? (!_invitationConfirmed
-                                    ? (_hasInvitation ? 'У вас уже есть аккаунт. Ранее закреплённое приглашение сохраняется. Новая ссылка не меняет пригласившего. После установки войдите с тем же номером телефона и паролем.' : 'Аккаунт создан без приглашения. Вы можете пользоваться InterCity.')
+                                    ? (_hasInvitation
+                                        ? 'У вас уже есть аккаунт. Ранее закреплённое приглашение сохраняется. Новая ссылка не меняет пригласившего. После установки войдите с тем же номером телефона и паролем.'
+                                        : 'Аккаунт создан без приглашения. Вы можете пользоваться InterCity.')
                                     : _isIos && _iosMode == 'web'
                                         ? 'Пользуйтесь веб-версией на iPhone. При переходе в приложение позже войдите в тот же аккаунт — приглашение сохранится.'
                                         : 'Установите приложение и войдите с тем же номером телефона и паролем. Приглашение хранится в аккаунте и не потеряется при установке.')
                                 : 'Подтверждаем сохранение вашего аккаунта на сервере.')
                             : _saved
-                                ? 'Зарегистрируйтесь по этой ссылке — приглашение применится автоматически. На Android затем установите приложение из Google Play и войдите в тот же аккаунт. На iPhone продолжайте в веб-версии.'
+                                ? 'Приглашение сохранено. Создайте аккаунт, затем установите InterCity из магазина и войдите с тем же номером телефона — пригласивший будет учтён.'
                                 : 'Сохраняем приглашение...',
                         style: TextStyle(
                           color: colorScheme.onSurfaceVariant,

@@ -1,6 +1,7 @@
 import 'linked_accounts_page.dart';
 import '../../../core/services/pwa_support.dart';
 import '../../../core/utils/referral_code.dart';
+import '../../../core/services/install_referral.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
@@ -80,6 +81,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
       }
       return;
     }
+    await InstallReferral.restore();
     final storedCode =
         _normalizeReferralInput(await AppPreferences.getPendingReferralCode());
     if (!mounted ||
@@ -161,20 +163,24 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
         // Complete registration with a normal login so the app always enters
         // the same authenticated flow regardless of register response shape.
-        final loginResponse = await apiClient.post(
-          '/auth/login',
-          data: {
-            'phone': normalizedPhone,
-            'password': password,
-          },
-        );
-
-        if (loginResponse.statusCode == 200 ||
-            loginResponse.statusCode == 201) {
-          await apiClient.setTokens(
-            loginResponse.data['accessToken'].toString(),
-            loginResponse.data['refreshToken'].toString(),
+        if (!widget.downloadAfterRegistration ||
+            accessToken == null ||
+            refreshToken == null) {
+          final loginResponse = await apiClient.post(
+            '/auth/login',
+            data: {
+              'phone': normalizedPhone,
+              'password': password,
+            },
           );
+
+          if (loginResponse.statusCode == 200 ||
+              loginResponse.statusCode == 201) {
+            await apiClient.setTokens(
+              loginResponse.data['accessToken'].toString(),
+              loginResponse.data['refreshToken'].toString(),
+            );
+          }
         }
 
         if (_isDriver) {
@@ -192,16 +198,30 @@ class _RegisterScreenState extends State<RegisterScreen> {
               ? '/ref/$code/download'
               : (_isDriver ? '/driver/verification' : '/order');
           setState(() => _isLoading = false);
-          final link = await showDialog<bool>(context:context,builder:(dialog)=>AlertDialog(
-            title:const Text('Восстановление доступа'),
-            content:const Text('Подключите Google или Apple для восстановления пароля. Можно добавить оба аккаунта сейчас или позже в профиле.'),
-            actions:[
-              TextButton(onPressed:()=>Navigator.pop(dialog,false),child:const Text('Позже')),
-              FilledButton(onPressed:()=>Navigator.pop(dialog,true),child:const Text('Подключить')),
-            ],
-          ));
+          if (widget.downloadAfterRegistration) {
+            context.go(next);
+            return;
+          }
+          final link = await showDialog<bool>(
+              context: context,
+              builder: (dialog) => AlertDialog(
+                    title: const Text('Восстановление доступа'),
+                    content: const Text(
+                        'Подключите Google или Apple для восстановления пароля. Можно добавить оба аккаунта сейчас или позже в профиле.'),
+                    actions: [
+                      TextButton(
+                          onPressed: () => Navigator.pop(dialog, false),
+                          child: const Text('Позже')),
+                      FilledButton(
+                          onPressed: () => Navigator.pop(dialog, true),
+                          child: const Text('Подключить')),
+                    ],
+                  ));
           if (!mounted) return;
-          if (link == true) await Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>const LinkedAccountsPage()));
+          if (link == true) {
+            await Navigator.of(context).push(MaterialPageRoute<void>(
+                builder: (_) => const LinkedAccountsPage()));
+          }
           if (mounted) context.go(next);
         }
       }
