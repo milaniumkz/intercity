@@ -1,7 +1,8 @@
 import {sendRecoveryCode} from '../attention/whatsapp.channel';
 import {randomInt, createHmac, timingSafeEqual} from 'crypto';
 import { createHash, randomBytes } from 'crypto';
-import { browserProvider, verifiedSubject } from './recovery-provider';
+import { browserProvider, recoveryProviderAvailability, verifiedSubject } from './recovery-provider';
+import { queueProviderRevocation, sealProviderToken } from './recovery-token';
 import { IdentityService } from '../identity/identity.service';
 import {
     BadRequestException,
@@ -294,7 +295,7 @@ export class AuthService {
 
     async recoveryLinks(userId: string) {
         const rows = await this.prisma.recoveryIdentity.findMany({where:{userId},select:{provider:true}});
-        return { providers: rows.map(row => row.provider) };
+        return { providers: rows.map(row => row.provider), available: recoveryProviderAvailability() };
     }
 
     async startProvider(provider: string, userId?: string) {
@@ -303,54 +304,121 @@ export class AuthService {
         const verifier = randomBytes(32).toString('base64url');
         const nonce = randomBytes(32).toString('hex');
         const user = userId ? await this.prisma.user.findUniqueOrThrow({where:{id:userId}}) : null;
-        await this.prisma.recoveryProof.deleteMany({where:{expiresAt:{lt:new Date()}}});
-        await this.prisma.recoveryProof.create({data:{id:nonce,provider,userId,verifier,ticketHash:createHash('sha256').update(ticket).digest('hex'),purpose:userId?'LINK':'RECOVER',authVersion:user?.authVersion,expiresAt:new Date(Date.now()+300000)}});
+        const expiresAt=new Date(Date.now()+300000);
+        await this.prisma.recoveryProof.create({data:{id:nonce,provider,userId,verifier,ticketHash:createHash('sha256').update(ticket).digest('hex'),purpose:userId?'LINK':'RECOVER',authVersion:user?.authVersion,expiresAt}});
         const url = new URL(config.authorize);
-        url.search = new URLSearchParams({client_id:config.client,redirect_uri:config.redirect,response_type:'code',scope:'openid',state:nonce,nonce,
-            ...(provider==='GOOGLE'?{code_challenge_method:'S256',code_challenge:createHash('sha256').update(verifier).digest('base64url')}:{response_mode:'form_post'})}).toString();
-        return {nonce,ticket,url:url.toString()};
+        url.search = new URLSearchParams({client_id:config.client,redirect_uri:config.redirect,response_type:'code',state:nonce,nonce,
+            ...(provider==='GOOGLE'?{scope:'openid',code_challenge_method:'S256',code_challenge:createHash('sha256').update(verifier).digest('base64url')}:{response_mode:'query'})}).toString();
+        return {nonce,ticket,url:url.toString(),expiresAt:expiresAt.toISOString()};
     }
 
-    async providerCallback(state:string,code:string) {
-        if(typeof state!=='string'||!/^[a-f0-9]{64}$/.test(state)||typeof code!=='string'||code.length>8192) throw new BadRequestException('Некорректное подтверждение');
+    async providerCallback(state:string,code?:string,error?:string) {
+        if(typeof state!=='string'||!/^[a-f0-9]{64}$/.test(state)||(!error && (typeof code!=='string'||!code||code.length>8192))) throw new BadRequestException('Некорректное подтверждение');
         const proof = await this.prisma.recoveryProof.findUnique({where:{id:state}});
-        if(!proof?.verifier||proof.expiresAt<=new Date()||proof.verifiedSubject) throw new UnauthorizedException('Начните вход заново');
-        const config=browserProvider(proof.provider);
-        const response=await fetch(config.exchange,{method:'POST',signal:AbortSignal.timeout(8000),body:new URLSearchParams({
-            code,client_id:config.client,client_secret:config.secret,redirect_uri:config.redirect,grant_type:'authorization_code',
-            ...(proof.provider==='GOOGLE'?{code_verifier:proof.verifier}:{})})});
-        if(!response.ok) throw new UnauthorizedException('Провайдер не подтвердил вход');
-        const data=await response.json();
-        const subject=await verifiedSubject(proof.provider,data.id_token,state);
-        await this.prisma.recoveryProof.updateMany({where:{id:state,verifiedSubject:null,expiresAt:{gt:new Date()}},data:{verifiedSubject:subject,verifier:null}});
-        return 'Аккаунт подтверждён. Вернитесь в приложение InterCity.';
+        if(!proof||proof.expiresAt<=new Date()||!['LINK','RECOVER'].includes(proof.purpose)) throw new BadRequestException('Начните вход заново');
+        if(proof.verifiedSubject) return {status:'verified'};
+        if(proof.status==='CANCELLED') return {status:'cancelled'};
+        if(proof.status==='FAILED') return {status:'failed'};
+        if(proof.status==='PROCESSING') return {status:'pending'};
+        if(error) {
+            const status=error==='access_denied'?'CANCELLED':'FAILED';
+            await this.prisma.recoveryProof.updateMany({where:{id:state,status:'PENDING'},data:{status,verifier:null}});
+            return {status:status==='CANCELLED'?'cancelled':'failed'};
+        }
+        const claim=await this.prisma.recoveryProof.updateMany({where:{id:state,status:'PENDING',verifier:proof.verifier},data:{status:'PROCESSING',verifier:null}});
+        if(!claim.count)return {status:'pending'};
+        let encrypted:string|undefined;
+        try {
+            const config=browserProvider(proof.provider);
+            const response=await fetch(config.exchange,{method:'POST',signal:AbortSignal.timeout(8000),body:new URLSearchParams({
+                code,client_id:config.client,client_secret:config.secret,redirect_uri:config.redirect,grant_type:'authorization_code',
+                ...(proof.provider==='GOOGLE'?{code_verifier:proof.verifier}:{})})});
+            if(!response.ok) throw new Error('Provider exchange rejected');
+            const data=await response.json();
+            if(proof.provider==='APPLE' && typeof data.refresh_token==='string' && data.refresh_token.length<=16000) encrypted=sealProviderToken(data.refresh_token,config.client);
+            const subject=await verifiedSubject(proof.provider,data.id_token,state);
+            const saved=await this.prisma.recoveryProof.updateMany({where:{id:state,status:'PROCESSING',expiresAt:{gt:new Date()}},data:{status:'VERIFIED',verifiedSubject:subject,providerTokenCiphertext:encrypted}});
+            if(!saved.count) { await queueProviderRevocation(this.prisma,proof.provider,encrypted); return {status:'failed'}; }
+            return {status:'verified'};
+        } catch {
+            await queueProviderRevocation(this.prisma,proof.provider,encrypted);
+            await this.prisma.recoveryProof.updateMany({where:{id:state,status:'PROCESSING'},data:{status:'FAILED'}});
+            return {status:'failed'};
+        }
+    }
 
+    private providerGrant(nonce:string,ticketHash:string,userId:string,version:number) {
+        return createHmac('sha256',this.getRequiredSecret('JWT_SECRET')).update(`intercity-recovery-grant-v1:${nonce}:${ticketHash}:${userId}:${version}`).digest('hex');
     }
 
     async finishProvider(provider: string, nonce: string, ticket: string, userId?: string, password?: string) {
         if (typeof nonce !== 'string' || !/^[a-f0-9]{64}$/.test(nonce)) throw new BadRequestException('Некорректный запрос');
-        if(typeof ticket!=='string'||!/^[a-f0-9]{64}$/.test(ticket)) throw new UnauthorizedException('Начните вход заново');
+        if(typeof ticket!=='string'||!/^[a-f0-9]{64}$/.test(ticket)) throw new BadRequestException('Начните вход заново');
+        const preview=await this.prisma.recoveryProof.findUnique({where:{id:nonce}});
+        const owner=!userId&&preview?.verifiedSubject?await this.prisma.recoveryIdentity.findUnique({where:{provider_subject:{provider,subject:preview.verifiedSubject}}}):null;
+        const lockUserId=userId||preview?.resultUserId||owner?.userId;
         return this.prisma.$transaction(async tx => {
+            if(lockUserId)await tx.$executeRaw`SELECT id FROM "User" WHERE id=${lockUserId} FOR UPDATE`;
+            await tx.$executeRaw`SELECT id FROM "RecoveryProof" WHERE id=${nonce} FOR UPDATE`;
             const proof = await tx.recoveryProof.findUnique({where:{id:nonce}});
-            if (!proof || proof.expiresAt<=new Date() || proof.ticketHash!==createHash('sha256').update(ticket).digest('hex') || proof.provider!==provider || proof.userId!==(userId||null)) throw new UnauthorizedException('Начните вход заново');
+            if (!proof || proof.expiresAt<=new Date() || proof.ticketHash!==createHash('sha256').update(ticket).digest('hex') || proof.provider!==provider || proof.userId!==(userId||null)) throw new BadRequestException('Начните вход заново');
+            if(proof.status==='CANCELLED') throw new BadRequestException('Подтверждение отменено. Начните вход заново');
+            if(proof.status==='FAILED') throw new BadRequestException('Провайдер не подтвердил вход. Попробуйте ещё раз');
             if(!proof.verifiedSubject) return {pending:true};
             const subject=proof.verifiedSubject;
-            if (proof.purpose !== (userId?'LINK':'RECOVER') || proof.userId !== (userId || null) || proof.provider !== provider ||
-                !(await tx.recoveryProof.deleteMany({where:{id:nonce,expiresAt:{gt:new Date()}}})).count)
-                throw new UnauthorizedException('Начните подтверждение заново');
+            if (proof.purpose !== (userId?'LINK':'RECOVER') || proof.userId !== (userId || null) || proof.provider !== provider)
+                throw new BadRequestException('Начните подтверждение заново');
             if (userId) {
                 const user = await tx.user.findUniqueOrThrow({where:{id:userId}});
-                if (user.blockedAt || user.authVersion !== proof.authVersion || typeof password !== 'string' || !await bcrypt.compare(password,user.password))
-                    throw new UnauthorizedException('Подтвердите текущий пароль');
-                await tx.recoveryIdentity.create({data:{userId,provider,subject}});
+                if (user.blockedAt) throw new UnauthorizedException('Повторите вход в InterCity');
+                if (user.authVersion !== proof.authVersion) throw new BadRequestException('Начните подтверждение заново');
+                if(proof.status==='COMPLETED') {
+                    const link=await tx.recoveryIdentity.findUnique({where:{provider_subject:{provider,subject}}});
+                    if(link?.userId===userId)return {linked:true};
+                    throw new BadRequestException('Начните подтверждение заново');
+                }
+                if (typeof password !== 'string' || !password || Buffer.byteLength(password)>72 || !await bcrypt.compare(password,user.password)) throw new BadRequestException('Неверный текущий пароль');
+                const attached=await tx.recoveryIdentity.findUnique({where:{provider_subject:{provider,subject}}});
+                if(attached && attached.userId!==userId) {
+                    const owner=await tx.user.findUnique({where:{id:attached.userId}});
+                    if(owner && !owner.phone.startsWith('erased:'))throw new ConflictException('Этот аккаунт уже привязан к другому пользователю');
+                    await tx.recoveryIdentity.delete({where:{provider_subject:{provider,subject}}});
+                }
+                const existing=await tx.recoveryIdentity.findUnique({where:{userId_provider:{userId,provider}}});
+                if(existing && existing.subject!==subject)throw new ConflictException('Сначала отключите текущий аккаунт этого сервиса');
+                await tx.recoveryIdentity.upsert({where:{provider_subject:{provider,subject}},create:{userId,provider,subject,providerTokenCiphertext:proof.providerTokenCiphertext},update:{providerTokenCiphertext:proof.providerTokenCiphertext??undefined}});
+                await tx.recoveryProof.update({where:{id:nonce},data:{status:'COMPLETED',providerTokenCiphertext:null}});
                 return { linked:true };
             }
             const identity = await tx.recoveryIdentity.findUnique({where:{provider_subject:{provider,subject}}});
             const user = identity && await tx.user.findUnique({where:{id:identity.userId}});
             if (!user || user.blockedAt || user.role === 'ADMIN' || user.phone.startsWith('erased:')) throw new UnauthorizedException('Этот способ восстановления недоступен');
-            const grant = randomBytes(32).toString('hex');
+            if(!lockUserId)return {pending:true};
+            if(user.id!==lockUserId)throw new BadRequestException('Начните подтверждение заново');
+            if(proof.status==='COMPLETED') {
+                if(proof.resultUserId!==user.id||proof.resultAuthVersion!==user.authVersion)throw new BadRequestException('Начните подтверждение заново');
+                const grant=this.providerGrant(nonce,proof.ticketHash,user.id,user.authVersion);
+                const stored=await tx.recoveryProof.findUnique({where:{id:createHash('sha256').update(grant).digest('hex')}});
+                if(stored?.purpose!=='PASSWORD'||stored.expiresAt<=new Date())throw new BadRequestException('Начните подтверждение заново');
+                return {grant};
+            }
+            if(proof.providerTokenCiphertext) await tx.recoveryIdentity.update({where:{provider_subject:{provider,subject}},data:{providerTokenCiphertext:proof.providerTokenCiphertext}});
+            const grant = this.providerGrant(nonce,proof.ticketHash,user.id,user.authVersion);
             await tx.recoveryProof.create({data:{id:createHash('sha256').update(grant).digest('hex'),provider,purpose:'PASSWORD',userId:user.id,authVersion:user.authVersion,expiresAt:new Date(Date.now()+300000)}});
+            await tx.recoveryProof.update({where:{id:nonce},data:{status:'COMPLETED',providerTokenCiphertext:null,resultUserId:user.id,resultAuthVersion:user.authVersion}});
             return { grant };
+        });
+    }
+
+    async unlinkProvider(userId:string,provider:string,password:string) {
+        if(!['APPLE','GOOGLE'].includes(provider))throw new BadRequestException('Выберите Google или Apple');
+        return this.prisma.$transaction(async tx=>{
+            await tx.$executeRaw`SELECT id FROM "User" WHERE id=${userId} FOR UPDATE`;
+            const user=await tx.user.findUniqueOrThrow({where:{id:userId}});
+            if(typeof password!=='string'||!password||Buffer.byteLength(password)>72||!await bcrypt.compare(password,user.password))throw new BadRequestException('Неверный текущий пароль');
+            const link=await tx.recoveryIdentity.findUnique({where:{userId_provider:{userId,provider}}});
+            if(link){await queueProviderRevocation(tx,provider,link.providerTokenCiphertext);await tx.recoveryIdentity.delete({where:{provider_subject:{provider,subject:link.subject}}});}
+            return {unlinked:true};
         });
     }
 
@@ -358,7 +426,10 @@ export class AuthService {
         if (typeof grant!=='string' || !/^[0-9a-f]{64}$/.test(grant) || typeof password!=='string' || password.length<12 || Buffer.byteLength(password)>72)
             throw new BadRequestException('Проверьте ссылку восстановления и новый пароль');
         const id=createHash('sha256').update(grant).digest('hex');
+        const preview=await this.prisma.recoveryProof.findUnique({where:{id}});
+        if(!preview?.userId)throw new UnauthorizedException('Начните восстановление заново');
         return this.prisma.$transaction(async tx=>{
+            await tx.$executeRaw`SELECT id FROM "User" WHERE id=${preview.userId} FOR UPDATE`;
             const proof=await tx.recoveryProof.findUnique({where:{id}});
             if (!proof?.userId || proof.authVersion===null || proof.purpose!=='PASSWORD' || !(await tx.recoveryProof.deleteMany({where:{id,expiresAt:{gt:new Date()}}})).count)
                 throw new UnauthorizedException('Начните восстановление заново');

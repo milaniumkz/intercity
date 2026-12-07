@@ -5,6 +5,10 @@ on:
     types: [completed]
     branches: [main]
   workflow_dispatch:
+    inputs:
+      expected_release:
+        description: Optional published application commit (defaults to the current VPS release)
+        required: false
 permissions:
   contents: read
 jobs:
@@ -33,9 +37,11 @@ jobs:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
         run: |
-          ssh "$VPS_USER@$VPS_HOST" bash -s -- "${{ github.event.workflow_run.head_sha || github.sha }}" <<'REMOTE'
+          ssh "$VPS_USER@$VPS_HOST" bash -s -- "${{ inputs.expected_release || github.event.workflow_run.head_sha || '' }}" <<'REMOTE'
           set -euo pipefail
-          docker exec -e EXPECTED_SHA="$1" -i intercity-backend node <<'JS'
+          expected="${1:-$(cat /opt/intercity/current_commit)}"
+          [[ "$expected" =~ ^[a-f0-9]{40}$ ]] || exit 1
+          docker exec -e EXPECTED_SHA="$expected" -i intercity-backend node <<'JS'
           const assert=require('node:assert/strict'),{createHash}=require('node:crypto'),{PrismaClient}=require('@prisma/client');
           const {KaspiService}=require('./dist/src/wallet/kaspi.service');
           const db=new PrismaClient();

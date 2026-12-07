@@ -7,8 +7,16 @@ import com.android.installreferrer.api.InstallReferrerClient
 import com.android.installreferrer.api.InstallReferrerStateListener
 import android.os.Handler
 import android.os.Looper
+import android.content.Intent
 
 class MainActivity : FlutterActivity() {
+    override fun onNewIntent(intent: Intent) {
+        if (intent.data?.scheme == "com.milanium.intercity.recovery" && intent.data?.host == "complete") {
+            setIntent(intent)
+            return // Resume the existing account screen; never route OAuth credentials.
+        }
+        super.onNewIntent(intent)
+    }
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "intercity/install_referrer")

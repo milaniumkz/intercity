@@ -5,6 +5,7 @@ import * as bcrypt from 'bcrypt';
 import { randomUUID } from 'node:crypto';
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
+import { queueProviderRevocation } from './recovery-token';
 
 @Injectable()
 export class AccountDeletionService implements OnModuleInit, OnModuleDestroy {
@@ -98,6 +99,15 @@ export class AccountDeletionService implements OnModuleInit, OnModuleDestroy {
             await tx.taxAccountingIdentity.updateMany({where: {ownerKey: userId}, data: {ownerKey: archiveId}});
             await tx.techEvent.updateMany({where:{userId},data:{ip:null,client:Prisma.DbNull,details:Prisma.DbNull,message:'Персональные сведения удалены по запросу владельца аккаунта'}});
             await tx.accountDeletionFileJob.create({data:{directory:userId}});
+            for (const link of await tx.recoveryIdentity.findMany({where:{userId}})) {
+                await queueProviderRevocation(tx, link.provider, link.providerTokenCiphertext);
+            }
+            for (const proof of await tx.recoveryProof.findMany({where:{OR:[{userId},{resultUserId:userId}],providerTokenCiphertext:{not:null}}})) {
+                await queueProviderRevocation(tx, proof.provider, proof.providerTokenCiphertext);
+            }
+            await tx.recoveryIdentity.deleteMany({where:{userId}});
+            await tx.recoveryProof.deleteMany({where:{OR:[{userId},{resultUserId:userId}]}});
+            await tx.whatsappCode.deleteMany({where:{userId}});
             await tx.user.delete({where: {id: userId}});
             return driverId;
         }, {maxWait: 10000, timeout: 30000});

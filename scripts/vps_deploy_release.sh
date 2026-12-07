@@ -131,6 +131,24 @@ if firebase:
     if "'" in encoded:
         raise SystemExit('Unsupported Firebase credential quoting')
     lines.append("FIREBASE_SERVICE_ACCOUNT_JSON='" + encoded + "'")
+recovery = json.loads(Path(sys.argv[1]).read_text()).get('recovery', {})
+allowed = {'GOOGLE_RECOVERY_CLIENT_IDS', 'GOOGLE_RECOVERY_CLIENT_SECRET',
+           'APPLE_RECOVERY_CLIENT_IDS', 'APPLE_RECOVERY_PRIVATE_KEY_BASE64',
+           'APPLE_RECOVERY_KEY_ID', 'APPLE_RECOVERY_TEAM_ID',
+           'RECOVERY_TOKEN_ENCRYPTION_KEY', 'RECOVERY_OAUTH_CALLBACK'}
+if not isinstance(recovery, dict) or set(recovery) - allowed:
+    raise SystemExit('Unsupported recovery configuration fields')
+for name, value in recovery.items():
+    if not isinstance(value, str) or not value or len(value) > 16000 or any(c in value for c in "'\r\n\x00"):
+        raise SystemExit('Invalid recovery credential format')
+    if name == 'RECOVERY_TOKEN_ENCRYPTION_KEY':
+        if len(value) < 32:
+            raise SystemExit('Recovery encryption key is too short')
+        old = next((line.split('=', 1)[1].strip().strip("'\"") for line in lines if line.startswith(name + '=')), '')
+        if old and old != value:
+            raise SystemExit('Recovery encryption key rotation requires a separate migration')
+    lines = [line for line in lines if not re.match(r'^\s*' + name + r'\s*=', line)]
+    lines.append(name + "='" + value + "'")
 temporary = path.with_suffix('.geocoder.tmp')
 fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
 with os.fdopen(fd, 'w') as file:

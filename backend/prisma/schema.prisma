@@ -1317,6 +1317,7 @@ model VtbSandboxPayment {
 }
 
 model RecoveryIdentity {
+  providerTokenCiphertext String?
   provider String
   subject String
   userId String
@@ -1324,6 +1325,10 @@ model RecoveryIdentity {
   @@unique([userId, provider])
 }
 model RecoveryProof {
+  resultUserId String?
+  resultAuthVersion Int?
+  status String @default("PENDING")
+  providerTokenCiphertext String?
   ticketHash String?
   verifiedSubject String?
   verifier String?
@@ -1334,6 +1339,16 @@ model RecoveryProof {
   expiresAt DateTime
   authVersion Int?
   @@index([expiresAt])
+}
+
+model RecoveryRevocation {
+  id String @id
+  provider String
+  tokenCiphertext String
+  attempts Int @default(0)
+  nextAttemptAt DateTime @default(now())
+  createdAt DateTime @default(now())
+  @@index([nextAttemptAt])
 }
 
 model WhatsappCode {

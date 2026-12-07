@@ -3,7 +3,8 @@ import '../../../core/services/pwa_support.dart';
 import '../../../core/utils/referral_code.dart';
 import '../../../core/services/install_referral.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart'
+    show kIsWeb, defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import '../../../core/api/api_client.dart';
@@ -117,6 +118,19 @@ class _RegisterScreenState extends State<RegisterScreen> {
   }
 
   String? _normalizeReferralInput(String? raw) => normalizeReferralCode(raw);
+
+  Future<void> _pasteInvitation() async {
+    final code = await InstallReferral.pasteInvitation();
+    if (!mounted) return;
+    if (code == null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text(
+              'Скопируйте ссылку приглашения InterCity и разрешите её вставку.')));
+      return;
+    }
+    _referralReady = _loadReferralCode();
+    await _referralReady;
+  }
 
   @override
   void dispose() {
@@ -480,6 +494,17 @@ class _RegisterScreenState extends State<RegisterScreen> {
                                       child: Text(
                                           'Приглашение сохранено. Оно применится автоматически, если ссылка действительна. Недействительное приглашение не мешает регистрации.')),
                                 ]),
+                              ],
+                              if (!kIsWeb &&
+                                  defaultTargetPlatform == TargetPlatform.iOS &&
+                                  (_referralCode ?? '').isEmpty) ...[
+                                const Text(
+                                    'Установили InterCity по приглашению? Вставьте ссылку перед регистрацией.'),
+                                TextButton.icon(
+                                  onPressed: _pasteInvitation,
+                                  icon: const Icon(Icons.content_paste_rounded),
+                                  label: const Text('Вставить приглашение'),
+                                ),
                               ],
                             ],
                           ),

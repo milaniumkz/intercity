@@ -278,7 +278,7 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await LocalizationService.init();
   await ApiClient.init();
-  await InstallReferral.restore();
+  unawaited(InstallReferral.restore());
   unawaited(_initializeBackgroundServices());
   runApp(const ProviderScope(child: IntercityApp()));
   WidgetsBinding.instance.addPostFrameCallback((_) => removeWebSplash());

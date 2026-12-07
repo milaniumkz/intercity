@@ -8,6 +8,13 @@
 		<string>$(DEVELOPMENT_LANGUAGE)</string>
 		<key>CFBundleDisplayName</key>
 		<string>InterCity</string>
+		<key>FlutterDeepLinkingEnabled</key>
+		<false/>
+		<key>CFBundleURLTypes</key>
+		<array><dict>
+			<key>CFBundleURLName</key><string>InterCity account recovery</string>
+			<key>CFBundleURLSchemes</key><array><string>com.milanium.intercity.recovery</string></array>
+		</dict></array>
 		<key>CFBundleExecutable</key>
 		<string>$(EXECUTABLE_NAME)</string>
 		<key>CFBundleIdentifier</key>

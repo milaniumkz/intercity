@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/constants/app_constants.dart';
 import '../../../core/services/app_preferences.dart';
+import '../../../core/services/install_referral.dart';
 import '../../../core/theme/theme_controller.dart';
 import '../../../core/widgets/ic_premium.dart';
 
@@ -40,6 +41,9 @@ class _ReferralLandingPageState extends State<ReferralLandingPage> {
   String? _googlePlayUrl;
   bool _navigationStarted = false;
   bool _autoStoreOpened = false;
+  bool _iosDeferred = false;
+  bool _installing = false;
+  bool _copyFailed = false;
 
   @override
   void initState() {
@@ -80,6 +84,11 @@ class _ReferralLandingPageState extends State<ReferralLandingPage> {
         _appStoreUrl = response.data['appStoreUrl'] as String?;
         _testFlightUrl = response.data['testFlightUrl'] as String?;
         _iosMode = response.data['iosDistributionMode'] as String? ?? 'web';
+        _iosDeferred = kIsWeb &&
+            _isIos &&
+            response.data['iosDeferredReferralEnabled'] == true &&
+            _iosMode == 'appstore' &&
+            _appStoreUrl != null;
         final play = response.data['googlePlayUrl'] as String?;
         if (play != null) {
           final uri = Uri.parse(play);
@@ -96,7 +105,9 @@ class _ReferralLandingPageState extends State<ReferralLandingPage> {
         final directPlay = defaultTargetPlatform == TargetPlatform.android &&
             response.data['androidInstallReferrerEnabled'] == true &&
             _googlePlayUrl != null;
-        if (directPlay) {
+        if (_iosDeferred) {
+          // A user tap is required to save the invitation before leaving Safari.
+        } else if (directPlay) {
           await _openStore(_googlePlayUrl!);
         } else {
           context.go('/register/passenger?ref=$_code&download=1');
@@ -149,9 +160,14 @@ class _ReferralLandingPageState extends State<ReferralLandingPage> {
   }
 
   Future<void> _openStore(String url) async {
-    final opened = await launchUrl(Uri.parse(url),
-        mode: LaunchMode.externalApplication,
-        webOnlyWindowName: kIsWeb ? '_self' : null);
+    var opened = false;
+    try {
+      opened = await launchUrl(Uri.parse(url),
+          mode: LaunchMode.externalApplication,
+          webOnlyWindowName: kIsWeb ? '_self' : null);
+    } catch (_) {
+      // Keep the invitation and the retry button if the OS rejects navigation.
+    }
     if (!opened && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Не удалось открыть магазин приложений')),
@@ -164,6 +180,24 @@ class _ReferralLandingPageState extends State<ReferralLandingPage> {
   }
 
   String get _referralLink => '${AppConstants.publicWebUrl}/#/ref/$_code';
+
+  Future<void> _installWithInvitation() async {
+    if (_installing || _appStoreUrl == null) return;
+    setState(() {
+      _installing = true;
+      _copyFailed = false;
+    });
+    try {
+      // This is the first async operation after the tap, preserving browser
+      // clipboard permission. Never leave for the store after a failed copy.
+      await InstallReferral.copyThenOpenStore(
+          _code, () => _openStore(_appStoreUrl!));
+    } catch (_) {
+      if (mounted) setState(() => _copyFailed = true);
+    } finally {
+      if (mounted) setState(() => _installing = false);
+    }
+  }
 
   Future<void> _saveReferral() async {
     final code = _code;
@@ -271,7 +305,9 @@ class _ReferralLandingPageState extends State<ReferralLandingPage> {
                                         : 'Установите приложение и войдите с тем же номером телефона и паролем. Приглашение хранится в аккаунте и не потеряется при установке.')
                                 : 'Подтверждаем сохранение вашего аккаунта на сервере.')
                             : _saved
-                                ? 'Приглашение сохранено. Создайте аккаунт, затем установите InterCity из магазина и войдите с тем же номером телефона — пригласивший будет учтён.'
+                                ? (_iosDeferred
+                                    ? 'Нажмите «Установить InterCity»: сохраним ссылку приглашения и откроем App Store. При первом запуске разрешите вставку ссылки. Затем зарегистрируйтесь в приложении — приглашение подставится автоматически. До запуска приложения не копируйте другой текст.'
+                                    : 'Приглашение сохранено. Создайте аккаунт, затем установите InterCity из магазина и войдите с тем же номером телефона — пригласивший будет учтён.')
                                 : 'Сохраняем приглашение...',
                         style: TextStyle(
                           color: colorScheme.onSurfaceVariant,
@@ -304,11 +340,26 @@ class _ReferralLandingPageState extends State<ReferralLandingPage> {
                       const SizedBox(height: 18),
                       if (!widget.downloadOnly)
                         ICGradientButton(
-                          label: 'Зарегистрироваться',
+                          label: _iosDeferred
+                              ? 'Установить InterCity'
+                              : 'Зарегистрироваться',
                           icon: Icons.arrow_forward_rounded,
-                          onPressed: () => context
-                              .go('/register/passenger?ref=$_code&download=1'),
+                          loading: _installing,
+                          onPressed: _installing
+                              ? null
+                              : _iosDeferred
+                                  ? _installWithInvitation
+                                  : () => context.go(
+                                      '/register/passenger?ref=$_code&download=1'),
                         ),
+                      if (_copyFailed) ...[
+                        const Text(
+                            'Браузер не разрешил сохранить приглашение. Повторите установку или сначала закрепите приглашение в аккаунте.'),
+                        TextButton(
+                            onPressed: () => context.go(
+                                '/register/passenger?ref=$_code&download=1'),
+                            child: const Text('Зарегистрироваться в браузере')),
+                      ],
                       const SizedBox(height: 10),
                       if (widget.downloadOnly &&
                           _accountReady &&
