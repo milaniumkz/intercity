@@ -37,7 +37,8 @@ class InstallReferral {
         await storage.write(_consumedKey, '1');
         return;
       }
-      final raw = await channel.invokeMethod<String>('read');
+      final raw = await channel.invokeMethod<String>('read')
+          .timeout(const Duration(seconds: 5));
       final code = referralFromInstall(raw ?? '');
       if (code != null &&
           (await AppPreferences.getPendingReferralCode() ?? '').isEmpty) {

@@ -24,7 +24,15 @@ class _RegistrationApi extends ApiClient {
 }
 
 void main() {
-  setUp(() => FlutterSecureStorage.setMockInitialValues({}));
+  setUp(() {
+    FlutterSecureStorage.setMockInitialValues({});
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+            const MethodChannel('intercity/install_referrer'), (_) async => null);
+  });
+  tearDown(() => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+      .setMockMethodCallHandler(
+          const MethodChannel('intercity/install_referrer'), null));
   testWidgets('registration completes without requesting device location',
       (tester) async {
     final locationCalls = <String>[];
