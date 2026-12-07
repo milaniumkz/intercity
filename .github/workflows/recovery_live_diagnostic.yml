@@ -42,3 +42,4 @@ jobs:
             try{console.log('recentProofs',JSON.stringify(await p.recoveryProof.groupBy({by:['provider','status'],where:{expiresAt:{gt:new Date(Date.now()-3600000)}},_count:true})));}finally{await p.$disconnect();}
           })().catch(()=>{console.error('Diagnostic failed without exposing credentials');process.exitCode=1});
           NODE
+          ssh "$VPS_USER@$VPS_HOST" 'docker logs --since 15m intercity-backend 2>&1 | grep "^RecoveryProviderFailure " | tail -10 || true'
