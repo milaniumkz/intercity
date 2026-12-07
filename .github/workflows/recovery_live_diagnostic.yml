@@ -38,6 +38,12 @@ jobs:
               const r=await fetch('https://oauth2.googleapis.com/token',{method:'POST',signal:AbortSignal.timeout(8000),body:new URLSearchParams({client_id:process.env.GOOGLE_RECOVERY_CLIENT_IDS,client_secret:process.env.GOOGLE_RECOVERY_CLIENT_SECRET,redirect_uri:process.env.RECOVERY_OAUTH_CALLBACK,grant_type:'authorization_code',code:'intercity-invalid-diagnostic-code'})});
               const d=await r.json();console.log('GOOGLE_CLIENT',JSON.stringify({status:r.status,error:['invalid_grant','invalid_client','unauthorized_client','invalid_request'].includes(d.error)?d.error:'other'}));
             }catch(e){console.log('GOOGLE_CLIENT',JSON.stringify({failure:e.name,network:e.cause?.code}));}
+            try{
+              const {browserProvider}=require('./dist/src/auth/recovery-provider');
+              const c=browserProvider('APPLE');
+              const r=await fetch(c.exchange,{method:'POST',signal:AbortSignal.timeout(8000),body:new URLSearchParams({client_id:c.client,client_secret:c.secret,redirect_uri:c.redirect,grant_type:'authorization_code',code:'intercity-invalid-diagnostic-code'})});
+              const d=await r.json();console.log('APPLE_CLIENT',JSON.stringify({status:r.status,error:['invalid_grant','invalid_client','unauthorized_client','invalid_request'].includes(d.error)?d.error:'other'}));
+            }catch(e){console.log('APPLE_CLIENT',JSON.stringify({failure:e.name,network:e.cause?.code}));}
             const {PrismaClient}=require('@prisma/client');const p=new PrismaClient();
             try{console.log('recentProofs',JSON.stringify(await p.recoveryProof.groupBy({by:['provider','status'],where:{expiresAt:{gt:new Date(Date.now()-3600000)}},_count:true})));}finally{await p.$disconnect();}
           })().catch(()=>{console.error('Diagnostic failed without exposing credentials');process.exitCode=1});

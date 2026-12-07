@@ -5,6 +5,17 @@
   const payload = {state: query.get('state'), code: query.get('code'), error: query.get('error')};
   history.replaceState(null, '', location.pathname);
   const status = document.getElementById('status');
+  function returnToApplication() {
+    if (/Android|iPhone|iPad|iPod/.test(navigator.userAgent) ||
+        (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent))) {
+      location.href = 'com.milanium.intercity.recovery://complete';
+      setTimeout(function () {
+        if (document.visibilityState === 'visible') {
+          location.replace('https://inter-city-pkzpps.firebaseapp.com/recovery/complete');
+        }
+      }, 1500);
+    }
+  }
   if (!payload.state || (!payload.code && !payload.error)) {
     status.textContent = 'Начните привязку или восстановление в приложении InterCity.';
     return;
@@ -36,18 +47,11 @@
     };
     status.textContent = messages[result.status] || messages.failed;
     if (['verified', 'cancelled', 'failed', 'pending'].includes(result.status)) {
-      if (/Android|iPhone|iPad|iPod/.test(navigator.userAgent) ||
-          (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent))) {
-        location.href = 'com.milanium.intercity.recovery://complete';
-        setTimeout(function () {
-          if (document.visibilityState === 'visible') {
-            location.replace('https://inter-city-pkzpps.firebaseapp.com/recovery/complete');
-          }
-        }, 1500);
-      }
+      returnToApplication();
     }
   } catch (_) {
     status.textContent = 'Связь прервалась. Вернитесь в InterCity: приложение проверит результат. Если подтверждение не завершилось, начните вход заново.';
+    returnToApplication();
   } finally {
     payload.code = null;
     payload.state = null;
