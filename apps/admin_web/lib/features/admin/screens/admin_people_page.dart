@@ -402,8 +402,16 @@ class _AdminPersonPageState extends State<AdminPersonPage> {
 
   Future<void> _edit() async {
     final u = _data!['user'] as Map;
-    String name = '${u['name']}', phone = '${u['phone']}', reason = '';
+    final originalName = '${u['name'] ?? ''}'.trim();
+    final originalPhone = '${u['phone'] ?? ''}'.trim();
+    final originalCity = '${u['city']?['name'] ?? ''}';
+    String name = originalName, phone = originalPhone, reason = '';
     String? cityId = u['cityId'];
+    Map<String, dynamic> changedFields() => {
+          if (name.trim() != originalName) 'name': name.trim(),
+          if (phone.trim() != originalPhone) 'phone': phone.trim(),
+          if (cityId != u['cityId']) 'cityId': cityId,
+        };
     bool cityValid = true;
     final values = await showDialog<Map<String, dynamic>>(
         context: context,
@@ -418,20 +426,23 @@ class _AdminPersonPageState extends State<AdminPersonPage> {
                                 children: [
                               TextFormField(
                                   initialValue: name,
-                                  onChanged: (v) => name = v,
-                                  decoration:
-                                      const InputDecoration(labelText: 'Имя')),
+                                  onChanged: (v) => update(() => name = v),
+                                  textCapitalization: TextCapitalization.words,
+                                  maxLength: 100,
+                                  decoration: const InputDecoration(
+                                      labelText: 'Имя и фамилия',
+                                      hintText: 'Например, Олег Иванов')),
                               const SizedBox(height: 12),
                               TextFormField(
                                   initialValue: phone,
-                                  onChanged: (v) => phone = v,
+                                  onChanged: (v) => update(() => phone = v),
                                   keyboardType: TextInputType.phone,
                                   decoration: const InputDecoration(
                                       labelText: 'Телефон, начиная с +7')),
                               const SizedBox(height: 12),
                               Autocomplete<Map<String, dynamic>>(
-                                  initialValue: TextEditingValue(
-                                      text: '${u['city']?['name'] ?? ''}'),
+                                  initialValue:
+                                      TextEditingValue(text: originalCity),
                                   displayStringForOption: (o) =>
                                       '${o['name']} • ${o['countryCode']} ${o['region'] ?? ''}',
                                   optionsBuilder: (value) async {
@@ -463,10 +474,11 @@ class _AdminPersonPageState extends State<AdminPersonPage> {
                                           focusNode: focus,
                                           onChanged: (v) => update(() {
                                                 cityValid = v.trim().isEmpty ||
-                                                    v.trim() ==
-                                                        '${u['city']?['name'] ?? ''}';
-                                                if (v.trim().isEmpty) {
-                                                  cityId = null;
+                                                    v.trim() == originalCity;
+                                                if (cityValid) {
+                                                  cityId = v.trim().isEmpty
+                                                      ? null
+                                                      : u['cityId'];
                                                 }
                                               }),
                                           decoration: InputDecoration(
@@ -488,14 +500,13 @@ class _AdminPersonPageState extends State<AdminPersonPage> {
                           onPressed: () => Navigator.pop(dialog),
                           child: const Text('Отмена')),
                       FilledButton(
-                          onPressed: reason.trim().length < 5 || !cityValid
+                          onPressed: reason.trim().length < 5 ||
+                                  !cityValid ||
+                                  name.trim().length < 2 ||
+                                  changedFields().isEmpty
                               ? null
                               : () => Navigator.pop(dialog, {
-                                    'fields': {
-                                      'name': name.trim(),
-                                      'phone': phone.trim(),
-                                      'cityId': cityId
-                                    },
+                                    'fields': changedFields(),
                                     'reason': reason.trim()
                                   }),
                           child: const Text('Сохранить'))

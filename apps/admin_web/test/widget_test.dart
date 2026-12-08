@@ -93,11 +93,17 @@ void main() {
     expect(find.text('Карточка пользователя'), findsNothing);
     await tester.tap(find.text('Изменить данные'));
     await tester.pumpAndSettle();
+    await tester.enterText(
+        find.widgetWithText(TextFormField, 'Имя и фамилия'), 'Олег Иванов');
     await tester.enterText(find.widgetWithText(TextField, 'Причина изменения'),
         'Исправление данных');
     await tester.pump();
     await tester.tap(find.widgetWithText(FilledButton, 'Сохранить'));
     await tester.pumpAndSettle();
+    expect(api.lastPatchData, {
+      'fields': {'name': 'Олег Иванов'},
+      'reason': 'Исправление данных',
+    });
     await tester.tap(find.text('Водители').last);
     await tester.pumpAndSettle();
     expect(find.widgetWithText(TextField, 'ID водителя'), findsNothing);
@@ -245,6 +251,7 @@ void main() {
 
 class _FakeAdminApi implements AdminApi {
   final List<String> calls = [];
+  Object? lastPatchData;
   Map<String, dynamic> _person(bool driver) => {
         'id': driver ? 'user-driver' : 'user-1',
         'name': driver ? 'Олег' : 'Пассажир',
@@ -474,6 +481,7 @@ class _FakeAdminApi implements AdminApi {
   @override
   Future<Response<dynamic>> patch(String path, {data}) async {
     calls.add('PATCH $path');
+    lastPatchData = data;
     return _response(path, {'ok': true});
   }
 
