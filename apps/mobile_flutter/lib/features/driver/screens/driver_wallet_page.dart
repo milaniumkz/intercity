@@ -317,13 +317,35 @@ class _DriverWalletPageState extends State<DriverWalletPage>
         webOnlyWindowName: '_self');
   }
 
+  Future<void> _showTopupNotice(String message, {String title = 'Пополнение'}) {
+    return showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialog) => AlertDialog(
+        icon: const Icon(Icons.info_outline_rounded),
+        title: Text(title),
+        content: SingleChildScrollView(child: Text(message)),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.pop(dialog),
+            child: const Text('Понятно'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _showKaspiTopup() async {
     final res = await _api.get('/wallet/kaspi/instructions');
     if (!mounted) return;
     final data = Map<String, dynamic>.from(res.data as Map);
     if (data['available'] != true) {
-      setState(
-          () => _message = (data['message'] ?? 'Kaspi недоступен').toString());
+      await _showTopupNotice(
+        (data['message'] ?? 'Kaspi недоступен').toString(),
+        title: data['fioRequired'] == true
+            ? 'Укажите полное ФИО'
+            : 'Пополнение через Kaspi',
+      );
       return;
     }
     final account = (data['account'] ?? '').toString();
@@ -334,7 +356,9 @@ class _DriverWalletPageState extends State<DriverWalletPage>
         if (opened) {
           await _load();
         } else {
-          setState(() => _message = 'Не удалось открыть Kaspi. Попробуйте ещё раз.');
+          await _showTopupNotice(
+              'Не удалось открыть Kaspi. Попробуйте ещё раз.',
+              title: 'Пополнение через Kaspi');
         }
       }
       return;
@@ -436,7 +460,7 @@ class _DriverWalletPageState extends State<DriverWalletPage>
       await _load();
       if (mounted) _beginTopupCheck(id, manual: data['provider'] == 'MANUAL');
     } catch (e) {
-      if (mounted) setState(() => _message = errorMessageRu(e));
+      if (mounted) await _showTopupNotice(errorMessageRu(e));
     } finally {
       if (mounted) setState(() => _topupBusy = false);
     }

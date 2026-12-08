@@ -429,9 +429,13 @@ class _AdminPersonPageState extends State<AdminPersonPage> {
                                   onChanged: (v) => update(() => name = v),
                                   textCapitalization: TextCapitalization.words,
                                   maxLength: 100,
-                                  decoration: const InputDecoration(
-                                      labelText: 'Имя и фамилия',
-                                      hintText: 'Например, Олег Иванов')),
+                                  decoration: InputDecoration(
+                                      labelText: 'ФИО',
+                                      hintText: 'Иванов Олег Сергеевич',
+                                      helperMaxLines: 2,
+                                      helperText: u['driverProfile'] != null
+                                          ? 'Для Kaspi укажите фамилию, имя и отчество как в удостоверении.'
+                                          : 'Укажите фамилию, имя и отчество, если оно есть.')),
                               const SizedBox(height: 12),
                               TextFormField(
                                   initialValue: phone,

@@ -7,6 +7,7 @@ import 'package:intercity_mobile/features/driver/screens/driver_wallet_page.dart
 
 class _Api extends ApiClient {
   Map? created;
+  Map<String, dynamic>? kaspiInstructions;
   bool pending = false;
   bool approved = true;
   bool demo = false;
@@ -21,13 +22,14 @@ class _Api extends ApiClient {
       Response(
           requestOptions: RequestOptions(path: path),
           data: path == '/wallet/kaspi/instructions'
-              ? {
-                  'available': true,
-                  'account': '70000000001',
-                  'paymentUrl': null,
-                  'bankConnectionReady': false,
-                  'message': 'Оплата Kaspi находится на подключении у банка.'
-                }
+              ? kaspiInstructions ??
+                  {
+                    'available': true,
+                    'account': '70000000001',
+                    'paymentUrl': null,
+                    'bankConnectionReady': false,
+                    'message': 'Оплата Kaspi находится на подключении у банка.'
+                  }
               : {
                   'money': money,
                   'bonus': 0,
@@ -122,6 +124,35 @@ void main() {
     await tester.tap(find.text('Обновить баланс'));
     await tester.pumpAndSettle();
     expect(api.money, 200);
+  });
+
+  testWidgets('missing Kaspi name opens a persistent dialog without scrolling',
+      (tester) async {
+    final api = _Api()
+      ..kaspiInstructions = {
+        'available': false,
+        'fioRequired': true,
+        'message': 'Укажите фамилию, имя и отчество в карточке водителя.',
+      };
+    await open(tester, api);
+    await tester.tap(find.text('Пополнить'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Kaspi'));
+    await tester.pumpAndSettle();
+
+    final dialog = find.byType(AlertDialog);
+    expect(
+        find.descendant(of: dialog, matching: find.text('Укажите полное ФИО')),
+        findsOneWidget);
+    expect(
+        find.descendant(of: dialog, matching: find.textContaining('отчество')),
+        findsOneWidget);
+    await tester.pump(const Duration(seconds: 10));
+    expect(dialog, findsOneWidget);
+    await tester.tap(find.text('Понятно'));
+    await tester.pumpAndSettle();
+    expect(dialog, findsNothing);
+    expect(api.created, isNull);
   });
 
   testWidgets(

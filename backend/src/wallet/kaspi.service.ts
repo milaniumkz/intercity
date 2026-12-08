@@ -30,7 +30,7 @@ export class KaspiService {
         const user=await this.prisma.user.findUnique({where:{id:userId},include:{driverProfile:true}});
         if (!user?.driverProfile || user.blockedAt) return {available:false,message:'Пополнение Kaspi доступно водителям с действующим счётом.'};
         const fio=kaspiDriverFio(user.name);
-        if(!fio)return {available:false,account:user.phone.replace(/\D/g,''),currency:'KZT',fioRequired:true,message:'Для пополнения через Kaspi укажите полное ФИО: фамилию, имя и отчество. Обратитесь в поддержку для обновления карточки водителя.'};
+        if(!fio)return {available:false,account:user.phone.replace(/\D/g,''),currency:'KZT',fioRequired:true,message:'Для пополнения через Kaspi в карточке водителя должны быть фамилия, имя и отчество как в удостоверении. Если данные неполные, попросите поддержку обновить поле «ФИО».'};
         const account=user.phone.replace(/\D/g,'');
         if (!/^7\d{10}$/.test(account)) return {available:false,message:'Проверьте номер телефона в профиле водителя.'};
         const url=new URL('https://kaspi.kz/pay/InterCity');

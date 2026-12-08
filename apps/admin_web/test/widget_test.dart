@@ -94,14 +94,14 @@ void main() {
     await tester.tap(find.text('Изменить данные'));
     await tester.pumpAndSettle();
     await tester.enterText(
-        find.widgetWithText(TextFormField, 'Имя и фамилия'), 'Олег Иванов');
+        find.widgetWithText(TextFormField, 'ФИО'), 'Иванов Олег Сергеевич');
     await tester.enterText(find.widgetWithText(TextField, 'Причина изменения'),
         'Исправление данных');
     await tester.pump();
     await tester.tap(find.widgetWithText(FilledButton, 'Сохранить'));
     await tester.pumpAndSettle();
     expect(api.lastPatchData, {
-      'fields': {'name': 'Олег Иванов'},
+      'fields': {'name': 'Иванов Олег Сергеевич'},
       'reason': 'Исправление данных',
     });
     await tester.tap(find.text('Водители').last);
