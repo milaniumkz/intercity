@@ -49,6 +49,15 @@ test('customer directory, both trip stores, protected edits and driver settings 
    assert.equal((await customerTrips(db,{userId:passenger.id})).total,2);
    await controller.edit({user:{sub:admin.id}},passenger.id,{fields:{blocked:false},reason:'Проверка разблокировки'});
   });
+  await t.test('only a driver administrator assigns a supported vehicle class', async () => {
+   const fields = {vehicleClass:'COMFORT'};
+   await assert.rejects(controller.editDriver({user:{sub:passenger.id}},driverUser.id,{fields,reason:'Assign class'}),/Нет доступа/);
+   await assert.rejects(controller.editDriver({user:{sub:admin.id}},driverUser.id,{fields:{vehicleClass:'UNKNOWN'},reason:'Assign class'}),/класс автомобиля/);
+   const result = await controller.editDriver({user:{sub:admin.id}},driverUser.id,{fields,reason:'Assign class'});
+   assert.equal(result.profile.vehicleClass,'COMFORT');
+   assert.equal(result.profile.status,'ACTIVE');
+   assert.equal((await customerOverview(db,driverUser.id)).user.driverProfile.vehicleClass,'COMFORT');
+  });
   await t.test('driver modes save without resetting approval, car changes are blocked during trips',async()=>{
    const result=await db.$transaction(tx=>editDriverRecord(tx,driverUser.id,{fields:{acceptDelivery:false,acceptCargo:true},reason:'Настройки заказов'}));assert.equal(result.profile.status,'ACTIVE');assert.equal(result.profile.acceptDelivery,false);
    await assert.rejects(db.$transaction(tx=>editDriverRecord(tx,driverUser.id,{fields:{carNumber:'B777BB77'},reason:'Замена автомобиля'})),/активной поездки/);

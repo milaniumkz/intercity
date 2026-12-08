@@ -64,22 +64,24 @@ class _LinkedAccountsState extends State<LinkedAccountsPage> {
       return;
     }
     String currentPassword = '';
-    final approved = await showDialog<bool>(
-        context: context,
-        builder: (dialog) => AlertDialog(
-              title: const Text('Подтвердите пароль InterCity'),
-              content: TextField(
-                  obscureText: true, onChanged: (v) => currentPassword = v),
-              actions: [
-                TextButton(
-                    onPressed: () => Navigator.pop(dialog),
-                    child: const Text('Отмена')),
-                FilledButton(
-                    onPressed: () => Navigator.pop(dialog, true),
-                    child: const Text('Продолжить'))
-              ],
-            ));
-    if (!mounted || approved != true || currentPassword.isEmpty) return;
+    if (unlink) {
+      final approved = await showDialog<bool>(
+          context: context,
+          builder: (dialog) => AlertDialog(
+                title: const Text('Подтвердите пароль InterCity'),
+                content: TextField(
+                    obscureText: true, onChanged: (v) => currentPassword = v),
+                actions: [
+                  TextButton(
+                      onPressed: () => Navigator.pop(dialog),
+                      child: const Text('Отмена')),
+                  FilledButton(
+                      onPressed: () => Navigator.pop(dialog, true),
+                      child: const Text('Продолжить'))
+                ],
+              ));
+      if (!mounted || approved != true || currentPassword.isEmpty) return;
+    }
     setState(() {
       busy = true;
       message = '';
@@ -89,8 +91,7 @@ class _LinkedAccountsState extends State<LinkedAccountsPage> {
         await api.post('/auth/recovery/link/unlink',
             data: {'provider': provider, 'password': currentPassword});
       } else {
-        await providerSignIn(api, provider,
-            password: currentPassword, active: () => mounted);
+        await providerSignIn(api, provider, link: true, active: () => mounted);
       }
       await load();
     } catch (e) {

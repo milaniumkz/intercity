@@ -4,6 +4,7 @@ const {IdentityService}=require('../dist/src/identity/identity.service');
 const {DriverDocumentService}=require('../dist/src/identity/driver-document.service');
 const {AdminService}=require('../dist/src/admin/admin.service');
 const {AdminController}=require('../dist/src/admin/admin.controller');
+const {DriverService}=require('../dist/src/driver/driver.service');
 const database=process.env.DISPATCH_TEST_DATABASE_URL;
 test('driver document matching, authoritative vehicle correction and uncertain-document review',{skip:!database},async t=>{
  const url=new URL(database);assert.equal(url.hostname,'127.0.0.1');assert.equal(url.pathname,'/dispatch_test');
@@ -42,6 +43,14 @@ test('driver document matching, authoritative vehicle correction and uncertain-d
   });
   await t.test('a driver cannot submit another account’s document',async()=>{
    const foreign=await file('passport',admin.id);await db.driverProfile.update({where:{id:driver.id},data:{passportUrl:`/api/driver/docs/files/${foreign.id}`}});await assert.rejects(docs.check(user.id),/Недопустимый документ/);
+  });
+  await t.test('submitting driver documents no longer invokes the verification engine', async () => {
+   const drivers=new DriverService(db);
+   await assert.rejects(docs.assertVerified(user.id), /сверку/);
+   const result=await drivers.completeDocs(user.id,{});
+   assert.equal(result.id,driver.id);
+   assert.equal(result.status,'PENDING');
+   assert.notEqual(result.passportUrl,null);
   });
   await t.test('only an authorized admin can activate a driver without documents, and review revokes it',async()=>{
    await db.driverProfile.update({where:{id:driver.id},data:{passportUrl:null,driverLicenseUrl:null,techPassportFrontUrl:null}});

@@ -1,7 +1,7 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
-export const customerSelect = {id:true,publicId:true,name:true,phone:true,role:true,cityId:true,blockedAt:true,createdAt:true,updatedAt:true,pushPlatform:true,city:{select:{id:true,name:true}},driverProfile:{select:{id:true,status:true,manuallyApprovedAt:true,carModel:true,carNumber:true,rejectionReason:true,acceptCityFixed:true,acceptCityAuction:true,acceptIntercity:true,acceptDelivery:true,acceptCargo:true,createdAt:true,online:{select:{isOnline:true,lastLocationAt:true}},rating:true,priorityFlags:true,serviceStats:{select:{activityScore:true,activityBlockedUntil:true,serviceStartAt:true}},fuelBonus:{select:{bonusActiveUntil:true}}}},biometricProfile:{select:{status:true,enrolledAt:true}}} satisfies Prisma.UserSelect;
+export const customerSelect = {id:true,publicId:true,name:true,phone:true,role:true,cityId:true,blockedAt:true,createdAt:true,updatedAt:true,pushPlatform:true,city:{select:{id:true,name:true}},driverProfile:{select:{id:true,status:true,manuallyApprovedAt:true,vehicleClass:true,carModel:true,carNumber:true,rejectionReason:true,acceptCityFixed:true,acceptCityAuction:true,acceptIntercity:true,acceptDelivery:true,acceptCargo:true,createdAt:true,online:{select:{isOnline:true,lastLocationAt:true}},rating:true,priorityFlags:true,serviceStats:{select:{activityScore:true,activityBlockedUntil:true,serviceStartAt:true}},fuelBonus:{select:{bonusActiveUntil:true}}}},biometricProfile:{select:{status:true,enrolledAt:true}}} satisfies Prisma.UserSelect;
 export function recordPage(q:any){return {take:Math.min(100,Math.max(1,Number.parseInt(q.take)||30)),skip:Math.max(0,Number.parseInt(q.skip)||0)};}
 export function recordDates(q:any){
  const date=(v:any)=>{const d=new Date(String(v));if(!Number.isFinite(d.getTime()))throw new BadRequestException('Некорректная дата фильтра');return d;};
@@ -74,9 +74,15 @@ export async function editDriverRecord(db:any,userId:string,body:any){
  const fields=body.fields;if(!fields||typeof fields!=='object'||Array.isArray(fields))throw new BadRequestException('Укажите настройки водителя');
  const booleans=['acceptCityFixed','acceptCityAuction','acceptIntercity','acceptDelivery','acceptCargo'];
  const flagNames=['hasCheckers','hasBranding'];
- const allowed=new Set([...booleans,...flagNames,'carModel','carNumber']);const data:any={},flagData:any={};
+ const allowed=new Set([...booleans,...flagNames,'carModel','carNumber','vehicleClass']);const data:any={},flagData:any={};
  for(const key of Object.keys(fields)){if(!allowed.has(key))throw new BadRequestException('Недопустимое поле водителя');if(booleans.includes(key)||flagNames.includes(key)){if(typeof fields[key]!=='boolean')throw new BadRequestException('Настройка должна быть включена или выключена');if(flagNames.includes(key))flagData[key]=fields[key];else data[key]=fields[key];}}
  for(const key of ['carModel','carNumber'])if(key in fields){if(typeof fields[key]!=='string'||!fields[key].trim()||fields[key].length>100)throw new BadRequestException('Укажите модель и госномер автомобиля');data[key]=key==='carNumber'?fields[key].trim().toUpperCase():fields[key].trim();}
+ if ('vehicleClass' in fields) {
+  if (fields.vehicleClass !== null && !['ECONOMY', 'OPTIMAL', 'COMFORT', 'BUSINESS'].includes(fields.vehicleClass)) {
+   throw new BadRequestException('Выберите допустимый класс автомобиля');
+  }
+  data.vehicleClass = fields.vehicleClass;
+ }
  if(!Object.keys(data).length&&!Object.keys(flagData).length)throw new BadRequestException('Нет изменений');
  await db.$executeRaw(Prisma.sql`SELECT id FROM "User" WHERE id=${userId} FOR UPDATE`);
  const before=await db.driverProfile.findUnique({where:{userId}});if(!before)throw new NotFoundException('Анкета водителя не найдена');
@@ -86,6 +92,7 @@ export async function editDriverRecord(db:any,userId:string,body:any){
   const market=await db.intercityRequest.count({where:{selectedDriverId:userId,status:{in:['ACCEPTED','DRIVER_ASSIGNED','DRIVER_EN_ROUTE','DRIVER_ARRIVED','IN_PROGRESS']}}});
   if(active||market)throw new BadRequestException('Автомобиль нельзя менять во время активной поездки');
   await db.driverOnline.updateMany({where:{driverId:before.id},data:{isOnline:false}});
+  if (!('vehicleClass' in data)) data.vehicleClass = null;
   data.status='PENDING';data.manuallyApprovedAt=null;data.rejectionReason='Данные автомобиля изменены. Требуется повторная сверка документов';
   await db.vehicle.updateMany({where:{driverId:before.id,isActive:true},data:{verificationStatus:'PENDING'}});
  }

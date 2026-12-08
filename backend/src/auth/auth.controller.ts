@@ -84,7 +84,7 @@ export class AuthController {
 
     @UseGuards(JwtAuthGuard)
     @Post('recovery/link/verify')
-    verifyLink(@Request() req,@Body() b:any) { return this.authService.finishProvider(b.provider,b.nonce,b.ticket,req.user.sub,b.password); }
+    verifyLink(@Request() req,@Body() b:any) { return this.authService.finishProvider(b.provider,b.nonce,b.ticket,req.user.sub); }
 
     @UseGuards(JwtAuthGuard)
     @Post('recovery/link/unlink')

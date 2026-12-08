@@ -1,6 +1,5 @@
 import { CardPaymentsService } from '../payments/card-payments.service';
 import {requireNoDuplicateDeparture} from '../common/intercity-departure-duplicate';
-import { DriverDocumentService } from '../identity/driver-document.service';
 import { driverTaxChecksEnabled } from '../tax/driver-tax-mode';
 import {routeRequestTimeRange, routeMatchesRequestSchedule} from '../common/driver-route-schedule';
 import { Optional } from '@nestjs/common';
@@ -36,7 +35,6 @@ export class DriverService {
         private autoDispatchService: AutoDispatchService,
         private taxService: TaxService,
         @Optional() private technicalService?: TechnicalService,
-        @Optional() private identityDocuments?: DriverDocumentService,
         @Optional() private cardPayments?: CardPaymentsService,
     ) { }
 
@@ -57,14 +55,16 @@ export class DriverService {
         });
 
         if (existingProfile) {
-            const preserveApproval = ['ACTIVE', 'APPROVED'].includes(existingProfile.status) &&
-                existingProfile.carModel === dto.carModel && existingProfile.carNumber === dto.carNumber;
+            const carChanged = existingProfile.carModel !== dto.carModel ||
+                existingProfile.carNumber !== dto.carNumber;
+            const preserveApproval = !carChanged && ['ACTIVE', 'APPROVED'].includes(existingProfile.status);
             return this.prisma.driverProfile.update({
                 where: { userId },
                 data: {
                     carModel: dto.carModel,
                     carNumber: dto.carNumber,
                     ...(preserveApproval ? {} : { status: 'PENDING', rejectionReason: null, manuallyApprovedAt: null }),
+                    ...(carChanged ? { vehicleClass: null } : {}),
                     ...this.driverAcceptModesData(dto),
                 },
             });
@@ -294,7 +294,6 @@ export class DriverService {
             throw new BadRequestException('Driver profile not approved');
         }
         if (dto.isOnline) {
-            await this.identityDocuments?.assertVerified(driverUserId);
             const city = await this.prisma.city.findUnique({ where: { id: dto.cityId ?? profile.online?.cityId ?? profile.user?.cityId ?? '' } });
             const rollout = await driverTaxChecksEnabled(this.prisma);
             if (rollout && city?.countryCode === 'KZ') {

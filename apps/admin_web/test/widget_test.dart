@@ -103,7 +103,7 @@ void main() {
     expect(find.widgetWithText(TextField, 'ID водителя'), findsNothing);
     await tester.tap(find.widgetWithText(ListTile, 'Олег'));
     await tester.pumpAndSettle();
-    final settings = find.text('Настройки водителя');
+    final settings = find.text('Класс и настройки');
     await tester.ensureVisible(settings);
     await tester.tap(settings);
     await tester.pumpAndSettle();
@@ -295,7 +295,7 @@ class _FakeAdminApi implements AdminApi {
         'wallet': null,
         'vehicles': [],
         'referrals': {'code': 'REF123', 'invited': 0, 'referrer': null},
-        'permissions': {'finance': false}
+        'permissions': {'finance': false, 'manageDrivers': true}
       });
     }
     if (path.startsWith('/admin/people/') &&

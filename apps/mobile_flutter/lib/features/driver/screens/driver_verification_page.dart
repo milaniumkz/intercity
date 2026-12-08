@@ -15,7 +15,6 @@ import '../../../core/utils/error_message_ru.dart';
 import '../../../core/utils/navigation_back.dart';
 import '../../../core/utils/route_query.dart';
 import '../../../core/widgets/ic_premium.dart';
-import '../widgets/driver_bottom_nav.dart';
 import 'driver_doc_web_file_picker_stub.dart'
     if (dart.library.html) 'driver_doc_web_file_picker_html.dart';
 
@@ -35,19 +34,17 @@ class _DriverVerificationPageState extends State<DriverVerificationPage>
   bool _approvedDriver = false, _checkingApproval = false;
   late final _api = widget.apiClient ?? ApiClient();
   final _docTypeCtrl = TextEditingController(text: 'selfie');
-  final _firstNameCtrl = TextEditingController();
-  final _lastNameCtrl = TextEditingController();
-  final _birthDateCtrl = TextEditingController();
   final _carBrandCtrl = TextEditingController();
   final _carModelCtrl = TextEditingController();
-  final _carColorCtrl = TextEditingController();
   final _carNumberCtrl = TextEditingController();
-  final _carClassCtrl = TextEditingController();
   String _message = '';
   String _taxCountry = 'KZ';
   bool _taxSaved = false;
   bool _taxIntegrationPaused = true;
-  String _accountPhone = '';
+  bool _profileLoaded = false;
+  String? _profileError;
+  String _savedCar = '', _savedPlate = '';
+  bool get _hasSavedVehicle => _savedCar.isNotEmpty && _savedPlate.isNotEmpty;
   bool _loading = false;
   String? _docUploadingType;
   final Set<String> _uploadedDocTypes = {};
@@ -62,17 +59,6 @@ class _DriverVerificationPageState extends State<DriverVerificationPage>
       _uploadedRequiredCount / _requiredDocumentTypes.length;
 
   String? _boardStageOverride;
-  static const _docTypes = [
-    ('selfie', Icons.person_pin_rounded, 'Селфи'),
-    ('passport', Icons.badge_rounded, 'Удостоверение личности / паспорт'),
-    ('driverLicense', Icons.drive_eta_rounded, 'Водительское удостоверение'),
-    (
-      'techPassportFront',
-      Icons.directions_car_rounded,
-      'Техпаспорт автомобиля'
-    ),
-  ];
-
   @override
   void initState() {
     super.initState();
@@ -80,7 +66,6 @@ class _DriverVerificationPageState extends State<DriverVerificationPage>
     _approvalTimer =
         Timer.periodic(const Duration(seconds: 8), (_) => _refreshApproval());
     _refreshApproval();
-    _loadAccountProfile();
     _loadDriverDocs();
     _loadTaxStatus();
   }
@@ -90,14 +75,9 @@ class _DriverVerificationPageState extends State<DriverVerificationPage>
     WidgetsBinding.instance.removeObserver(this);
     _approvalTimer?.cancel();
     _docTypeCtrl.dispose();
-    _firstNameCtrl.dispose();
-    _lastNameCtrl.dispose();
-    _birthDateCtrl.dispose();
     _carBrandCtrl.dispose();
     _carModelCtrl.dispose();
-    _carColorCtrl.dispose();
     _carNumberCtrl.dispose();
-    _carClassCtrl.dispose();
     super.dispose();
   }
 
@@ -119,11 +99,7 @@ class _DriverVerificationPageState extends State<DriverVerificationPage>
       if (!mounted) return;
       final p = r.data;
       if (p is Map && isApprovedDriverStatus(p['status']?.toString())) {
-        final me = await _api.get('/auth/me');
-        if (mounted) {
-          setState(() => _approvedDriver =
-              me.data is Map && me.data['driverDocumentsRequired'] != true);
-        }
+        setState(() => _approvedDriver = true);
       } else if (_approvedDriver) {
         setState(() => _approvedDriver = false);
       }
@@ -152,49 +128,39 @@ class _DriverVerificationPageState extends State<DriverVerificationPage>
     } catch (_) {/* Form remains available for a new declaration. */}
   }
 
-  Future<void> _loadAccountProfile() async {
+  Future<void> _loadDriverDocs() async {
+    if (_profileError != null) setState(() => _profileError = null);
     try {
-      final res = await _api.get('/me');
-      final data = res.data;
-      if (!mounted || data is! Map) return;
-      final name = (data['name'] ?? '').toString().trim();
-      final phone = (data['phone'] ?? '').toString().trim();
+      final res = await _api.get('/driver/profile');
+      if (!mounted) return;
+      final data = res.data is Map ? res.data as Map : const {};
       setState(() {
-        _accountPhone = phone;
-        if (name.isNotEmpty && _firstNameCtrl.text.trim().isEmpty) {
-          final parts = name.split(RegExp(r'\s+'));
-          _firstNameCtrl.text = parts.first;
-          if (parts.length > 1 && _lastNameCtrl.text.trim().isEmpty) {
-            _lastNameCtrl.text = parts.skip(1).join(' ');
+        _profileLoaded = true;
+        _savedCar = (data['carModel'] ?? '').toString().trim();
+        _savedPlate = (data['carNumber'] ?? '').toString().trim();
+        const documentFields = {
+          'selfie': 'selfieUrl',
+          'passport': 'passportUrl',
+          'driverLicense': 'driverLicenseUrl',
+          'techPassportFront': 'techPassportFrontUrl',
+        };
+        for (final entry in documentFields.entries) {
+          if ((data[entry.value] ?? '').toString().isNotEmpty) {
+            _uploadedDocTypes.add(entry.key);
           }
         }
       });
-    } catch (_) {
-      // Регистрацию водителя не блокируем, если профиль временно недоступен.
-    }
-  }
-
-  Future<void> _loadDriverDocs() async {
-    try {
-      final res = await _api.get('/driver/profile');
-      final data = res.data;
-      if (!mounted || data is! Map) return;
+    } on DioException catch (error) {
+      if (!mounted) return;
       setState(() {
-        if ((data['selfieUrl'] ?? '').toString().isNotEmpty) {
-          _uploadedDocTypes.add('selfie');
-        }
-        if ((data['passportUrl'] ?? '').toString().isNotEmpty) {
-          _uploadedDocTypes.add('passport');
-        }
-        if ((data['driverLicenseUrl'] ?? '').toString().isNotEmpty) {
-          _uploadedDocTypes.add('driverLicense');
-        }
-        if ((data['techPassportFrontUrl'] ?? '').toString().isNotEmpty) {
-          _uploadedDocTypes.add('techPassportFront');
+        if (error.response?.statusCode == 404) {
+          _profileLoaded = true;
+        } else {
+          _profileError = errorMessageRu(error);
         }
       });
-    } catch (_) {
-      // Если профиль еще создается, статусы появятся после первой загрузки.
+    } catch (error) {
+      if (mounted) setState(() => _profileError = errorMessageRu(error));
     }
   }
 
@@ -347,9 +313,9 @@ class _DriverVerificationPageState extends State<DriverVerificationPage>
       setState(() => _message = message);
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(
+        ..showSnackBar(const SnackBar(
           content: Text(message),
-          duration: const Duration(seconds: 3),
+          duration: Duration(seconds: 3),
         ));
       await Future<void>.delayed(const Duration(milliseconds: 900));
       if (!mounted) return;
@@ -363,9 +329,11 @@ class _DriverVerificationPageState extends State<DriverVerificationPage>
   }
 
   Future<void> _saveDriverProfileAndContinue() async {
-    final carModel =
-        '${_carBrandCtrl.text.trim()} ${_carModelCtrl.text.trim()}'.trim();
-    final carNumber = _carNumberCtrl.text.trim();
+    final carModel = _savedCar.isNotEmpty
+        ? _savedCar
+        : '${_carBrandCtrl.text.trim()} ${_carModelCtrl.text.trim()}'.trim();
+    final carNumber =
+        _savedPlate.isNotEmpty ? _savedPlate : _carNumberCtrl.text.trim();
     if (!_taxIntegrationPaused && _taxCountry == 'KZ' && !_taxSaved) {
       setState(() => _message = 'Сначала сохраните налоговый статус.');
       return;
@@ -397,33 +365,12 @@ class _DriverVerificationPageState extends State<DriverVerificationPage>
     }
   }
 
-  void _continueDriverPersonal() {
-    if (_firstNameCtrl.text.trim().isEmpty ||
-        _lastNameCtrl.text.trim().isEmpty) {
-      setState(() => _message = 'Укажите имя и фамилию.');
-      return;
-    }
-    setState(() => _message = '');
-    _goVerificationBoard('driver_car');
-  }
-
-  Widget _card({required Widget child, EdgeInsets? padding}) {
-    return ICCard(padding: padding ?? const EdgeInsets.all(16), child: child);
-  }
-
   void _goVerificationBoard(String marker) {
     final dark = routeHas(context, 'dark=1') ? '?dark=1' : '';
     setState(() => _boardStageOverride = marker);
     final stage = marker.replaceFirst('driver_', '');
     context.go('/driver/verification/$stage$dark');
   }
-
-  bool _routeStage(String marker) {
-    final stage = marker.replaceFirst('driver_', '');
-    return widget.routeStage == stage || routeHas(context, '$marker=1');
-  }
-
-  bool get _useIntercityBoardUi => true;
 
   @override
   Widget build(BuildContext context) {
@@ -458,215 +405,24 @@ class _DriverVerificationPageState extends State<DriverVerificationPage>
                             label: const Text('Перейти в режим водителя'))
                       ])))));
     }
-    final boardStage = _boardStageOverride;
-    if (boardStage == 'driver_personal' ||
-        _routeStage('driver_personal') ||
-        (_useIntercityBoardUi &&
-            boardStage == null &&
-            !_routeStage('driver_car') &&
-            !_routeStage('driver_docs'))) {
-      return _boardDriverPersonalScreen();
+    if (!_profileLoaded) {
+      return Scaffold(
+        body: Center(
+          child: _profileError == null
+              ? const CircularProgressIndicator()
+              : Column(mainAxisSize: MainAxisSize.min, children: [
+                  Text(_profileError!),
+                  TextButton(
+                      onPressed: _loadDriverDocs,
+                      child: const Text('Повторить')),
+                ]),
+        ),
+      );
     }
-    if (boardStage == 'driver_car' || _routeStage('driver_car')) {
-      return _boardDriverCarScreen();
-    }
-    if (boardStage == 'driver_docs' || _routeStage('driver_docs')) {
+    if (_hasSavedVehicle || _boardStageOverride == 'driver_docs') {
       return _boardDriverDocsScreen();
     }
-    final theme = Theme.of(context);
-    return Scaffold(
-      backgroundColor: theme.scaffoldBackgroundColor,
-      bottomNavigationBar: const DriverBottomNav(currentIndex: 0),
-      body: ICPremiumBackground(
-        padding: EdgeInsets.zero,
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-          children: [
-            Row(
-              children: [
-                IconButton(
-                  onPressed: () => goBackOr(context, fallback: '/driver/home'),
-                  icon: const Icon(Icons.arrow_back_rounded),
-                ),
-                const Expanded(
-                  child: ICBrandHeader(
-                    compact: true,
-                    subtitle: 'Документы и проверка',
-                  ),
-                ),
-              ],
-            ),
-            if (_loading)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: LinearProgressIndicator(
-                  color: AppTheme.primaryColor,
-                  backgroundColor:
-                      theme.colorScheme.outline.withValues(alpha: 0.16),
-                ),
-              ),
-            _verificationHero(theme),
-            const SizedBox(height: 12),
-            _documentsChecklist(theme),
-            const SizedBox(height: 12),
-            _card(
-              padding: EdgeInsets.zero,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(18),
-                    decoration: const BoxDecoration(
-                      gradient: LinearGradient(
-                        colors: [Color(0xFF1B0D33), Color(0xFF0B0817)],
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                      ),
-                      borderRadius:
-                          BorderRadius.vertical(top: Radius.circular(22)),
-                    ),
-                    child: const Row(
-                      children: [
-                        Icon(
-                          Icons.cloud_upload_rounded,
-                          color: Colors.white,
-                          size: 28,
-                        ),
-                        SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Загрузите документы',
-                                style: TextStyle(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.w900,
-                                  fontSize: 20,
-                                ),
-                              ),
-                              SizedBox(height: 4),
-                              Text(
-                                'Проверка обычно занимает до 24 часов',
-                                style: TextStyle(color: Colors.white70),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      children: [
-                        _docTypeSelector(theme),
-                        const SizedBox(height: 14),
-                        ICGradientButton(
-                          label: 'Выбрать и загрузить документ',
-                          icon: Icons.cloud_upload_rounded,
-                          loading: _loading,
-                          onPressed: _loading
-                              ? null
-                              : () => _pickAndUploadDoc(_docTypeCtrl.text),
-                        ),
-                        const SizedBox(height: 10),
-                        SizedBox(
-                          width: double.infinity,
-                          child: _premiumOutlineButton(
-                            label: 'Подтвердить документы',
-                            icon: Icons.verified_user_outlined,
-                            onPressed: _loading ? null : _complete,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 10),
-            if (_message.isNotEmpty)
-              _card(
-                child: Row(
-                  children: [
-                    const Icon(
-                      Icons.info_outline_rounded,
-                      color: AppTheme.primaryColor,
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        _message,
-                        style: TextStyle(
-                          color: theme.colorScheme.onSurfaceVariant,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _boardDriverPersonalScreen() {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    return Scaffold(
-      backgroundColor:
-          isDark ? AppTheme.darkBackground : AppTheme.lightBackground,
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _boardTopBack(),
-              const SizedBox(height: 20),
-              Text(
-                'Личные данные',
-                style: theme.textTheme.headlineSmall?.copyWith(
-                  fontWeight: FontWeight.w900,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                'Заполните информацию о себе',
-                style: TextStyle(
-                  color: theme.colorScheme.onSurfaceVariant,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(height: 18),
-              _boardProgress(0),
-              const SizedBox(height: 22),
-              _boardInput('Имя', controller: _firstNameCtrl),
-              _boardInput('Фамилия', controller: _lastNameCtrl),
-              _boardInput('Дата рождения',
-                  controller: _birthDateCtrl,
-                  icon: Icons.calendar_month_rounded,
-                  trailing: Icons.calendar_month_rounded),
-              _accountPhoneInfo(theme),
-              if (_message.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                ICPremiumInfoBanner(text: _message),
-              ],
-              const Spacer(),
-              ICGradientButton(
-                label: 'Далее',
-                icon: Icons.arrow_forward_rounded,
-                onPressed: _continueDriverPersonal,
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
+    return _boardDriverCarScreen();
   }
 
   Widget _boardDriverCarScreen() {
@@ -700,34 +456,22 @@ class _DriverVerificationPageState extends State<DriverVerificationPage>
                   ),
                 ),
                 const SizedBox(height: 18),
-                _boardProgress(1),
+                _boardProgress(0),
                 const SizedBox(height: 22),
-                _boardInput('Марка',
-                    controller: _carBrandCtrl,
-                    onTap: _pickVehicleMake,
-                    trailing: Icons.chevron_right_rounded),
-                _boardInput('Модель',
-                    controller: _carModelCtrl,
-                    onTap: _pickVehicleModel,
-                    trailing: Icons.chevron_right_rounded),
-                _boardColorInput(theme),
-                _boardInput('Гос. номер',
-                    controller: _carNumberCtrl,
-                    trailing: Icons.chevron_right_rounded),
-                _boardInput('Класс',
-                    controller: _carClassCtrl,
-                    onTap: () => _pickBoardValue(
-                          title: 'Класс',
-                          controller: _carClassCtrl,
-                          values: const [
-                            'Эконом',
-                            'Оптимал',
-                            'Комфорт',
-                            'Комфорт+',
-                            'Бизнес',
-                          ],
-                        ),
-                    trailing: Icons.chevron_right_rounded),
+                if (_savedCar.isEmpty) ...[
+                  _boardInput('Марка',
+                      controller: _carBrandCtrl,
+                      onTap: _pickVehicleMake,
+                      trailing: Icons.chevron_right_rounded),
+                  _boardInput('Модель',
+                      controller: _carModelCtrl,
+                      onTap: _pickVehicleModel,
+                      trailing: Icons.chevron_right_rounded),
+                ],
+                if (_savedPlate.isEmpty)
+                  _boardInput('Гос. номер',
+                      controller: _carNumberCtrl,
+                      trailing: Icons.chevron_right_rounded),
                 const SizedBox(height: 16),
                 if (_taxIntegrationPaused) const DriverTaxNotice(),
                 if (!_taxIntegrationPaused)
@@ -796,7 +540,7 @@ class _DriverVerificationPageState extends State<DriverVerificationPage>
               ),
             ),
             const SizedBox(height: 18),
-            _boardProgress(2),
+            _boardProgress(1),
             const SizedBox(height: 18),
             Container(
               padding: const EdgeInsets.all(16),
@@ -1066,12 +810,12 @@ class _DriverVerificationPageState extends State<DriverVerificationPage>
 
   Widget _boardProgress(int activeIndex) {
     return Row(
-      children: List.generate(3, (index) {
+      children: List.generate(2, (index) {
         final active = index <= activeIndex;
         return Expanded(
           child: Container(
             height: 4,
-            margin: EdgeInsets.only(right: index == 2 ? 0 : 8),
+            margin: EdgeInsets.only(right: index == 1 ? 0 : 8),
             decoration: BoxDecoration(
               color: active
                   ? AppTheme.primaryColor
@@ -1131,134 +875,6 @@ class _DriverVerificationPageState extends State<DriverVerificationPage>
               color: AppTheme.primaryColor,
               width: 1.2,
             ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _accountPhoneInfo(ThemeData theme) {
-    final phone =
-        _accountPhone.isEmpty ? 'Телефон текущего аккаунта' : _accountPhone;
-    return Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-      decoration: BoxDecoration(
-        color:
-            theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.36),
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(
-          color: theme.colorScheme.outline.withValues(alpha: 0.5),
-        ),
-      ),
-      child: Row(
-        children: [
-          const Icon(Icons.phone_rounded, color: AppTheme.primaryColor),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Телефон аккаунта',
-                  style: TextStyle(
-                    color: theme.colorScheme.onSurfaceVariant,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  phone,
-                  style: TextStyle(
-                    color: theme.colorScheme.onSurface,
-                    fontWeight: FontWeight.w900,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Icon(
-            Icons.lock_rounded,
-            size: 18,
-            color: theme.colorScheme.onSurfaceVariant,
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _boardColorInput(ThemeData theme) {
-    final color = switch (_carColorCtrl.text) {
-      'Белый' => Colors.white,
-      'Серый' => Colors.grey,
-      'Синий' => Colors.blueGrey,
-      _ => Colors.black,
-    };
-    return Material(
-      color: Colors.transparent,
-      borderRadius: BorderRadius.circular(14),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(14),
-        onTap: () => _pickBoardValue(
-          title: 'Цвет',
-          controller: _carColorCtrl,
-          values: const ['Черный металлик', 'Белый', 'Серый', 'Синий'],
-        ),
-        child: Container(
-          height: 58,
-          margin: const EdgeInsets.only(bottom: 10),
-          padding: const EdgeInsets.symmetric(horizontal: 14),
-          decoration: BoxDecoration(
-            color: theme.colorScheme.surface,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(
-              color: AppTheme.primaryColor.withValues(alpha: 0.12),
-            ),
-          ),
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Цвет',
-                      style: TextStyle(
-                        color: theme.colorScheme.onSurfaceVariant,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    Text(
-                      _carColorCtrl.text,
-                      style: TextStyle(
-                        color: theme.colorScheme.onSurface,
-                        fontWeight: FontWeight.w900,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Container(
-                width: 18,
-                height: 18,
-                decoration: BoxDecoration(
-                  color: color,
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    color: AppTheme.primaryColor.withValues(alpha: 0.18),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 6),
-              const Icon(
-                Icons.chevron_right_rounded,
-                color: AppTheme.primaryColor,
-                size: 20,
-              ),
-            ],
           ),
         ),
       ),
@@ -1367,450 +983,5 @@ class _DriverVerificationPageState extends State<DriverVerificationPage>
       if (!mounted) return;
       setState(() => _message = errorMessageRu(e));
     }
-  }
-
-  Widget _verificationHero(ThemeData theme) {
-    return Container(
-      padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(24),
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Color(0xFF271044), Color(0xFF100B1F)],
-        ),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x552C174C),
-            blurRadius: 24,
-            offset: Offset(0, 12),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'Шаг 3 из 3',
-            style: TextStyle(
-              color: Colors.white.withValues(alpha: 0.72),
-              fontWeight: FontWeight.w800,
-              letterSpacing: 0.5,
-            ),
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Container(
-                width: 64,
-                height: 64,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  gradient: const LinearGradient(
-                    colors: [AppTheme.secondaryColor, AppTheme.primaryColor],
-                  ),
-                  border: Border.all(
-                    color: Colors.white.withValues(alpha: 0.22),
-                    width: 2,
-                  ),
-                ),
-                child: const Icon(
-                  Icons.verified_user_rounded,
-                  color: Colors.white,
-                  size: 30,
-                ),
-              ),
-              const SizedBox(width: 14),
-              const Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Документы и проверка',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w900,
-                        fontSize: 22,
-                      ),
-                    ),
-                    SizedBox(height: 4),
-                    Text(
-                      'Загрузите документы для проверки аккаунта',
-                      style: TextStyle(
-                        color: Colors.white70,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 9,
-                ),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                child: Text(
-                  '${(_documentUploadProgress * 100).round()}%',
-                  style: const TextStyle(
-                    color: AppTheme.primaryColor,
-                    fontWeight: FontWeight.w900,
-                    fontSize: 22,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          Row(
-            children: List.generate(
-              3,
-              (index) => Expanded(
-                child: Container(
-                  height: 4,
-                  margin: EdgeInsets.only(right: index == 2 ? 0 : 8),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(
-                      alpha: index < _uploadedRequiredCount ? 0.92 : 0.22,
-                    ),
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(height: 16),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(999),
-            child: LinearProgressIndicator(
-              minHeight: 7,
-              value: _documentUploadProgress,
-              backgroundColor: Colors.white.withValues(alpha: 0.18),
-              valueColor: const AlwaysStoppedAnimation<Color>(Colors.white),
-            ),
-          ),
-          const SizedBox(height: 10),
-          Text(
-            'Загрузите документы, чтобы получать городские и межгородские заказы.',
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: Colors.white.withValues(alpha: 0.82),
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _premiumOutlineButton({
-    required String label,
-    required IconData icon,
-    required VoidCallback? onPressed,
-  }) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    final enabled = onPressed != null;
-    return AnimatedOpacity(
-      duration: const Duration(milliseconds: 160),
-      opacity: enabled ? 1 : 0.48,
-      child: Material(
-        color: Colors.transparent,
-        borderRadius: BorderRadius.circular(18),
-        child: InkWell(
-          onTap: enabled ? onPressed : null,
-          borderRadius: BorderRadius.circular(18),
-          child: Ink(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
-            decoration: BoxDecoration(
-              color: isDark
-                  ? Colors.white.withValues(alpha: 0.04)
-                  : const Color(0xFFF8F6FF),
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(
-                color: AppTheme.primaryColor.withValues(alpha: 0.24),
-              ),
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(icon, color: AppTheme.primaryColor, size: 18),
-                const SizedBox(width: 8),
-                Text(
-                  label,
-                  style: TextStyle(
-                    color: theme.colorScheme.onSurface,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _docTypeSelector(ThemeData theme) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          'Выберите документ',
-          style: theme.textTheme.titleMedium?.copyWith(
-            fontWeight: FontWeight.w900,
-          ),
-        ),
-        const SizedBox(height: 10),
-        ..._docTypes.map((doc) {
-          final selected = _docTypeCtrl.text == doc.$1;
-          return Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: _docTypeRow(
-              value: doc.$1,
-              icon: doc.$2,
-              title: doc.$3,
-              selected: selected,
-              onTap: () => setState(() => _docTypeCtrl.text = doc.$1),
-            ),
-          );
-        }),
-      ],
-    );
-  }
-
-  Widget _docTypeRow({
-    required String value,
-    required IconData icon,
-    required String title,
-    required bool selected,
-    required VoidCallback onTap,
-  }) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(18),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: selected
-              ? AppTheme.primaryColor.withValues(alpha: isDark ? 0.22 : 0.10)
-              : isDark
-                  ? Colors.white.withValues(alpha: 0.04)
-                  : const Color(0xFFF8F6FF),
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(
-            color: selected
-                ? AppTheme.primaryColor
-                : AppTheme.primaryColor.withValues(alpha: 0.12),
-            width: selected ? 1.4 : 1,
-          ),
-        ),
-        child: Row(
-          children: [
-            Container(
-              width: 42,
-              height: 42,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(14),
-                gradient: selected
-                    ? const LinearGradient(
-                        colors: [
-                          AppTheme.secondaryColor,
-                          AppTheme.primaryColor,
-                        ],
-                      )
-                    : null,
-                color: selected ? null : theme.colorScheme.surface,
-              ),
-              child: Icon(
-                icon,
-                color: selected ? Colors.white : AppTheme.primaryColor,
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: TextStyle(
-                      color: theme.colorScheme.onSurface,
-                      fontWeight: FontWeight.w900,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    value,
-                    style: TextStyle(
-                      color: theme.colorScheme.onSurfaceVariant,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Icon(
-              selected
-                  ? Icons.radio_button_checked_rounded
-                  : Icons.radio_button_off_rounded,
-              color: selected
-                  ? AppTheme.primaryColor
-                  : theme.colorScheme.onSurfaceVariant,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _documentsChecklist(ThemeData theme) {
-    return _card(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'Необходимые документы',
-            style: theme.textTheme.titleMedium?.copyWith(
-              fontWeight: FontWeight.w900,
-            ),
-          ),
-          const SizedBox(height: 12),
-          for (final (type, icon, label) in _docTypes)
-            _docRow(
-              theme,
-              icon,
-              label,
-              _uploadedDocTypes.contains(type) ? 'Загружено' : 'Не загружено',
-              _uploadedDocTypes.contains(type),
-            ),
-          const SizedBox(height: 4),
-          Text(
-            'Проверка занимает до 24 часов. После подтверждения водитель получает больше доступных заказов.',
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _docRow(
-    ThemeData theme,
-    IconData icon,
-    String title,
-    String status,
-    bool done,
-  ) {
-    final color = done ? Colors.greenAccent : AppTheme.primaryColor;
-    final isDark = theme.brightness == Brightness.dark;
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(18),
-        color: isDark
-            ? Colors.white.withValues(alpha: 0.04)
-            : const Color(0xFFFDFBFF),
-        border: Border.all(color: color.withValues(alpha: 0.18)),
-        boxShadow: [
-          if (!isDark)
-            BoxShadow(
-              color: color.withValues(alpha: 0.06),
-              blurRadius: 16,
-              offset: const Offset(0, 8),
-            ),
-        ],
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 42,
-            height: 42,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(14),
-              gradient: done
-                  ? const LinearGradient(
-                      colors: [Color(0xFF30E18A), Color(0xFF18C5A9)],
-                    )
-                  : LinearGradient(
-                      colors: [
-                        AppTheme.secondaryColor.withValues(alpha: 0.18),
-                        AppTheme.primaryColor.withValues(alpha: 0.10),
-                      ],
-                    ),
-            ),
-            child:
-                Icon(icon, color: done ? Colors.white : AppTheme.primaryColor),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: theme.colorScheme.onSurface,
-                    fontWeight: FontWeight.w900,
-                  ),
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  status == 'На проверке'
-                      ? 'Документ проверяется модератором'
-                      : done
-                          ? 'Документ принят системой'
-                          : 'Требуется загрузка',
-                  style: TextStyle(
-                    color: theme.colorScheme.onSurfaceVariant,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 10),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
-            decoration: BoxDecoration(
-              color: color.withValues(alpha: 0.14),
-              borderRadius: BorderRadius.circular(999),
-              border: Border.all(color: color.withValues(alpha: 0.22)),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  done ? Icons.check_circle_rounded : Icons.upload_file_rounded,
-                  color: color,
-                  size: 14,
-                ),
-                const SizedBox(width: 4),
-                Text(
-                  status,
-                  style: TextStyle(
-                    color: color,
-                    fontWeight: FontWeight.w900,
-                    fontSize: 11,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
   }
 }

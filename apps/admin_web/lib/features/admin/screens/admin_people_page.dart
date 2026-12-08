@@ -4,6 +4,13 @@ import 'package:flutter/material.dart';
 import '../../../core/api/admin_api_client.dart';
 import 'admin_dashboard_page.dart';
 
+const driverVehicleClasses = {
+  'ECONOMY': 'Эконом',
+  'OPTIMAL': 'Оптимал',
+  'COMFORT': 'Комфорт',
+  'BUSINESS': 'Бизнес',
+};
+
 const recordStatuses = {
   'PENDING': 'На проверке',
   'APPROVED': 'Одобрен',
@@ -503,6 +510,9 @@ class _AdminPersonPageState extends State<AdminPersonPage> {
     String car = '${d['carModel'] ?? ''}',
         plate = '${d['carNumber'] ?? ''}',
         reason = '';
+    final savedClass = d['vehicleClass']?.toString() ?? '';
+    var vehicleClass =
+        driverVehicleClasses.containsKey(savedClass) ? savedClass : '';
     final flags = <String, bool>{
       for (final key in [
         'acceptCityFixed',
@@ -537,6 +547,22 @@ class _AdminPersonPageState extends State<AdminPersonPage> {
                                   onChanged: (v) => plate = v,
                                   decoration: const InputDecoration(
                                       labelText: 'Госномер')),
+                              const SizedBox(height: 12),
+                              DropdownButtonFormField<String>(
+                                  initialValue: vehicleClass,
+                                  decoration: const InputDecoration(
+                                      labelText: 'Класс автомобиля'),
+                                  items: [
+                                    const DropdownMenuItem(
+                                        value: '', child: Text('Не назначен')),
+                                    for (final entry
+                                        in driverVehicleClasses.entries)
+                                      DropdownMenuItem(
+                                          value: entry.key,
+                                          child: Text(entry.value)),
+                                  ],
+                                  onChanged: (value) =>
+                                      update(() => vehicleClass = value ?? '')),
                               const SizedBox(height: 12),
                               const Text(
                                   'Изменение автомобиля потребует повторной сверки документов. Во время активной поездки менять автомобиль нельзя.'),
@@ -582,6 +608,10 @@ class _AdminPersonPageState extends State<AdminPersonPage> {
                               : () => Navigator.pop(dialog, {
                                     'fields': {
                                       ...flags,
+                                      if (vehicleClass != savedClass)
+                                        'vehicleClass': vehicleClass.isEmpty
+                                            ? null
+                                            : vehicleClass,
                                       if (car.trim().isNotEmpty)
                                         'carModel': car.trim(),
                                       if (plate.trim().isNotEmpty)
@@ -632,7 +662,7 @@ class _AdminPersonPageState extends State<AdminPersonPage> {
                           child: Column(children: [
                         if (images.isEmpty)
                           const Text(
-                              'Доступных документов нового формата нет. Проверьте историю проверок и техническую панель.'),
+                              'Загруженных документов для просмотра пока нет.'),
                         for (final entry in images.entries)
                           Column(children: [
                             Text(entry.key),
@@ -744,6 +774,11 @@ class _AdminPersonPageState extends State<AdminPersonPage> {
                     label: const Text('Одобрить'),
                   ),
                 OutlinedButton.icon(
+                  onPressed: _busy ? null : _editDriver,
+                  icon: const Icon(Icons.tune),
+                  label: const Text('Класс и настройки'),
+                ),
+                OutlinedButton.icon(
                   onPressed: _busy ? null : () => _changeDriverStatus(d),
                   icon: const Icon(Icons.fact_check_outlined),
                   label: const Text('Изменить статус'),
@@ -766,11 +801,6 @@ class _AdminPersonPageState extends State<AdminPersonPage> {
               recordLine('Дата регистрации', recordTime(u['createdAt'])),
               recordLine('Доступ',
                   u['blockedAt'] == null ? 'Разрешён' : 'Заблокирован'),
-              recordLine(
-                  'Видеопроверка',
-                  u['biometricProfile']?['status'] == 'VERIFIED'
-                      ? 'Пройдена'
-                      : 'Не пройдена'),
               if (d != null) ...[
                 recordLine(
                     'Статус водителя',
@@ -779,16 +809,17 @@ class _AdminPersonPageState extends State<AdminPersonPage> {
                         : recordStatuses[d['status']] ?? d['status']),
                 recordLine('Автомобиль',
                     '${d['carModel'] ?? 'Не указан'} • ${d['carNumber'] ?? 'Номер не указан'}'),
+                recordLine('Класс автомобиля',
+                    driverVehicleClasses[d['vehicleClass']] ?? 'Не назначен'),
                 recordLine('На линии',
                     d['online']?['isOnline'] == true ? 'Да' : 'Нет'),
                 recordLine('Причина отклонения', d['rejectionReason'])
               ]
             ]),
             Wrap(spacing: 8, runSpacing: 8, children: [
-              for (var i = 0; i < 4; i++)
+              for (var i = 0; i < 3; i++)
                 ChoiceChip(
-                    label:
-                        Text(['Заказы', 'Операции', 'Рефералы', 'Проверки'][i]),
+                    label: Text(['Заказы', 'Операции', 'Рефералы'][i]),
                     selected: _tab == i,
                     onSelected: (_) => setState(() => _tab = i))
             ]),
@@ -824,18 +855,6 @@ class _AdminPersonPageState extends State<AdminPersonPage> {
                           '/person/${_data!['referrals']['referrer']['id']}'),
                       child: const Text('Открыть пригласившего'))
               ]),
-            if (_tab == 3)
-              recordSection(context, 'Проверки личности', [
-                const Text(
-                    'Все попытки, причины ошибок и доступные записи находятся в истории проверок.'),
-                const SizedBox(height: 12),
-                FilledButton.icon(
-                    onPressed: () => Navigator.pushNamed(
-                        context, '/identity-history',
-                        arguments: {'userId': widget.userId}),
-                    icon: const Icon(Icons.video_library_outlined),
-                    label: const Text('Открыть историю проверок'))
-              ]),
             if (d != null)
               recordSection(context, 'Работа водителя', [
                 recordLine('Рейтинг',
@@ -860,10 +879,6 @@ class _AdminPersonPageState extends State<AdminPersonPage> {
                     label: const Text('Топливный бонус на 24 часа')),
                 const SizedBox(height: 12),
                 Wrap(spacing: 8, runSpacing: 8, children: [
-                  FilledButton.icon(
-                      onPressed: _busy ? null : _editDriver,
-                      icon: const Icon(Icons.tune),
-                      label: const Text('Настройки водителя')),
                   OutlinedButton.icon(
                       onPressed: _busy ? null : _documents,
                       icon: const Icon(Icons.folder_open),

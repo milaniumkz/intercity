@@ -2164,11 +2164,6 @@ class AdminShell extends StatelessWidget {
     ('/users', 'Пользователи', Icons.people_alt_outlined),
     ('/drivers', 'Водители', Icons.verified_user_outlined),
     ('/trip-register', 'Заказы и поездки', Icons.route_outlined),
-    (
-      '/identity-history',
-      'История видеопроверок',
-      Icons.video_library_outlined
-    ),
     ('/cities', 'Города', Icons.location_city_outlined),
     ('/tariffs', 'Тарифы', Icons.sell_outlined),
     ('/whatsapp-dialogs', 'Диалоги WhatsApp', Icons.forum_outlined),
@@ -2176,11 +2171,6 @@ class AdminShell extends StatelessWidget {
     ('/settings', 'Настройки', Icons.tune_rounded),
     ('/topups', 'Пополнения', Icons.account_balance_wallet_outlined),
     ('/payouts', 'Выплаты', Icons.payments_outlined),
-    (
-      '/identity-reviews',
-      'Проверка личности',
-      Icons.face_retouching_natural_outlined
-    ),
     ('/notifications', 'Уведомления', Icons.notifications_active_outlined),
     ('/attention', 'Требуют внимания', Icons.notification_important_outlined),
     ('/finance-audit', 'Финансовый аудит', Icons.receipt_long_outlined),

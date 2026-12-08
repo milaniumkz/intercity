@@ -54,6 +54,9 @@ void main() {
     await tester.pumpWidget(MaterialApp.router(routerConfig: router));
     await tester.pumpAndSettle();
 
+    expect(find.text('Марка'), findsNothing);
+    expect(find.text('Гос. номер'), findsNothing);
+    expect(find.text('Класс'), findsNothing);
     expect(find.text('Разрешить сверку удостоверения'), findsNothing);
     expect(find.text('Пароль аккаунта'), findsNothing);
     final submit = find.text('Отправить');

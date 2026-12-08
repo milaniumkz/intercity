@@ -65,19 +65,18 @@ test('provider linking, cancellation, password recovery, unlink and account dele
  const user=await p.user.create({data:{phone:'qa-recovery:'+randomUUID(),name:'Isolated recovery fixture',password:await bcrypt.hash('OriginalFixturePass22!',4),refCode:randomUUID(),refLink:''}});
  const users=[user.id],queueIds=[];
  try {
-  await t.test('Google link uses PKCE, current password and a one-time client ticket',async()=>{
+  await t.test('Google link uses PKCE, the authenticated account and a one-time client ticket',async()=>{
    const start=await auth.startProvider('GOOGLE',user.id);const request=new URL(start.url);assert.equal(request.searchParams.get('scope'),'openid');assert.equal(request.searchParams.get('code_challenge_method'),'S256');
    let exchanges=0;mockProvider('GOOGLE',start.nonce,options=>{exchanges++;assert.equal(createHash('sha256').update(options.body.get('code_verifier')).digest('base64url'),request.searchParams.get('code_challenge'));});
    const callbacks=await Promise.all([auth.providerCallback(start.nonce,'code-fixture'),auth.providerCallback(start.nonce,'code-fixture')]);assert(callbacks.some(r=>r.status==='verified'));assert.deepEqual(await auth.providerCallback(start.nonce,'code-fixture'),{status:'verified'});assert.equal(exchanges,1);
-   await assert.rejects(auth.finishProvider('GOOGLE',start.nonce,start.ticket,user.id,'wrong'),e=>e.getStatus()===400);
-   await assert.rejects(auth.finishProvider('GOOGLE',start.nonce,'a'.repeat(64),user.id,'OriginalFixturePass22!'));
-   assert.deepEqual(await auth.finishProvider('GOOGLE',start.nonce,start.ticket,user.id,'OriginalFixturePass22!'),{linked:true});
-   assert.deepEqual(await auth.finishProvider('GOOGLE',start.nonce,start.ticket,user.id,'OriginalFixturePass22!'),{linked:true});
+   await assert.rejects(auth.finishProvider('GOOGLE',start.nonce,'a'.repeat(64),user.id));
+   assert.deepEqual(await auth.finishProvider('GOOGLE',start.nonce,start.ticket,user.id),{linked:true});
+   assert.deepEqual(await auth.finishProvider('GOOGLE',start.nonce,start.ticket,user.id),{linked:true});
    assert.equal(await p.recoveryIdentity.count({where:{userId:user.id,provider:'GOOGLE'}}),1);
   });
   await t.test('provider cancellation finishes immediately without linking another account',async()=>{
    const start=await auth.startProvider('GOOGLE',user.id);assert.deepEqual(await auth.providerCallback(start.nonce,undefined,'access_denied'),{status:'cancelled'});
-   await assert.rejects(auth.finishProvider('GOOGLE',start.nonce,start.ticket,user.id,'OriginalFixturePass22!'),e=>e.getStatus()===400&&e.message.includes('отменено'));
+   await assert.rejects(auth.finishProvider('GOOGLE',start.nonce,start.ticket,user.id),e=>e.getStatus()===400&&e.message.includes('отменено'));
   });
   await t.test('recovery grant changes only the linked account and revokes previous sessions',async()=>{
    const old=await auth.login({phone:user.phone,password:'OriginalFixturePass22!'});
@@ -93,11 +92,11 @@ test('provider linking, cancellation, password recovery, unlink and account dele
   await t.test('a valid provider cannot be attached to a different active InterCity account',async()=>{
    const other=await p.user.create({data:{phone:'qa-recovery:'+randomUUID(),name:'Other fixture',password:await bcrypt.hash('OtherFixturePass22!',4),refCode:randomUUID(),refLink:''}});users.push(other.id);
    const start=await auth.startProvider('GOOGLE',other.id);mockProvider('GOOGLE',start.nonce);await auth.providerCallback(start.nonce,'other-code');
-   await assert.rejects(auth.finishProvider('GOOGLE',start.nonce,start.ticket,other.id,'OtherFixturePass22!'),e=>e.getStatus()===409);
+   await assert.rejects(auth.finishProvider('GOOGLE',start.nonce,start.ticket,other.id),e=>e.getStatus()===409);
    assert.equal((await p.recoveryIdentity.findUnique({where:{provider_subject:{provider:'GOOGLE',subject:'isolated-subject'}}})).userId,user.id);
   });
   await t.test('Apple link stores an encrypted token and unlink retries provider revocation',async()=>{
-   const start=await auth.startProvider('APPLE',user.id);assert.equal(new URL(start.url).searchParams.has('scope'),false);mockProvider('APPLE',start.nonce);await auth.providerCallback(start.nonce,'apple-code');await auth.finishProvider('APPLE',start.nonce,start.ticket,user.id,'NewFixturePassword22!');
+   const start=await auth.startProvider('APPLE',user.id);assert.equal(new URL(start.url).searchParams.has('scope'),false);mockProvider('APPLE',start.nonce);await auth.providerCallback(start.nonce,'apple-code');await auth.finishProvider('APPLE',start.nonce,start.ticket,user.id);
    const link=await p.recoveryIdentity.findUnique({where:{userId_provider:{userId:user.id,provider:'APPLE'}}});assert(link.providerTokenCiphertext);assert(!link.providerTokenCiphertext.includes('isolated-apple-refresh-token'));
    await assert.rejects(auth.unlinkProvider(user.id,'APPLE','wrong'));assert(await p.recoveryIdentity.findUnique({where:{userId_provider:{userId:user.id,provider:'APPLE'}}}));
    await auth.unlinkProvider(user.id,'APPLE','NewFixturePassword22!');assert.equal(await p.recoveryIdentity.count({where:{userId:user.id,provider:'APPLE'}}),0);
@@ -108,7 +107,7 @@ test('provider linking, cancellation, password recovery, unlink and account dele
    await worker.process();assert.equal(calls,1);assert.equal(await p.recoveryRevocation.findUnique({where:{id:job.id}}),null);
   });
   await t.test('account deletion removes recovery identities, pending proofs and queues Apple revocation',async()=>{
-   const start=await auth.startProvider('APPLE',user.id);mockProvider('APPLE',start.nonce);await auth.providerCallback(start.nonce,'apple-delete-code');await auth.finishProvider('APPLE',start.nonce,start.ticket,user.id,'NewFixturePassword22!');
+   const start=await auth.startProvider('APPLE',user.id);mockProvider('APPLE',start.nonce);await auth.providerCallback(start.nonce,'apple-delete-code');await auth.finishProvider('APPLE',start.nonce,start.ticket,user.id);
    const linked=await p.recoveryIdentity.findUnique({where:{userId_provider:{userId:user.id,provider:'APPLE'}}});
    const deletion=new AccountDeletionService(p);deletion.cleanupFiles=async()=>{};await deletion.deleteOwnAccount(user.id,'NewFixturePassword22!');
    assert.equal(await p.user.findUnique({where:{id:user.id}}),null);assert.equal(await p.recoveryIdentity.count({where:{userId:user.id}}),0);assert.equal(await p.recoveryProof.count({where:{userId:user.id}}),0);

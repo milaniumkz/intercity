@@ -57,14 +57,6 @@ class _LoginScreenState extends State<LoginScreen> {
           return;
         }
       }
-      if (response.data['user']?['identityRequired'] == true) {
-        if (mounted) {
-          context.go(Uri(path: '/identity', queryParameters: {
-            'driver': response.data['user']?['role'] == 'DRIVER' ? '1' : '0'
-          }).toString());
-        }
-        return;
-      }
       await PushNotificationsService.instance.syncTokenIfAuthorized();
       final role = (response.data['user']?['role'] ?? '').toString();
       final route = await AppModeManager.resolveHomeRoute(apiClient,
@@ -300,7 +292,9 @@ class _LoginScreenState extends State<LoginScreen> {
                                 onPressed: _isLoading ? null : _login,
                               ),
                               const SizedBox(height: 18),
-                              const Text('Продолжая, вы соглашаетесь с условиями документов InterCity.', textAlign: TextAlign.center),
+                              const Text(
+                                  'Продолжая, вы соглашаетесь с условиями документов InterCity.',
+                                  textAlign: TextAlign.center),
                               const LegalDocuments(),
                               const Spacer(flex: 3),
                               if (PwaSupport.isWeb)

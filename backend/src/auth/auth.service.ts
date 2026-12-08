@@ -3,7 +3,6 @@ import {randomInt, createHmac, timingSafeEqual} from 'crypto';
 import { createHash, randomBytes } from 'crypto';
 import { browserProvider, recoveryProviderAvailability, verifiedSubject } from './recovery-provider';
 import { queueProviderRevocation, sealProviderToken } from './recovery-token';
-import { IdentityService } from '../identity/identity.service';
 import {
     BadRequestException,
     ConflictException,
@@ -32,7 +31,6 @@ export class AuthService {
         private jwtService: JwtService,
         private geoService: GeoService,
         private configService: ConfigService,
-        private identity: IdentityService,
     ) { }
 
     async referralValidity(raw:string) {
@@ -357,7 +355,7 @@ export class AuthService {
         return createHmac('sha256',this.getRequiredSecret('JWT_SECRET')).update(`intercity-recovery-grant-v1:${nonce}:${ticketHash}:${userId}:${version}`).digest('hex');
     }
 
-    async finishProvider(provider: string, nonce: string, ticket: string, userId?: string, password?: string) {
+    async finishProvider(provider: string, nonce: string, ticket: string, userId?: string) {
         if (typeof nonce !== 'string' || !/^[a-f0-9]{64}$/.test(nonce)) throw new BadRequestException('Некорректный запрос');
         if(typeof ticket!=='string'||!/^[a-f0-9]{64}$/.test(ticket)) throw new BadRequestException('Начните вход заново');
         const preview=await this.prisma.recoveryProof.findUnique({where:{id:nonce}});
@@ -383,7 +381,6 @@ export class AuthService {
                     if(link?.userId===userId)return {linked:true};
                     throw new BadRequestException('Начните подтверждение заново');
                 }
-                if (typeof password !== 'string' || !password || Buffer.byteLength(password)>72 || !await bcrypt.compare(password,user.password)) throw new BadRequestException('Неверный текущий пароль');
                 const attached=await tx.recoveryIdentity.findUnique({where:{provider_subject:{provider,subject}}});
                 if(attached && attached.userId!==userId) {
                     const owner=await tx.user.findUnique({where:{id:attached.userId}});
@@ -472,7 +469,7 @@ export class AuthService {
         });
         if (!user || user.blockedAt || user.phone.startsWith('erased:')) return null;
         const { password, ...safeUser } = user;
-        return { ...safeUser, driverDocumentsRequired: !!user.driverProfile && (await this.identity?.driverDocumentsRequired(user.id) ?? false), identityRequired: false, refLink: this.buildReferralLink(user.refCode) };
+        return { ...safeUser, driverDocumentsRequired: false, identityRequired: false, refLink: this.buildReferralLink(user.refCode) };
     }
 
     async getReferralSummary(userId: string) {

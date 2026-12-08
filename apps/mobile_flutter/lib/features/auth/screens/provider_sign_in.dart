@@ -30,17 +30,17 @@ Future<bool> openInterCityAccountFlow({required bool link}) => launchUrl(
     );
 
 Future<Map> providerSignIn(ApiClient api, String provider,
-    {String? password,
+    {bool link = false,
     required bool Function() active,
     Future<bool> Function(Uri)? openProvider,
     Future<void> Function(Duration)? wait,
     DateTime Function()? clock}) async {
   if (kIsWeb) {
-    await openInterCityAccountFlow(link: password != null);
+    await openInterCityAccountFlow(link: link);
     throw StateError('Продолжите в приложении InterCity.');
   }
   final now = clock ?? DateTime.now;
-  final mode = password == null ? 'provider' : 'link';
+  final mode = link ? 'link' : 'provider';
   final start = await api
       .post('/auth/recovery/$mode/start', data: {'provider': provider});
   final url = Uri.parse(start.data['url'] as String);
@@ -77,7 +77,6 @@ Future<Map> providerSignIn(ApiClient api, String provider,
         'provider': provider,
         'nonce': start.data['nonce'],
         'ticket': start.data['ticket'],
-        if (password != null) 'password': password,
       });
     } on DioException catch (e) {
       if ([

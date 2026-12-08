@@ -18,6 +18,7 @@ import '../../../core/utils/app_mode_manager.dart';
 import '../../../core/utils/driver_access.dart';
 import '../../../core/utils/error_message_ru.dart';
 import '../../../core/utils/navigation_back.dart';
+import '../../../core/utils/request_flow_utils.dart' show vehicleClassLabel;
 import '../../../core/widgets/car_selector_fields.dart';
 import '../../../core/widgets/database_city_field.dart';
 import '../../../core/widgets/ic_premium.dart';
@@ -428,7 +429,13 @@ class _DriverProfilePageState extends State<DriverProfilePage> {
     if (!_hasResolvedProfileLoad) {
       return Scaffold(
         backgroundColor: theme.scaffoldBackgroundColor,
-        bottomNavigationBar: const Column(mainAxisSize: MainAxisSize.min, children: [LinkedAccountsEntry(), LegalDocuments(), DriverBottomNav(currentIndex: 4)]),
+        bottomNavigationBar: const Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              LinkedAccountsEntry(),
+              LegalDocuments(),
+              DriverBottomNav(currentIndex: 4)
+            ]),
         body: ICPremiumBackground(
           padding: EdgeInsets.zero,
           child: ListView(
@@ -467,7 +474,13 @@ class _DriverProfilePageState extends State<DriverProfilePage> {
 
     return Scaffold(
       backgroundColor: theme.scaffoldBackgroundColor,
-      bottomNavigationBar: const Column(mainAxisSize: MainAxisSize.min, children: [LinkedAccountsEntry(), LegalDocuments(), DriverBottomNav(currentIndex: 4)]),
+      bottomNavigationBar: const Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            LinkedAccountsEntry(),
+            LegalDocuments(),
+            DriverBottomNav(currentIndex: 4)
+          ]),
       body: RefreshIndicator(
         onRefresh: _load,
         child: ICPremiumBackground(
@@ -580,17 +593,6 @@ class _DriverProfilePageState extends State<DriverProfilePage> {
                       padding: const EdgeInsets.all(16),
                       child: Column(
                         children: [
-                          TextField(
-                            controller: _carModelCtrl,
-                            readOnly: true,
-                            decoration: _inputDecoration(
-                              label: 'Автомобиль',
-                              icon: Icons.directions_car_outlined,
-                              helperText:
-                                  'Марка, модель и цвет выбираются ниже',
-                            ),
-                          ),
-                          const SizedBox(height: 10),
                           CarSelectorFields(
                             initialComposedValue: _carModelCtrl.text,
                             requiredFields: true,
@@ -607,6 +609,14 @@ class _DriverProfilePageState extends State<DriverProfilePage> {
                             ),
                           ),
                           const SizedBox(height: 10),
+                          ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text('Класс автомобиля'),
+                            subtitle: Text(_profile?['vehicleClass'] == null
+                                ? 'Назначается администратором'
+                                : vehicleClassLabel(
+                                    _profile!['vehicleClass'].toString())),
+                          ),
                           _driverCityWorkCard(),
                           const SizedBox(height: 10),
                           _driverIntercityRoutesCard(),
@@ -661,7 +671,13 @@ class _DriverProfilePageState extends State<DriverProfilePage> {
     final surface = isDark ? const Color(0xFF11101D) : Colors.white;
     return Scaffold(
       backgroundColor: bg,
-      bottomNavigationBar: const Column(mainAxisSize: MainAxisSize.min, children: [LinkedAccountsEntry(), LegalDocuments(), DriverBottomNav(currentIndex: 4)]),
+      bottomNavigationBar: const Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            LinkedAccountsEntry(),
+            LegalDocuments(),
+            DriverBottomNav(currentIndex: 4)
+          ]),
       body: RefreshIndicator(
         onRefresh: _load,
         child: SafeArea(

@@ -214,7 +214,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
           final code = submittedReferral;
           final next = widget.downloadAfterRegistration && code != null
               ? '/ref/$code/download'
-              : (_isDriver ? '/driver/verification' : '/order');
+              : (_isDriver ? '/driver/verification/docs' : '/order');
           setState(() => _isLoading = false);
           if (widget.downloadAfterRegistration) {
             context.go(next);
