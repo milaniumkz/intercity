@@ -59,6 +59,7 @@ jobs:
         uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: "3.41.1"
           cache: true
 
       - name: Set up Java 17
@@ -87,7 +88,10 @@ jobs:
 
       - name: Build test APK
         working-directory: apps/mobile_flutter
-        run: flutter build apk --debug --dart-define=INTERCITY_API_BASE_URL=https://api.intercity.89-207-255-27.sslip.io/api
+        run: |
+          sed -i '/^org\.gradle\.java\.home=/d' android/gradle.properties
+          flutter config --jdk-dir "$JAVA_HOME"
+          flutter build apk --debug --dart-define=INTERCITY_API_BASE_URL=https://api.intercity.89-207-255-27.sslip.io/api
 
       - name: Verify and upload test APK
         run: |
