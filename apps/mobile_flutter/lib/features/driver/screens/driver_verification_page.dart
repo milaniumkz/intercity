@@ -1,6 +1,5 @@
 import 'dart:async';
 import '../../../core/utils/driver_access.dart';
-import '../../auth/screens/face_verification_page.dart';
 import '../../referral/widgets/driver_tax_notice.dart';
 import '../../referral/widgets/tax_status_panel.dart';
 import 'package:dio/dio.dart';
@@ -44,10 +43,6 @@ class _DriverVerificationPageState extends State<DriverVerificationPage>
   final _carColorCtrl = TextEditingController();
   final _carNumberCtrl = TextEditingController();
   final _carClassCtrl = TextEditingController();
-  final _identityPassword = TextEditingController();
-  bool _identityEnabled = false,
-      _identityDriverConsent = true,
-      _driverConsentChecked = false;
   String _message = '';
   String _taxCountry = 'KZ';
   bool _taxSaved = false;
@@ -94,7 +89,6 @@ class _DriverVerificationPageState extends State<DriverVerificationPage>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _approvalTimer?.cancel();
-    _identityPassword.dispose();
     _docTypeCtrl.dispose();
     _firstNameCtrl.dispose();
     _lastNameCtrl.dispose();
@@ -181,15 +175,6 @@ class _DriverVerificationPageState extends State<DriverVerificationPage>
   }
 
   Future<void> _loadDriverDocs() async {
-    try {
-      final identity = await _api.get('/auth/identity/status');
-      if (mounted && identity.data is Map) {
-        setState(() {
-          _identityEnabled = identity.data['enabled'] == true;
-          _identityDriverConsent = identity.data['driverConsent'] == true;
-        });
-      }
-    } catch (_) {}
     try {
       final res = await _api.get('/driver/profile');
       final data = res.data;
@@ -347,11 +332,6 @@ class _DriverVerificationPageState extends State<DriverVerificationPage>
   }
 
   Future<void> _complete() async {
-    if (_identityEnabled && !_identityDriverConsent) {
-      setState(() => _message =
-          'Подтвердите согласие на сверку с удостоверением личности');
-      return;
-    }
     const requiredDocs = {'passport', 'driverLicense', 'techPassportFront'};
     final missingDocs = requiredDocs.difference(_uploadedDocTypes);
     if (missingDocs.isNotEmpty) {
@@ -360,20 +340,10 @@ class _DriverVerificationPageState extends State<DriverVerificationPage>
     }
     setState(() => _loading = true);
     try {
-      final result = await _api.post('/driver/docs/complete',
-          data: {},
-          options: Options(receiveTimeout: const Duration(seconds: 120)));
-      final checks = result.data is Map ? result.data['documentChecks'] : null;
-      if (checks is Map && checks['identityStatus'] == 'REJECTED') {
-        if (mounted) setState(() => _message = '${checks['message']}');
-        return;
-      }
+      await _api.post('/driver/docs/complete', data: {});
       await AppModeManager.rememberPassengerMode();
       if (!mounted) return;
-      final vehicle = checks is Map ? checks['vehicle'] : null;
-      final message =
-          'Документы отправлены на проверку. Пока проверка идёт, вы остаетесь в режиме пассажира.'
-          '${vehicle is Map ? ' Автомобиль уточнён по техпаспорту: ${vehicle['brand']} ${vehicle['model']}, ${vehicle['year']} г., ${vehicle['plateNumber']}.' : ''}';
+      const message = 'Документы отправлены на ручную проверку.';
       setState(() => _message = message);
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
@@ -537,8 +507,6 @@ class _DriverVerificationPageState extends State<DriverVerificationPage>
               ),
             _verificationHero(theme),
             const SizedBox(height: 12),
-            if (_identityEnabled && !_identityDriverConsent)
-              _identityConsentCard(),
             _documentsChecklist(theme),
             const SizedBox(height: 12),
             _card(
@@ -801,53 +769,6 @@ class _DriverVerificationPageState extends State<DriverVerificationPage>
     );
   }
 
-  Widget _identityConsentCard() => Card(
-      semanticContainer: false,
-      child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(children: [
-            const Text(
-                'Для водителя видеоэталон дополнительно сверяется с фотографией в удостоверении личности. Данные машины читаются из техпаспорта, владелец машины не проверяется.'),
-            CheckboxListTile(
-                value: _driverConsentChecked,
-                onChanged: (v) =>
-                    setState(() => _driverConsentChecked = v == true),
-                title: const Text(
-                    'Согласен на использование видеоэталона для сверки с удостоверением личности')),
-            TextField(
-                controller: _identityPassword,
-                obscureText: true,
-                decoration:
-                    const InputDecoration(labelText: 'Пароль аккаунта')),
-            FilledButton(
-                onPressed: _loading || !_driverConsentChecked
-                    ? null
-                    : () async {
-                        setState(() => _loading = true);
-                        try {
-                          await _api
-                              .post('/auth/identity/driver-consent', data: {
-                            'password': _identityPassword.text,
-                            'driverConsent': true,
-                            'consentVersion': identityConsentVersion
-                          });
-                          _identityPassword.clear();
-                          if (mounted) {
-                            setState(() => _identityDriverConsent = true);
-                          }
-                        } catch (e) {
-                          if (mounted) {
-                            setState(() => _message = errorMessageRu(e));
-                          }
-                        } finally {
-                          if (mounted) {
-                            setState(() => _loading = false);
-                          }
-                        }
-                      },
-                child: const Text('Разрешить сверку удостоверения')),
-          ])));
-
   Widget _boardDriverDocsScreen() {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
@@ -877,10 +798,6 @@ class _DriverVerificationPageState extends State<DriverVerificationPage>
             const SizedBox(height: 18),
             _boardProgress(2),
             const SizedBox(height: 18),
-            if (_identityEnabled && !_identityDriverConsent) ...[
-              _identityConsentCard(),
-              const SizedBox(height: 16),
-            ],
             Container(
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(

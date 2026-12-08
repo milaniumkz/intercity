@@ -990,8 +990,7 @@ export class DriverService {
                 },
             });
         });
-        const checks = await this.identityDocuments?.check(driverUserId);
-        return {...updated,documentChecks:checks};
+        return updated;
     }
 
     private haversine(lat1: number, lng1: number, lat2: number, lng2: number): number {

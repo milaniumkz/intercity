@@ -17,7 +17,7 @@ class ResetDto { @Matches(/^[a-f0-9]{64}$/) resetToken:string; @IsString() @MinL
 @UseGuards(ThrottlerGuard)
 export class IdentityController {
  constructor(private readonly identity:IdentityService,private readonly documents:DriverDocumentService){}
- @Get('status') @UseGuards(JwtAuthGuard) status(@Request() req){return this.identity.status(req.user.sub);}
+ @Get('status') @UseGuards(JwtAuthGuard) status(){return {enabled:false,required:false,driverConsent:false};}
  @Post('driver-consent') @UseGuards(JwtAuthGuard) @Throttle({default:{limit:5,ttl:60000}}) driverConsent(@Request() req,@Body() b:DriverConsentDto){if(!supportedIdentityConsent(b.consentVersion)||b.driverConsent!==true)throw new BadRequestException('Подтвердите согласие');return this.documents.consent(req.user.sub,b.password,b.consentVersion);}
  @Post('enroll') @UseGuards(JwtAuthGuard) @Throttle({default:{limit:20,ttl:60000}})
  enroll(@Request() req,@Body() b:EnrollDto){return this.identity.challenge({...b,userId:req.user.sub,ip:req.ip});}
