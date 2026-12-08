@@ -1,3 +1,4 @@
+import '../../wallet/widgets/ride_payment_instructions.dart';
 import '../../../core/services/vtb_trip_checkout.dart';
 import '../../../core/widgets/passenger_map_tiles.dart';
 import '../../../core/utils/route_query.dart';
@@ -797,6 +798,7 @@ class _OrderSearchingPageState extends State<OrderSearchingPage> {
 
     return Scaffold(
       bottomNavigationBar: Column(mainAxisSize: MainAxisSize.min, children: [
+        RidePaymentInstructions(trip: _order),
         VtbTripPaymentPanel(
             api: _api, kind: 'CITY', tripId: widget.orderId, trip: _order),
         const PassengerBottomNav(currentIndex: 0),
@@ -1069,6 +1071,7 @@ class _OrderSearchingPageState extends State<OrderSearchingPage> {
         !_isFinal(_effectiveStatus(order, (order['status'] ?? '').toString()));
     return Scaffold(
       bottomNavigationBar: Column(mainAxisSize: MainAxisSize.min, children: [
+        RidePaymentInstructions(trip: _order),
         VtbTripPaymentPanel(
             api: _api, kind: 'CITY', tripId: widget.orderId, trip: _order),
         const PassengerBottomNav(currentIndex: 0),
@@ -1340,6 +1343,7 @@ class _OrderSearchingPageState extends State<OrderSearchingPage> {
     final eta = order == null ? '3 мин' : _arrivalText(order);
     return Scaffold(
       bottomNavigationBar: Column(mainAxisSize: MainAxisSize.min, children: [
+        RidePaymentInstructions(trip: _order),
         VtbTripPaymentPanel(
             api: _api, kind: 'CITY', tripId: widget.orderId, trip: _order),
         const PassengerBottomNav(currentIndex: 0),

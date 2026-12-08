@@ -3594,11 +3594,11 @@ class _DriverTripCreatePageState extends State<DriverTripCreatePage> {
           (_boardTypeFilter == 'Межгород' && isIntercity) ||
           (_boardTypeFilter == 'По городу' && !isIntercity);
       final paymentOk = _boardPaymentFilter == 'Все' ||
-          (_boardPaymentFilter == 'Наличные' && payment == paymentMethodCash) ||
+          (_boardPaymentFilter == 'Наличные' && [paymentMethodCash, paymentMethodCashBonus].contains(payment)) ||
           (_boardPaymentFilter == 'Карта' &&
-              payment == paymentMethodCardTransfer) ||
+              [paymentMethodCardTransfer, paymentMethodKaspi, paymentMethodHalyk].contains(payment)) ||
           (_boardPaymentFilter == 'Безнал' &&
-              payment == paymentMethodCardTransfer);
+              [paymentMethodCardTransfer, paymentMethodKaspi, paymentMethodHalyk].contains(payment));
       return typeOk && paymentOk;
     }).toList();
   }

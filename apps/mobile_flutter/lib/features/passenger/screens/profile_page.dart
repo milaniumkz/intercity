@@ -1,4 +1,3 @@
-import '../../wallet/widgets/payout_dialog.dart';
 import '../../auth/screens/linked_accounts_page.dart';
 import '../../shared/widgets/legal_documents.dart';
 import 'package:dio/dio.dart';
@@ -120,25 +119,6 @@ class _ProfilePageState extends ConsumerState<ProfilePage>
     }
   }
 
-  bool _showKaspiPayout = false;
-
-  Future<void> _loadPayoutAvailability() async {
-    try {
-      final response = await _api.get('/wallet?currency=KZT');
-      final wallet = response.data;
-      if (!mounted || wallet is! Map) return;
-      final modes = wallet['paymentModes'];
-      setState(() => _showKaspiPayout =
-          modes is Map && modes['manualKaspiPayoutEnabled'] == true &&
-          wallet['countryCode'] != 'RU');
-    } catch (_) {}
-  }
-
-  Future<void> _openKaspiPayout() async {
-    final changed = await showPayoutDialog(context, api: _api, kaspi: true);
-    if (changed && mounted) await _loadMe(silent: true);
-  }
-
   Future<void> _loadMe({bool silent = false}) async {
     if (!mounted) return;
     if (!silent) {
@@ -147,7 +127,6 @@ class _ProfilePageState extends ConsumerState<ProfilePage>
     try {
       final api = _api;
       final meRes = await api.get('/me');
-      unawaited(_loadPayoutAvailability());
       Map<String, dynamic>? driverProfile;
       try {
         final driverRes = await api.get('/driver/profile');
@@ -1147,14 +1126,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage>
                     value: '',
                     onTap: () => context.go('/profile/payments'),
                   ),
-                  if (_showKaspiPayout)
-                    _boardSettingsRow(
-                      icon: Icons.outbox_rounded,
-                      title: 'Вывод через Kaspi',
-                      value: '',
-                      onTap: _openKaspiPayout,
-                    ),
-                  _boardSettingsRow(
+                                    _boardSettingsRow(
                     icon: Icons.notifications_none_rounded,
                     title: 'Уведомления',
                     value: '',
@@ -2299,14 +2271,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage>
                 value: 'Открыть',
                 onTap: () => context.go('/profile/payments'),
               ),
-              if (_showKaspiPayout)
-                _boardProfileRow(
-                  icon: Icons.outbox_rounded,
-                  title: 'Вывод через Kaspi',
-                  value: 'Открыть',
-                  onTap: _openKaspiPayout,
-                ),
-              _boardProfileRow(
+                            _boardProfileRow(
                 icon: Icons.drive_eta_rounded,
                 title: _driverSwitchLoading
                     ? 'Открываем режим водителя...'

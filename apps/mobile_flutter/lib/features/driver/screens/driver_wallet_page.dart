@@ -1,4 +1,3 @@
-import '../../wallet/widgets/payout_dialog.dart';
 import '../../../core/services/vtb_sandbox_checkout.dart';
 import 'dart:async';
 import 'package:go_router/go_router.dart';
@@ -282,10 +281,6 @@ class _DriverWalletPageState extends State<DriverWalletPage>
 
   Map? get _paymentModes => _wallet?['paymentModes'] as Map?;
   bool get _onlineCards => _paymentModes?['onlineCardPaymentsEnabled'] != false;
-  bool get _kaspiPayout => _currency == 'KZT' &&
-      _paymentModes?['manualKaspiPayoutEnabled'] == true;
-  bool get _legacyPayout => _wallet != null &&
-      _paymentModes?['legacyPayoutEnabled'] != false;
   bool get _canTopup => _onlineCards || _currency == 'KZT';
 
   Future<String?> _chooseTopupProvider() => showDialog<String>(
@@ -574,16 +569,6 @@ class _DriverWalletPageState extends State<DriverWalletPage>
     }
   }
 
-  Future<void> _payout({required bool kaspi}) async {
-    final changed = await showPayoutDialog(
-      context,
-      api: _api,
-      kaspi: kaspi,
-      currency: _currency,
-    );
-    if (changed && mounted) await _load();
-  }
-
   Widget _card({required Widget child}) {
     return ICCard(child: child);
   }
@@ -775,39 +760,6 @@ class _DriverWalletPageState extends State<DriverWalletPage>
               label: const Text('Поднять заявку в топ за бонусы'),
             ),
           ),
-        ],
-      ),
-    );
-  }
-
-  Widget _driverPayoutCard() {
-    return _card(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _sectionTitle(
-            icon: Icons.outbox_rounded,
-            title: 'Вывод средств',
-            subtitle:
-                'Доступно: ${_moneyText(_wallet?["withdrawable"])} $_currencySymbol. Бонусы не выводятся.',
-          ),
-          if (_kaspiPayout) ...[
-            const SizedBox(height: 10),
-            const Text(kaspiPayoutHours),
-            const SizedBox(height: 8),
-            ICGradientButton(
-              label: 'Вывести через Kaspi',
-              icon: Icons.outbox_rounded,
-              onPressed: () => _payout(kaspi: true),
-            ),
-          ],
-          if (_legacyPayout) ...[
-            const SizedBox(height: 8),
-            OutlinedButton(
-              onPressed: () => _payout(kaspi: false),
-              child: const Text('Вывести на карту'),
-            ),
-          ],
         ],
       ),
     );
@@ -1081,7 +1033,6 @@ class _DriverWalletPageState extends State<DriverWalletPage>
                 ),
               ),
               const SizedBox(height: 12),
-              if (_kaspiPayout || _legacyPayout) _driverPayoutCard(),
               const SizedBox(height: 10),
               if (_message.isNotEmpty) ICPremiumInfoBanner(text: _message),
             ],
@@ -1219,7 +1170,7 @@ class _DriverWalletPageState extends State<DriverWalletPage>
                   const SizedBox(width: 8),
                   Expanded(
                       child: _boardStatCard(
-                          'К выплате', '$payout $_currencySymbol')),
+                          'Доступно для комиссий', '$payout $_currencySymbol')),
                   const SizedBox(width: 8),
                   Expanded(
                       child: _boardStatCard('Всего заработано',
@@ -1229,7 +1180,6 @@ class _DriverWalletPageState extends State<DriverWalletPage>
               const SizedBox(height: 10),
               _driverBonusCard(),
               const SizedBox(height: 10),
-              if (_kaspiPayout || _legacyPayout) _driverPayoutCard(),
               if (_loading) ...[
                 const SizedBox(height: 10),
                 ClipRRect(
@@ -1488,8 +1438,8 @@ class _DriverWalletPageState extends State<DriverWalletPage>
         _boardOperationCard(
           icon: Icons.payments_rounded,
           iconColor: const Color(0xFF26B36A),
-          title: 'Доступно к выплате',
-          subtitle: _kaspiPayout ? 'Вывод через Kaspi' : 'Собственные средства',
+          title: 'Доступно для комиссий',
+          subtitle: 'Собственные средства для комиссий',
           amount: '$payout $_currencySymbol',
           amountColor: const Color(0xFF26B36A),
           time: 'сейчас',

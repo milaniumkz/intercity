@@ -4208,7 +4208,7 @@ class _DriverHomePageState extends State<DriverHomePage>
           '${_orderStatusRu(activeOrderStatus)}${remaining == null ? '' : ' · ${_formatDistanceRu(remaining)}'}',
       payment: cardPaymentStatusLabel(order).isNotEmpty
           ? cardPaymentStatusLabel(order)
-          : paymentMethodLabel(order['paymentMethod']?.toString()),
+          : ridePaymentSummary(order),
       instruction: nav == null
           ? null
           : '${nav['instruction']}${nav['distanceKm'] is double ? ' · ${_formatDistanceRu(nav['distanceKm'] as double)}' : ''}',

@@ -306,6 +306,7 @@ export class WalletService {
         const referral = dto.source === 'REFERRAL';
         const manual = dto.kaspiPhone !== undefined || dto.recipientName !== undefined;
         const modes = await paymentModes(this.prisma);
+        if (!referral && modes.referralPayoutOnly) throw new BadRequestException('Вывод доступен только для реферального дохода');
         let recipient: { kaspiPhone: string; recipientName: string } | undefined;
         if (manual) {
             if (!modes.manualKaspiPayoutEnabled || currency !== 'KZT') throw new BadRequestException('Ручной вывод через Kaspi временно недоступен');

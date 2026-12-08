@@ -25,6 +25,8 @@ class CityOrderComposer extends StatelessWidget {
       required this.onPaymentSelected,
       required this.cardAvailable,
       this.showOnlineCards = true,
+      this.allowBonus = true,
+      this.allowFullBonus = true,
       required this.currency,
       required this.price,
       required this.routeMeta,
@@ -51,7 +53,7 @@ class CityOrderComposer extends StatelessWidget {
       canOrder,
       cardAvailable,
       commentExpanded;
-  final bool showOnlineCards;
+  final bool showOnlineCards, allowBonus, allowFullBonus;
   final VoidCallback onCommentToggle;
   final void Function(bool) onFieldSelected;
   final void Function(String, bool) onAddressChanged;
@@ -259,9 +261,12 @@ class CityOrderComposer extends StatelessWidget {
                           Row(children: [
                             for (final value in [
                               paymentMethodCash,
-                              if (showOnlineCards && (currency == 'KZT' || currency == 'RUB'))
+                              if (showOnlineCards &&
+                                  (currency == 'KZT' || currency == 'RUB'))
                                 paymentMethodCard,
-                              paymentMethodBonus
+                              if (allowFullBonus) paymentMethodBonus,
+                              if (!allowFullBonus && allowBonus)
+                                paymentMethodCashBonus,
                             ])
                               Expanded(
                                   child: Padding(
@@ -274,6 +279,8 @@ class CityOrderComposer extends StatelessWidget {
                                             paymentMethodCard => 'Карта',
                                             paymentMethodCardTransfer =>
                                               'Перевод',
+                                            paymentMethodCashBonus =>
+                                              'Бонусы + наличные',
                                             _ => 'Бонусы'
                                           },
                                           icon: switch (value) {
@@ -292,6 +299,44 @@ class CityOrderComposer extends StatelessWidget {
                                               : () =>
                                                   onPaymentSelected(value))))
                           ]),
+                          if (currency == 'KZT' ||
+                              (allowBonus && allowFullBonus))
+                            Padding(
+                              padding: const EdgeInsets.only(top: 3),
+                              child: Wrap(
+                                spacing: 5,
+                                children: [
+                                  for (final (value, label) in [
+                                    if (currency == 'KZT') ...[
+                                      (paymentMethodKaspi, 'Kaspi'),
+                                      (paymentMethodHalyk, 'Halyk'),
+                                    ],
+                                    if (allowBonus && allowFullBonus)
+                                      (
+                                        paymentMethodCashBonus,
+                                        'Бонусы + наличные'
+                                      ),
+                                  ])
+                                    SizedBox(
+                                      width: value == paymentMethodCashBonus
+                                          ? 122
+                                          : 70,
+                                      child: _option(
+                                        context,
+                                        key: ValueKey('city-payment-$value'),
+                                        label: label,
+                                        icon: value == paymentMethodCashBonus
+                                            ? Icons.stars_outlined
+                                            : Icons.swap_horiz_rounded,
+                                        selected: paymentMethod == value,
+                                        onTap: busy
+                                            ? null
+                                            : () => onPaymentSelected(value),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
                           if (commentExpanded)
                             Padding(
                                 padding: const EdgeInsets.only(top: 8),

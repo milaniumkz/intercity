@@ -1,3 +1,4 @@
+import { DriverPaymentDetailsDto } from './dto/driver.dto';
 import { ForbiddenException, Res } from '@nestjs/common';
 import { TechnicalService } from '../technical/technical.service';
 import { Controller, Post, Get, Body, Param, Query, UseGuards, Request, UploadedFile, UseInterceptors } from '@nestjs/common';
@@ -40,6 +41,16 @@ export class DriverController {
     @ApiOperation({ summary: 'Update accepted order types without changing driver verification' })
     updateServiceModes(@Request() req, @Body() dto: UpdateDriverServiceModesDto) {
         return this.driverService.updateServiceModes(req.user.sub, dto);
+    }
+
+    @Get('profile/payment-details')
+    getPaymentDetails(@Request() req) {
+        return this.driverService.getPaymentDetails(req.user.sub);
+    }
+
+    @Post('profile/payment-details')
+    updatePaymentDetails(@Request() req, @Body() dto: DriverPaymentDetailsDto) {
+        return this.driverService.updatePaymentDetails(req.user.sub, dto);
     }
 
     @Post('location')

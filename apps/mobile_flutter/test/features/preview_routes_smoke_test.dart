@@ -566,7 +566,7 @@ void main() {
       tester,
       startRoute: '/driver/wallet',
       tapText: 'Статистика',
-      expectedText: 'Доступно к выплате',
+      expectedText: 'Доступно для комиссий',
     );
   });
 

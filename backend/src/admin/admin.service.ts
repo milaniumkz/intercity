@@ -718,7 +718,7 @@ export class AdminService {
             });
         }
         if (key === 'iosDistributionMode' && !['web','testflight','appstore'].includes(value)) throw new BadRequestException('Выберите web, testflight или appstore');
-        if (['kassa24SavedCardsEnabled', 'onlineCardPaymentsEnabled', 'legacyPayoutEnabled', 'manualKaspiPayoutEnabled'].includes(key) && !['true','false'].includes(value)) throw new BadRequestException('Укажите true или false');
+        if (['kassa24SavedCardsEnabled', 'onlineCardPaymentsEnabled', 'legacyPayoutEnabled', 'manualKaspiPayoutEnabled', 'driverDailyPromotionEnabled'].includes(key) && !['true','false'].includes(value)) throw new BadRequestException('Укажите true или false');
         if (key === 'kassa24AcquiringId' && (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)) || Number(value) <= 0)) throw new BadRequestException('Укажите числовой acquiringId терминала Kassa24');
         if (['driverDailyBonusKZT', 'driverDailyBonusRUB'].includes(key)) {
             try { parseDailyBonus(value); } catch (error: any) { throw new BadRequestException(error.message); }

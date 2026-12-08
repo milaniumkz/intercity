@@ -16,7 +16,8 @@ export function parseDailyBonus(value: string) {
 }
 export async function driverDailyBonusProgress(db: any, driverId: string, userId: string, currency: string, now = new Date()) {
     const key = dailyBonusSettingKey(currency);
-    const rows = await db.appSettings.findMany({ where: { key } });
+    const rows = await db.appSettings.findMany({ where: { key: { in: [key, 'driverDailyPromotionEnabled'] } } });
+    if (rows.some((row: any) => row.key === 'driverDailyPromotionEnabled' && row.value === 'false')) return null;
     const row = rows.find((r: any) => r.key === key);
     if (!row) return null;
     let config;

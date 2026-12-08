@@ -46,13 +46,20 @@ class _ReferralAccountPageState extends State<ReferralAccountPage> {
 
   String _amount(dynamic value) =>
       (double.tryParse('$value') ?? 0).toStringAsFixed(2);
+  double get _referralBalance =>
+      double.tryParse('${_summary?['referralBalance']}') ?? 0;
+  double get _payoutMinimum =>
+      double.tryParse('${_summary?['minPayout']}') ?? 5000;
+
   Future<void> _withdraw({required bool kaspi}) async {
     final changed = await showPayoutDialog(
       context,
       api: _api,
       kaspi: kaspi,
       source: 'REFERRAL',
-      initialAmount: _amount(_summary?['referralBalance']),
+      initialAmount: _amount(kaspi
+          ? (_referralBalance - 100).clamp(0, _referralBalance)
+          : _referralBalance),
     );
     if (changed && mounted) await _load();
   }
@@ -68,8 +75,7 @@ class _ReferralAccountPageState extends State<ReferralAccountPage> {
     final modes = _summary?['paymentModes'] as Map?;
     final kaspi = modes?['manualKaspiPayoutEnabled'] == true;
     final legacy = modes?['legacyPayoutEnabled'] != false;
-    final enough = (double.tryParse('${_summary?['referralBalance']}') ?? 0) >=
-        (double.tryParse('${_summary?['minPayout']}') ?? 5000);
+    final enough = _referralBalance >= _payoutMinimum;
     final income = (_summary?['income'] as List?) ?? [];
     return Scaffold(
       appBar: AppBar(title: const Text('Реферальная система')),
@@ -147,7 +153,7 @@ class _ReferralAccountPageState extends State<ReferralAccountPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text('Доступно к выводу'),
+                      const Text('Реферальный баланс'),
                       const SizedBox(height: 6),
                       Text(
                         '${_amount(_summary!['referralBalance'])} тг',
@@ -167,7 +173,8 @@ class _ReferralAccountPageState extends State<ReferralAccountPage> {
                         const SizedBox(height: 12),
                         const Text(kaspiPayoutHours),
                         FilledButton.icon(
-                          onPressed: canWithdraw && enough
+                          onPressed: canWithdraw &&
+                                  _referralBalance >= _payoutMinimum + 100
                               ? () => _withdraw(kaspi: true)
                               : null,
                           icon: const Icon(Icons.account_balance_outlined),

@@ -163,3 +163,17 @@ export class PromoteDriverRouteDto {
     @IsNumber() @Min(.01) @Max(1000000) expectedPrice: number;
     @IsIn(['KZT','RUB']) currency: string;
 }
+
+export class DriverPaymentDetailsDto {
+    @IsOptional()
+    @IsString()
+    kaspiPhone?: string;
+
+    @IsOptional()
+    @IsString()
+    halykPhone?: string;
+
+    @IsOptional()
+    @IsString()
+    kaspiPayUrl?: string;
+}

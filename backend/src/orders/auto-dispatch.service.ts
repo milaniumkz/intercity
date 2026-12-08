@@ -1,3 +1,4 @@
+import { directPaymentDriverFilter } from '../common/direct-ride-payment';
 import { CITY_AUCTION_ACCEPT_GRACE_MS, CITY_AUCTION_INVITE_MS } from './city-auction-timing';
 import { driverPriority, DRIVER_ACTIVITY_RULES } from '../common/driver-performance';
 import { applyDriverActivity, driverOfferActivityKey } from '../common/driver-activity';
@@ -104,7 +105,7 @@ export class AutoDispatchService implements OnModuleInit, OnModuleDestroy {
             const drivers = await this.findEligibleDrivers(order.cityId, order.fromLat, order.fromLng,
                 settings.searchRadiusKm, settings.minDriverLocationFreshSec,
                 order.currency === 'RUB' ? settings.driverMinOnlineBalanceRub : settings.driverMinOnlineBalance,
-                order.currency, tx);
+                order.currency, tx, undefined, order.paymentMethod);
             const compatible = drivers.filter((d) => order.mode === 'CARGO' ? d.driver.acceptCargo :
                 order.mode === 'DELIVERY' ? d.driver.acceptDelivery : order.requestType === 'CITY_AUCTION' ? d.driver.acceptCityAuction : d.driver.acceptCityFixed);
             const tried = new Set(order.dispatchTriedDriverIds);
@@ -158,7 +159,7 @@ export class AutoDispatchService implements OnModuleInit, OnModuleDestroy {
             order.cityId, order.fromLat, order.fromLng, settings.searchRadiusKm,
             settings.minDriverLocationFreshSec,
             order.currency === 'RUB' ? settings.driverMinOnlineBalanceRub : settings.driverMinOnlineBalance,
-            order.currency, tx, driverId,
+            order.currency, tx, driverId, order.paymentMethod,
         );
         return drivers.some(driver => driver.driver.acceptCityAuction &&
             driver.driver.userId !== order.passengerId && !driver.locationFallback &&
@@ -181,7 +182,7 @@ export class AutoDispatchService implements OnModuleInit, OnModuleDestroy {
             }
             const drivers = await this.findEligibleDrivers(order.cityId, order.fromLat, order.fromLng,
                 settings.searchRadiusKm, settings.minDriverLocationFreshSec,
-                order.currency === 'RUB' ? settings.driverMinOnlineBalanceRub : settings.driverMinOnlineBalance, order.currency, tx);
+                order.currency === 'RUB' ? settings.driverMinOnlineBalanceRub : settings.driverMinOnlineBalance, order.currency, tx, undefined, order.paymentMethod);
             const result: Array<{driverId: string; userId: string; expiresAt: Date}> = [];
             for (const driver of drivers.filter(item => item.driver.acceptCityAuction && item.driver.userId !== order.passengerId && !item.locationFallback && item.distanceFromPassenger <= settings.searchRadiusKm)) {
                 const existing = await tx.orderAuctionInvitation.findUnique({where: {orderId_driverId: {orderId, driverId: driver.driverId}}});
@@ -208,13 +209,14 @@ export class AutoDispatchService implements OnModuleInit, OnModuleDestroy {
         currency = 'KZT',
         db: any = this.prisma,
         candidateId?: string,
+        paymentMethod = 'CASH',
     ) {
         const minLocationTime = new Date(Date.now() - minFreshSec * 1000);
 
         const onlineDrivers = await db.driverOnline.findMany({
             where: {
                 isOnline: true, cityId, ...(candidateId ? { driverId: candidateId } : {}),
-                driver: { status: { in: ['ACTIVE', 'APPROVED'] } },
+                driver: { status: { in: ['ACTIVE', 'APPROVED'] }, ...directPaymentDriverFilter(paymentMethod) },
             },
             include: {
                 city: true,

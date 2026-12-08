@@ -1,3 +1,4 @@
+import '../widgets/driver_payment_details_dialog.dart';
 import '../../auth/screens/linked_accounts_page.dart';
 import '../../shared/widgets/legal_documents.dart';
 import '../../../core/services/pwa_support.dart';
@@ -622,6 +623,12 @@ class _DriverProfilePageState extends State<DriverProfilePage> {
                           _driverIntercityRoutesCard(),
                           const SizedBox(height: 10),
                           _serviceModesCard(),
+                          if (_profile != null)
+                            ListTile(
+                              title: const Text('Реквизиты для оплаты'),
+                              subtitle: const Text('Kaspi, Halyk и Kaspi Pay'),
+                              onTap: () => showDriverPaymentDetails(context, _api),
+                            ),
                           const SizedBox(height: 14),
                           ICGradientButton(
                             label:
@@ -836,6 +843,13 @@ class _DriverProfilePageState extends State<DriverProfilePage> {
               ],
               _boardDriverSection(
                 children: [
+                  if (_profile != null)
+                    _boardProfileRow(
+                      Icons.account_balance_wallet_outlined,
+                      'Реквизиты для оплаты',
+                      'Kaspi, Halyk и Kaspi Pay',
+                      () => showDriverPaymentDetails(context, _api),
+                    ),
                   _boardProfileRow(
                     Icons.verified_user_outlined,
                     'Документы и проверка',

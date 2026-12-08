@@ -1,3 +1,4 @@
+import '../../wallet/widgets/ride_payment_instructions.dart';
 import '../../../core/services/vtb_trip_checkout.dart';
 import '../../../core/widgets/passenger_map_tiles.dart';
 import '../widgets/driver_rating_dialog.dart';
@@ -2043,6 +2044,7 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
     return Scaffold(
       backgroundColor: isDark ? AppTheme.darkBackground : AppTheme.lightSurface,
       bottomNavigationBar: Column(mainAxisSize: MainAxisSize.min, children: [
+        RidePaymentInstructions(trip: _request),
         VtbTripPaymentPanel(
             api: _api,
             kind: 'INTERCITY',
@@ -2400,6 +2402,7 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
     return Scaffold(
       backgroundColor: isDark ? AppTheme.darkBackground : AppTheme.lightSurface,
       bottomNavigationBar: Column(mainAxisSize: MainAxisSize.min, children: [
+        RidePaymentInstructions(trip: _request),
         VtbTripPaymentPanel(
             api: _api,
             kind: 'INTERCITY',

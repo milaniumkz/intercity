@@ -1419,8 +1419,9 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
               for (final mode in const {
                 'onlineCardPaymentsEnabled':
                     'Онлайн-оплата банковскими картами',
-                'legacyPayoutEnabled': 'Обычный вывод на карту',
+                'legacyPayoutEnabled': 'Реферальный вывод на карту',
                 'manualKaspiPayoutEnabled': 'Ручной вывод через Kaspi',
+                'driverDailyPromotionEnabled': 'Ежедневная акция для водителей',
               }.entries)
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,

@@ -48,7 +48,7 @@ TRUNCATE
   "Order", "OrderOffer", "OrderAuctionInvitation", "OrderChatMessage", "RideEvent",
   "IntercityRequest", "IntercityOffer", "IntercityChatMessage", "IntercityRoutePriorityWindow",
   "RideSharingTrip", "RideSharingBooking", "TripVerification", "TripCardPayment", "CardPaymentAttempt",
-  "DriverProfile", "DriverOnline", "DriverRating", "DriverPriorityFlags", "DriverServiceStats",
+  "DriverProfile", "DriverPaymentDetails", "DriverOnline", "DriverRating", "DriverPriorityFlags", "DriverServiceStats",
   "DriverActivityEvent", "DriverPartnerFuelBonus", "DriverDailyParticipation", "DriverIntercityRoute",
   "Vehicle", "Complaint", "PromoUsage", "Wallet", "WalletTransaction", "TopupRequest", "PayoutRequest",
   "SavedPaymentCard", "CardBinding", "VtbSandboxPayment", "TaxProfile", "TaxAccountingIdentity",
