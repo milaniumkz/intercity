@@ -1,10 +1,6 @@
 name: VPS Ops
 
 on:
-  workflow_run:
-    workflows: [Deploy VPS]
-    types: [completed]
-    branches: [main]
   workflow_dispatch:
     inputs:
       action:
@@ -31,11 +27,6 @@ concurrency:
 
 jobs:
   ops:
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.id == 48023106383 &&
-       github.event.workflow_run.head_sha == '8145cf7c4be52620ee695567bd6cae4fef768298' &&
-       github.event.workflow_run.conclusion == 'success')
     name: Run VPS operation
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -79,8 +70,8 @@ jobs:
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
-          ACTION: ${{ github.event_name == 'workflow_run' && 'reset-customers' || inputs.action }}
-          TARGET: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || inputs.target }}
+          ACTION: ${{ inputs.action }}
+          TARGET: ${{ inputs.target }}
         run: |
           if [[ "$ACTION" == "reset-customers" && ! "$TARGET" =~ ^[0-9a-f]{40}$ ]]; then
             echo 'Expected full deployed commit SHA' >&2
