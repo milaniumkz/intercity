@@ -7,6 +7,7 @@ import com.android.installreferrer.api.InstallReferrerClient
 import com.android.installreferrer.api.InstallReferrerStateListener
 import android.os.Handler
 import android.os.Looper
+import android.content.ActivityNotFoundException
 import android.content.Intent
 
 class MainActivity : FlutterActivity() {
@@ -34,6 +35,24 @@ class MainActivity : FlutterActivity() {
             if (call.method == "getInitialReturn") result.success(recoveryMode(intent))
             else result.notImplemented()
         }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "intercity/bank_apps")
+            .setMethodCallHandler { call, result ->
+                if (call.method != "openKaspi") {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+                val launch = packageManager.getLaunchIntentForPackage("kz.kaspi.mobile")
+                if (launch == null) {
+                    result.success(false)
+                    return@setMethodCallHandler
+                }
+                try {
+                    startActivity(launch)
+                    result.success(true)
+                } catch (_: ActivityNotFoundException) {
+                    result.success(false)
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "intercity/install_referrer")
             .setMethodCallHandler { call, result ->
                 if (call.method != "read") {

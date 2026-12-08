@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../../core/services/kaspi_app.dart';
+
 class RidePaymentInstructions extends StatelessWidget {
   const RidePaymentInstructions({super.key, required this.trip});
   final Map<String, dynamic>? trip;
@@ -31,6 +33,7 @@ class RidePaymentInstructions extends StatelessWidget {
     final url = payment is Map ? Uri.tryParse('${payment['url'] ?? ''}') : null;
     final canOpen = url?.scheme == 'https' &&
         ['pay.kaspi.kz', 'kaspi.kz'].contains(url?.host);
+    final copyOpensKaspi = bank == 'Kaspi' && !canOpen;
     final title = split
         ? 'Бонусами: ${_money(bonus)} $currency · Наличными: ${_money(remaining)} $currency'
         : 'Перевод водителю через $bank · ${_money(total)} $currency';
@@ -48,17 +51,16 @@ class RidePaymentInstructions extends StatelessWidget {
                 spacing: 8,
                 children: [
                   if (phone != null)
-                    TextButton.icon(
-                      onPressed: () async {
-                        await Clipboard.setData(ClipboardData(text: phone));
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('Номер скопирован')),
-                          );
-                        }
-                      },
-                      icon: const Icon(Icons.copy, size: 16),
-                      label: Text(phone),
+                    Tooltip(
+                      message: copyOpensKaspi
+                          ? 'Скопировать номер и открыть Kaspi'
+                          : 'Скопировать номер',
+                      child: TextButton.icon(
+                        onPressed: () => _copyPhone(context, phone,
+                            openKaspi: copyOpensKaspi),
+                        icon: const Icon(Icons.copy, size: 16),
+                        label: Text(phone),
+                      ),
                     ),
                   if (canOpen)
                     FilledButton(
@@ -82,6 +84,24 @@ class RidePaymentInstructions extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  Future<void> _copyPhone(BuildContext context, String phone,
+      {required bool openKaspi}) async {
+    String message;
+    try {
+      await Clipboard.setData(ClipboardData(text: phone));
+      if (openKaspi && await openKaspiApp()) return;
+      message = openKaspi
+          ? 'Номер скопирован. Откройте Kaspi вручную.'
+          : 'Номер скопирован';
+    } on PlatformException {
+      message = 'Не удалось скопировать номер';
+    }
+    if (context.mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+    }
   }
 
   String _money(num amount) => amount == amount.roundToDouble()
