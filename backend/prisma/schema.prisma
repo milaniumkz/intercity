@@ -296,6 +296,7 @@ model DriverProfile {
   user                 User                    @relation(fields: [userId], references: [id])
   status               String                  @default("PENDING")
   rejectionReason      String?
+  manuallyApprovedAt   DateTime?
   selfieUrl            String?
   techPassportFrontUrl String?
   techPassportBackUrl  String?

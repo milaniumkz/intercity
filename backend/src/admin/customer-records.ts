@@ -1,7 +1,7 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
-export const customerSelect = {id:true,publicId:true,name:true,phone:true,role:true,cityId:true,blockedAt:true,createdAt:true,updatedAt:true,pushPlatform:true,city:{select:{id:true,name:true}},driverProfile:{select:{id:true,status:true,carModel:true,carNumber:true,rejectionReason:true,acceptCityFixed:true,acceptCityAuction:true,acceptIntercity:true,acceptDelivery:true,acceptCargo:true,createdAt:true,online:{select:{isOnline:true,lastLocationAt:true}},rating:true,priorityFlags:true,serviceStats:{select:{activityScore:true,activityBlockedUntil:true,serviceStartAt:true}},fuelBonus:{select:{bonusActiveUntil:true}}}},biometricProfile:{select:{status:true,enrolledAt:true}}} satisfies Prisma.UserSelect;
+export const customerSelect = {id:true,publicId:true,name:true,phone:true,role:true,cityId:true,blockedAt:true,createdAt:true,updatedAt:true,pushPlatform:true,city:{select:{id:true,name:true}},driverProfile:{select:{id:true,status:true,manuallyApprovedAt:true,carModel:true,carNumber:true,rejectionReason:true,acceptCityFixed:true,acceptCityAuction:true,acceptIntercity:true,acceptDelivery:true,acceptCargo:true,createdAt:true,online:{select:{isOnline:true,lastLocationAt:true}},rating:true,priorityFlags:true,serviceStats:{select:{activityScore:true,activityBlockedUntil:true,serviceStartAt:true}},fuelBonus:{select:{bonusActiveUntil:true}}}},biometricProfile:{select:{status:true,enrolledAt:true}}} satisfies Prisma.UserSelect;
 export function recordPage(q:any){return {take:Math.min(100,Math.max(1,Number.parseInt(q.take)||30)),skip:Math.max(0,Number.parseInt(q.skip)||0)};}
 export function recordDates(q:any){
  const date=(v:any)=>{const d=new Date(String(v));if(!Number.isFinite(d.getTime()))throw new BadRequestException('Некорректная дата фильтра');return d;};
@@ -86,7 +86,7 @@ export async function editDriverRecord(db:any,userId:string,body:any){
   const market=await db.intercityRequest.count({where:{selectedDriverId:userId,status:{in:['ACCEPTED','DRIVER_ASSIGNED','DRIVER_EN_ROUTE','DRIVER_ARRIVED','IN_PROGRESS']}}});
   if(active||market)throw new BadRequestException('Автомобиль нельзя менять во время активной поездки');
   await db.driverOnline.updateMany({where:{driverId:before.id},data:{isOnline:false}});
-  data.status='PENDING';data.rejectionReason='Данные автомобиля изменены. Требуется повторная сверка документов';
+  data.status='PENDING';data.manuallyApprovedAt=null;data.rejectionReason='Данные автомобиля изменены. Требуется повторная сверка документов';
   await db.vehicle.updateMany({where:{driverId:before.id,isActive:true},data:{verificationStatus:'PENDING'}});
  }
  if(Object.keys(flagData).length)await db.driverPriorityFlags.upsert({where:{driverId:before.id},create:{driverId:before.id,...flagData},update:flagData});

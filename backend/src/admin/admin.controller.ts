@@ -239,7 +239,9 @@ export class AdminController {
     @ApiOperation({ summary: 'Approve driver' })
     async approveDriver(@Request() req, @Param('id') id: string, @Body() body?: { reason?: string }) {
         await this.ensurePermission(req, 'drivers.manage');
-        const reason = this.requiredReason(body?.reason);
+        const reason = typeof body?.reason === 'string' && body.reason.trim()
+            ? body.reason.trim()
+            : 'Ручное одобрение водителя в админке';
         return this.runTracked(
             req,
             'driver.approve',

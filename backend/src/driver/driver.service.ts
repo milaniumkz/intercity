@@ -64,7 +64,7 @@ export class DriverService {
                 data: {
                     carModel: dto.carModel,
                     carNumber: dto.carNumber,
-                    ...(preserveApproval ? {} : { status: 'PENDING', rejectionReason: null }),
+                    ...(preserveApproval ? {} : { status: 'PENDING', rejectionReason: null, manuallyApprovedAt: null }),
                     ...this.driverAcceptModesData(dto),
                 },
             });
@@ -928,7 +928,15 @@ export class DriverService {
         await this.prisma.$transaction(async tx => {
             await tx.$executeRaw`SELECT id FROM "User" WHERE id=${driverUserId} FOR UPDATE`;
             if (!await tx.user.findUnique({where:{id:driverUserId}})) throw new NotFoundException('Аккаунт удалён');
-            await tx.driverProfile.update({where:{id:profile.id},data:{[updateField]:url,status:'PENDING',rejectionReason:null}});
+            const current = await tx.driverProfile.findUniqueOrThrow({ where: { id: profile.id } });
+            await tx.driverProfile.update({
+                where: { id: profile.id },
+                data: {
+                    [updateField]: url,
+                    ...(current.status === 'ACTIVE' && current.manuallyApprovedAt
+                        ? {} : { status: 'PENDING', rejectionReason: null, manuallyApprovedAt: null }),
+                },
+            });
         });
         return {ok:true,docType,url,quality:stored.verdict,qualityReason:stored.reason};
     }
@@ -966,17 +974,21 @@ export class DriverService {
             if(!stored||stored.userId!==driverUserId||stored.verdict==='REJECT'||stored.deletedAt) throw new BadRequestException('Документ должен быть загружен владельцем и пройти проверку');
         }
 
-        const updated = await this.prisma.driverProfile.update({
-            where: { userId: driverUserId },
-            data: {
-                selfieUrl: dto.selfieUrl ?? profile.selfieUrl,
-                techPassportFrontUrl: dto.techPassportFrontUrl ?? profile.techPassportFrontUrl,
-                techPassportBackUrl: dto.techPassportBackUrl ?? profile.techPassportBackUrl,
-                driverLicenseUrl: dto.driverLicenseUrl ?? profile.driverLicenseUrl,
-                passportUrl: dto.passportUrl ?? profile.passportUrl,
-                status: 'PENDING',
-                rejectionReason: null,
-            },
+        const updated = await this.prisma.$transaction(async tx => {
+            await tx.$executeRaw`SELECT id FROM "User" WHERE id=${driverUserId} FOR UPDATE`;
+            const current = await tx.driverProfile.findUniqueOrThrow({ where: { userId: driverUserId } });
+            return tx.driverProfile.update({
+                where: { userId: driverUserId },
+                data: {
+                    selfieUrl: dto.selfieUrl ?? undefined,
+                    techPassportFrontUrl: dto.techPassportFrontUrl ?? undefined,
+                    techPassportBackUrl: dto.techPassportBackUrl ?? undefined,
+                    driverLicenseUrl: dto.driverLicenseUrl ?? undefined,
+                    passportUrl: dto.passportUrl ?? undefined,
+                    ...(current.status === 'ACTIVE' && current.manuallyApprovedAt
+                        ? {} : { status: 'PENDING', rejectionReason: null, manuallyApprovedAt: null }),
+                },
+            });
         });
         const checks = await this.identityDocuments?.check(driverUserId);
         return {...updated,documentChecks:checks};

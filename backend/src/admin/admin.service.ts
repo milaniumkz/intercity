@@ -1,4 +1,3 @@
-import { DriverDocumentService } from '../identity/driver-document.service';
 import { DRIVER_TAX_PAUSED_KEY, offlineUnverifiedTaxDrivers } from '../tax/driver-tax-mode';
 import { lockIncomeAccounting } from '../tax/tax-ledger';
 import { dashboardStatistics } from './dashboard-statistics';
@@ -98,7 +97,6 @@ export class AdminService {
         private prisma: PrismaService,
         private readonly realtimeService: RealtimeService,
         private readonly notificationDispatchService: NotificationDispatchService,
-        private readonly identityDocuments: DriverDocumentService,
     ) { }
 
     private async existingOptionalTables(tableNames: string[]) {
@@ -134,8 +132,10 @@ export class AdminService {
         if (!profile) throw new NotFoundException('Driver not found');
         await this.prisma.$transaction(async tx=>{
             await tx.$executeRaw`SELECT id FROM "User" WHERE id=${profile.userId} FOR UPDATE`;
-            await this.identityDocuments?.assertVerified(profile.userId,tx);
-            await tx.driverProfile.update({where:{id:driverId},data:{status:'ACTIVE',rejectionReason:null}});
+            await tx.driverProfile.update({
+                where: { id: driverId },
+                data: { status: 'ACTIVE', rejectionReason: null, manuallyApprovedAt: new Date() },
+            });
             await tx.driverServiceStats.upsert({
                 where: { driverId },
                 update: {},
@@ -147,7 +147,7 @@ export class AdminService {
             });
         });
 
-        return { success: true };
+        return { success: true, status: 'ACTIVE' };
     }
 
     async rejectDriver(driverId: string, reason?: string) {
@@ -173,7 +173,7 @@ export class AdminService {
             });
             return tx.driverProfile.update({
                 where: { id: driverId },
-                data: { status, rejectionReason: reason || null },
+                data: { status, rejectionReason: reason || null, manuallyApprovedAt: null },
             });
         });
     }

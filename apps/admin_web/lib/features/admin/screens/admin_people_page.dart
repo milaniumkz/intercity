@@ -369,24 +369,25 @@ class _AdminPersonPageState extends State<AdminPersonPage> {
   }
 
   Future<void> _action(String path, Map<String, dynamic> data,
-      {bool patch = false}) async {
-    setState(() => _busy = true);
+      {bool patch = false, String success = 'Изменения сохранены'}) async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
     try {
       if (patch) {
         await AdminApiClient.instance.patch(path, data: data);
       } else {
         await AdminApiClient.instance.post(path, data: data);
       }
+      if (!mounted) return;
       await _load();
-      if (mounted) {
+      if (mounted && _error == null) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('Изменения сохранены')));
+            .showSnackBar(SnackBar(content: Text(success)));
       }
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(recordError(e))));
-      }
+      if (mounted) setState(() => _error = recordError(e));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -666,7 +667,6 @@ class _AdminPersonPageState extends State<AdminPersonPage> {
     final current =
         driver['status'] == 'APPROVED' ? 'ACTIVE' : driver['status'];
     const actions = {
-      'ACTIVE': ('Одобрить', 'approve'),
       'PENDING': ('Вернуть на проверку', 'return-to-review'),
       'REJECTED': ('Отклонить', 'reject'),
     };
@@ -732,6 +732,23 @@ class _AdminPersonPageState extends State<AdminPersonPage> {
                   onPressed: _busy ? null : _edit,
                   icon: const Icon(Icons.edit_outlined),
                   label: const Text('Изменить данные')),
+              if (d != null &&
+                  _data!['permissions']['manageDrivers'] == true) ...[
+                if (d['manuallyApprovedAt'] == null || d['status'] != 'ACTIVE')
+                  FilledButton.icon(
+                    onPressed: _busy
+                        ? null
+                        : () => _action('/admin/drivers/${d['id']}/approve', {},
+                            success: 'Водитель одобрен'),
+                    icon: const Icon(Icons.check),
+                    label: const Text('Одобрить'),
+                  ),
+                OutlinedButton.icon(
+                  onPressed: _busy ? null : () => _changeDriverStatus(d),
+                  icon: const Icon(Icons.fact_check_outlined),
+                  label: const Text('Изменить статус'),
+                ),
+              ],
               OutlinedButton(
                   onPressed: _busy ? null : _block,
                   child: Text(u['blockedAt'] == null
@@ -755,8 +772,11 @@ class _AdminPersonPageState extends State<AdminPersonPage> {
                       ? 'Пройдена'
                       : 'Не пройдена'),
               if (d != null) ...[
-                recordLine('Статус водителя',
-                    recordStatuses[d['status']] ?? d['status']),
+                recordLine(
+                    'Статус водителя',
+                    d['status'] == 'ACTIVE' && d['manuallyApprovedAt'] != null
+                        ? 'Одобрен вручную'
+                        : recordStatuses[d['status']] ?? d['status']),
                 recordLine('Автомобиль',
                     '${d['carModel'] ?? 'Не указан'} • ${d['carNumber'] ?? 'Номер не указан'}'),
                 recordLine('На линии',
@@ -867,12 +887,6 @@ class _AdminPersonPageState extends State<AdminPersonPage> {
                         label: Text(entry.key))
                 ]),
                 const SizedBox(height: 12),
-                if (_data!['permissions']['manageDrivers'] == true)
-                  OutlinedButton.icon(
-                    onPressed: _busy ? null : () => _changeDriverStatus(d),
-                    icon: const Icon(Icons.fact_check_outlined),
-                    label: const Text('Изменить статус'),
-                  )
               ]),
           ]
         ]));
