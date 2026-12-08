@@ -112,9 +112,9 @@ export class CreateOrderDto {
     @IsBoolean()
     useBonus?: boolean;
 
-    @ApiPropertyOptional({ enum: ['CASH', 'CARD', 'CARD_TRANSFER', 'BONUS', 'BONUSES'] })
+    @ApiPropertyOptional({ enum: ['CASH', 'CARD', 'CARD_TRANSFER', 'KASPI_TRANSFER', 'HALYK_TRANSFER', 'CASH_BONUS', 'BONUS', 'BONUSES'] })
     @IsOptional()
-    @IsIn(['CASH', 'CARD', 'CARD_TRANSFER', 'BONUS', 'BONUSES'])
+    @IsIn(['CASH', 'CARD', 'CARD_TRANSFER', 'KASPI_TRANSFER', 'HALYK_TRANSFER', 'CASH_BONUS', 'BONUS', 'BONUSES'])
     paymentMethod?: string;
 
     @ApiPropertyOptional({ enum: ['ECONOMY', 'OPTIMAL', 'COMFORT', 'BUSINESS'] })

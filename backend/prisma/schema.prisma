@@ -282,6 +282,8 @@ model PayoutRequest {
   amount    Float
   status    PayoutStatus @default(PENDING)
   source    WalletBalanceSource @default(MONEY)
+  kaspiPhone String?
+  recipientName String?
   adminId   String?
   createdAt DateTime     @default(now())
   updatedAt DateTime     @updatedAt
@@ -296,6 +298,8 @@ model DriverProfile {
   user                 User                    @relation(fields: [userId], references: [id])
   status               String                  @default("PENDING")
   rejectionReason      String?
+  manuallyApprovedAt   DateTime?
+  vehicleClass         String?
   selfieUrl            String?
   techPassportFrontUrl String?
   techPassportBackUrl  String?
@@ -308,6 +312,7 @@ model DriverProfile {
   acceptIntercity      Boolean                 @default(true)
   acceptDelivery       Boolean                 @default(true)
   acceptCargo          Boolean                 @default(true)
+  paymentDetails       DriverPaymentDetails?
   online               DriverOnline?
   rating               DriverRating?
   priorityFlags        DriverPriorityFlags?
@@ -322,6 +327,14 @@ model DriverProfile {
   complaints           Complaint[]             @relation("ComplaintDriver")
   createdAt            DateTime                @default(now())
   updatedAt            DateTime                @updatedAt
+}
+
+model DriverPaymentDetails {
+  driverId    String @id
+  driver      DriverProfile @relation(fields: [driverId], references: [id], onDelete: Cascade)
+  kaspiPhone  String?
+  halykPhone  String?
+  kaspiPayUrl String?
 }
 
 model DriverIntercityRoute {
@@ -751,6 +764,7 @@ model IntercityRequest {
   selectedOfferId String?
   selectedDriverId String?
   acceptedAt  DateTime?
+  bonusUsedAmount Float @default(0)
   completedAt DateTime?
   offers      IntercityOffer[]
   createdAt   DateTime         @default(now())

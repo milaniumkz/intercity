@@ -1,3 +1,5 @@
+import { paymentModes, requireOnlineCards } from '../common/payment-modes';
+import { normalizeDriverFio } from '../common/driver-fio';
 import { driverTaxIntegrationPaused } from '../tax/driver-tax-mode';
 import { lockedBonusField, withdrawableMoney } from '../common/currency';
 import { walletCurrency, moneyField, bonusField } from '../common/currency';
@@ -55,7 +57,7 @@ export class WalletService {
             throw new NotFoundException('Кошелёк не найден');
         }
 
-        const [topups, payouts, transactions] = await Promise.all([
+        const [topups, payouts, transactions, modes] = await Promise.all([
             this.prisma.topupRequest.findMany({
                 where: { walletId: wallet.id, currency },
                 orderBy: { createdAt: 'desc' },
@@ -77,9 +79,11 @@ export class WalletService {
                 },
             }),
             this.prisma.walletTransaction.findMany({ where: { walletId: wallet.id, currency }, orderBy: { createdAt: 'desc' }, take: 30 }),
+            paymentModes(this.prisma),
         ]);
 
         return {
+            paymentModes: modes,
             countryCode: wallet.user?.city?.countryCode?.toUpperCase() || 'KZ',
             withdrawable: withdrawableMoney(wallet, currency),
             transactions: transactions.map(row => row.type === 'TOPUP_KASPI' ? {...row, note: 'Пополнение через Kaspi'} : row),
@@ -96,6 +100,7 @@ export class WalletService {
 
     async createTopupRequest(userId: string, dto: TopupRequestDto, userRole?: string) {
         const currency = walletCurrency(dto.currency);
+        await requireOnlineCards(this.prisma);
         const driverProfile = await this.prisma.driverProfile.findUnique({
             where: { userId },
             select: { id: true },
@@ -299,9 +304,28 @@ export class WalletService {
     async createPayoutRequest(userId: string, dto: PayoutRequestDto, userRole?: string) {
         const currency = walletCurrency(dto.currency);
         const referral = dto.source === 'REFERRAL';
-        if (currency === 'KZT' && !referral) await this.taxService?.collectDebt(userId);
+        const manual = dto.kaspiPhone !== undefined || dto.recipientName !== undefined;
+        const modes = await paymentModes(this.prisma);
+        if (!referral && modes.referralPayoutOnly) throw new BadRequestException('Вывод доступен только для реферального дохода');
+        let recipient: { kaspiPhone: string; recipientName: string } | undefined;
+        if (manual) {
+            if (!modes.manualKaspiPayoutEnabled || currency !== 'KZT') throw new BadRequestException('Ручной вывод через Kaspi временно недоступен');
+            const digits = (dto.kaspiPhone || '').replace(/[+()\s-]/g, '');
+            const kaspiPhone = digits.length === 10 ? '7' + digits : digits.replace(/^8(?=\d{10}$)/, '7');
+            if (!/^7\d{10}$/.test(kaspiPhone)) throw new BadRequestException('Укажите номер телефона, привязанный к Kaspi');
+            const recipientName = normalizeDriverFio(dto.recipientName);
+            if (!recipientName) throw new BadRequestException('Укажите фамилию, имя и отчество получателя Kaspi');
+            recipient = { kaspiPhone: '+' + kaspiPhone, recipientName };
+        } else if (!modes.legacyPayoutEnabled) {
+            throw new BadRequestException('Вывод на карту временно отключён. Выберите вывод через Kaspi.');
+        } else if (!dto.cardNumber || dto.cardNumber.trim().length < 12) {
+            throw new BadRequestException('Введите корректный номер карты для вывода');
+        }
         if (referral && currency !== 'KZT') throw new BadRequestException('Денежный вывод рефералов доступен только в тенге');
-        if (!Number.isFinite(dto.amount) || dto.amount <= 0) throw new BadRequestException('Введите сумму больше нуля');
+        if (!Number.isFinite(dto.amount) || dto.amount <= 0 || Math.abs(dto.amount * 100 - Math.round(dto.amount * 100)) > 0.00001) {
+            throw new BadRequestException('Введите сумму больше нуля, не больше двух знаков после запятой');
+        }
+        if (currency === 'KZT' && !referral) await this.taxService?.collectDebt(userId);
         const wallet = await this.prisma.wallet.findUnique({
             where: { userId },
         });
@@ -322,10 +346,6 @@ export class WalletService {
             throw new BadRequestException('Недостаточно средств для вывода. Бонусы не выводятся.');
         }
 
-        if (!dto.cardNumber || dto.cardNumber.trim().length < 12) {
-            throw new BadRequestException('Введите корректный номер карты для вывода');
-        }
-
         const payoutSource = referral ? 'REFERRAL' as const : 'MONEY' as const;
         let localPayout: { id: string; walletId: string; amount: number; status: string };
         try {
@@ -343,17 +363,32 @@ export class WalletService {
                 await tx.$executeRaw`SELECT id FROM "Wallet" WHERE id = ${wallet.id} FOR UPDATE`;
                 const current = await tx.wallet.findUnique({ where: { id: wallet.id } });
                 if (!current || (referral ? Number(current.referralMoney) : withdrawableMoney(current, currency)) < dto.amount) throw new BadRequestException('Бонусы не выводятся. Недостаточно собственных средств.');
+                if (recipient) {
+                    const available = referral ? Number(current.referralMoney) : withdrawableMoney(current, currency);
+                    if (Math.round(available * 100) - Math.round(dto.amount * 100) < 10000) {
+                        throw new BadRequestException('После вывода на балансе должно остаться минимум 100 ₸');
+                    }
+                }
                 const debit = await tx.wallet.updateMany({
                     where: { userId, [field]: { gte: dto.amount } },
                     data: { [field]: { decrement: dto.amount } },
                 });
                 if (debit.count !== 1) throw new BadRequestException('Недостаточно средств');
-                return this.createPayoutRequestCompat(tx, {
+                const payout = await this.createPayoutRequestCompat(tx, {
                     walletId: wallet.id,
                     amount: dto.amount,
                     source: payoutSource,
                     currency,
+                    recipient,
                 });
+                if (recipient) {
+                    await tx.walletTransaction.create({ data: {
+                        walletId: wallet.id, type: 'PAYOUT_REQUEST_CREATED', direction: 'DEBIT',
+                        balanceSource: payoutSource, currency, amount: dto.amount, payoutRequestId: payout.id,
+                        actorUserId: userId, note: 'Средства зарезервированы для вывода через Kaspi',
+                    } });
+                }
+                return payout;
             });
         } catch (error) {
             if (this.isPayoutStorageUnavailableError(error)) {
@@ -363,6 +398,12 @@ export class WalletService {
             }
             throw error;
         }
+
+        if (recipient) return {
+            id: localPayout.id, amount: localPayout.amount, status: localPayout.status,
+            currency, source: payoutSource, provider: 'KASPI_MANUAL',
+            message: 'Заявка принята. Ручные выплаты через Kaspi обрабатываются с 09:00 до 22:00 по времени Астаны.',
+        };
 
         await this.recordWalletTransactionSafe({
             walletId: wallet.id,
@@ -386,7 +427,7 @@ export class WalletService {
                     externalId: localPayout.id,
                     merchantId: this.kassa24Login,
                     userId,
-                    cardNumber: dto.cardNumber.replace(/\s+/g, ''),
+                    cardNumber: dto.cardNumber!.replace(/\s+/g, ''),
                     callbackUrl: this.backendCallbackUrl('/wallet/payout/callback'),
                     demo: this.kassa24Demo,
                 }),
@@ -790,7 +831,9 @@ export class WalletService {
         amount: number;
         source: 'MONEY' | 'BONUS' | 'REFERRAL';
         currency: string;
+        recipient?: { kaspiPhone: string; recipientName: string };
     }) {
+        if (input.recipient) return db.payoutRequest.create({ data: { walletId: input.walletId, amount: input.amount, source: input.source, currency: input.currency, ...input.recipient } });
         const includeSource = await this.supportsPayoutSourceColumn();
         if (!includeSource && input.source === 'REFERRAL') throw new ServiceUnavailableException('Для вывода рефералов необходима миграция базы');
         return await db.payoutRequest.create({

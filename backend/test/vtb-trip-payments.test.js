@@ -111,7 +111,7 @@ test('VTB trip payments: real database atomic net earnings, 20 repeats, cancella
  const bankCountBeforeAcceptance=byNumber.size;
  for(let i=0;i<20;i++)await vtb.processPayment('CITY:'+waiting.id);
  assert.equal(await db.tripCardPayment.count({where:{id:'CITY:'+waiting.id}}),0);assert.equal(byNumber.size,bankCountBeforeAcceptance);
- const driverService=new DriverService(db,{},realtime,push,{},null,undefined,undefined,payments);
+ const driverService=new DriverService(db,{},realtime,push,{},null,undefined,payments);
  await driverService.acceptOrder(acceptingDriver.id,waiting.id);
  let acceptedPayment;
  for(let i=0;i<20;i++){acceptedPayment=await vtb.checkout(other.id,'CITY',waiting.id);if(acceptedPayment.paymentUrl)break;await new Promise(r=>setTimeout(r,10));}

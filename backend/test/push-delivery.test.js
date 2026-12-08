@@ -27,6 +27,13 @@ test('Firebase HTTP v1 authenticates, caches tokens and sends audible driver off
     assert.equal(message.android.notification.sound, 'intercity_order');
     assert.equal(message.apns.payload.aps.sound, 'intercity_order.wav');
     assert.equal(message.webpush.headers.TTL, '30');
+    for (const type of ['order_status', 'passenger_leaving']) {
+      await service.sendToUser('trip-user', { ...payload, data: { ...payload.data, type } });
+      const statusMessage = JSON.parse(calls.at(-1).options.body).message;
+      assert.equal(statusMessage.android.notification.channel_id, 'intercity_trip_status_v1');
+      assert.equal(statusMessage.android.notification.sound, 'intercity_status');
+      assert.equal(statusMessage.apns.payload.aps.sound, 'intercity_status.wav');
+    }
   } finally {
     global.fetch = originalFetch;
     if (previous === undefined) delete process.env.FIREBASE_SERVICE_ACCOUNT_JSON;

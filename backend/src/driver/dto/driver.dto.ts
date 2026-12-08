@@ -2,6 +2,12 @@ import { IsString, IsNumber, IsOptional, IsBoolean, IsInt, Min, Max, IsISO8601, 
 import { ApiProperty, ApiPropertyOptional, PickType } from '@nestjs/swagger';
 
 export class CreateDriverProfileDto {
+    @ApiPropertyOptional()
+    @IsOptional()
+    @IsString()
+    fullName?: string;
+
+
     @IsOptional()
     @IsIn(['KZ', 'RU'])
     taxCountry?: string;
@@ -156,4 +162,18 @@ export class PromoteDriverRouteDto {
     @IsUUID() requestKey: string;
     @IsNumber() @Min(.01) @Max(1000000) expectedPrice: number;
     @IsIn(['KZT','RUB']) currency: string;
+}
+
+export class DriverPaymentDetailsDto {
+    @IsOptional()
+    @IsString()
+    kaspiPhone?: string;
+
+    @IsOptional()
+    @IsString()
+    halykPhone?: string;
+
+    @IsOptional()
+    @IsString()
+    kaspiPayUrl?: string;
 }

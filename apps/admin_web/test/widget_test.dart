@@ -93,17 +93,23 @@ void main() {
     expect(find.text('Карточка пользователя'), findsNothing);
     await tester.tap(find.text('Изменить данные'));
     await tester.pumpAndSettle();
+    await tester.enterText(
+        find.widgetWithText(TextFormField, 'ФИО'), 'Иванов Олег Сергеевич');
     await tester.enterText(find.widgetWithText(TextField, 'Причина изменения'),
         'Исправление данных');
     await tester.pump();
     await tester.tap(find.widgetWithText(FilledButton, 'Сохранить'));
     await tester.pumpAndSettle();
+    expect(api.lastPatchData, {
+      'fields': {'name': 'Иванов Олег Сергеевич'},
+      'reason': 'Исправление данных',
+    });
     await tester.tap(find.text('Водители').last);
     await tester.pumpAndSettle();
     expect(find.widgetWithText(TextField, 'ID водителя'), findsNothing);
     await tester.tap(find.widgetWithText(ListTile, 'Олег'));
     await tester.pumpAndSettle();
-    final settings = find.text('Настройки водителя');
+    final settings = find.text('Класс и настройки');
     await tester.ensureVisible(settings);
     await tester.tap(settings);
     await tester.pumpAndSettle();
@@ -245,6 +251,7 @@ void main() {
 
 class _FakeAdminApi implements AdminApi {
   final List<String> calls = [];
+  Object? lastPatchData;
   Map<String, dynamic> _person(bool driver) => {
         'id': driver ? 'user-driver' : 'user-1',
         'name': driver ? 'Олег' : 'Пассажир',
@@ -295,7 +302,7 @@ class _FakeAdminApi implements AdminApi {
         'wallet': null,
         'vehicles': [],
         'referrals': {'code': 'REF123', 'invited': 0, 'referrer': null},
-        'permissions': {'finance': false}
+        'permissions': {'finance': false, 'manageDrivers': true}
       });
     }
     if (path.startsWith('/admin/people/') &&
@@ -474,6 +481,7 @@ class _FakeAdminApi implements AdminApi {
   @override
   Future<Response<dynamic>> patch(String path, {data}) async {
     calls.add('PATCH $path');
+    lastPatchData = data;
     return _response(path, {'ok': true});
   }
 

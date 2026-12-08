@@ -26,6 +26,14 @@ export class PayoutRequestDto extends CurrencyDto {
     @IsOptional()
     @IsString()
     cardNumber?: string;
+
+    @IsOptional()
+    @IsString()
+    kaspiPhone?: string;
+
+    @IsOptional()
+    @IsString()
+    recipientName?: string;
 }
 
 export class BonusTransferDto extends CurrencyDto {

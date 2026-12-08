@@ -1,3 +1,4 @@
+import { DriverPaymentDetailsDto } from './dto/driver.dto';
 import { ForbiddenException, Res } from '@nestjs/common';
 import { TechnicalService } from '../technical/technical.service';
 import { Controller, Post, Get, Body, Param, Query, UseGuards, Request, UploadedFile, UseInterceptors } from '@nestjs/common';
@@ -42,6 +43,16 @@ export class DriverController {
         return this.driverService.updateServiceModes(req.user.sub, dto);
     }
 
+    @Get('profile/payment-details')
+    getPaymentDetails(@Request() req) {
+        return this.driverService.getPaymentDetails(req.user.sub);
+    }
+
+    @Post('profile/payment-details')
+    updatePaymentDetails(@Request() req, @Body() dto: DriverPaymentDetailsDto) {
+        return this.driverService.updatePaymentDetails(req.user.sub, dto);
+    }
+
     @Post('location')
     @ApiOperation({ summary: 'Update driver location' })
     async updateLocation(@Request() req, @Body() dto: UpdateLocationDto) {
@@ -76,6 +87,12 @@ export class DriverController {
     @ApiOperation({ summary: 'Get nearby orders' })
     async getNearbyOrders(@Request() req) {
         return this.driverService.getNearbyOrders(req.user.sub);
+    }
+
+    @Get('orders/auction')
+    @ApiOperation({ summary: 'List available city auctions for the online driver' })
+    auctionOrders(@Request() req) {
+        return this.driverService.getNearbyOrders(req.user.sub, true);
     }
 
     @Get('intercity/matching')

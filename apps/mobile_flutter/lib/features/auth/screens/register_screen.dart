@@ -2,6 +2,8 @@ import 'linked_accounts_page.dart';
 import '../../../core/services/pwa_support.dart';
 import '../../../core/utils/referral_code.dart';
 import '../../../core/services/install_referral.dart';
+import '../../../core/utils/driver_fio.dart';
+import '../../../core/utils/password_policy.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart'
     show kIsWeb, defaultTargetPlatform, TargetPlatform;
@@ -162,7 +164,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
         data: {
           'phone': normalizedPhone,
           'password': password,
-          'name': _nameController.text,
+          'name': _nameController.text.trim(),
+          if (_isDriver) 'driverRegistration': true,
           'referralCode': submittedReferral,
         },
       );
@@ -214,7 +217,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
           final code = submittedReferral;
           final next = widget.downloadAfterRegistration && code != null
               ? '/ref/$code/download'
-              : (_isDriver ? '/driver/verification' : '/order');
+              : (_isDriver ? '/driver/verification/docs' : '/order');
           setState(() => _isLoading = false);
           if (widget.downloadAfterRegistration) {
             context.go(next);
@@ -383,11 +386,18 @@ class _RegisterScreenState extends State<RegisterScreen> {
                               TextFormField(
                                 controller: _nameController,
                                 decoration: _inputDecoration(
-                                  labelText: 'Имя',
+                                  labelText: _isDriver ? 'ФИО' : 'Имя',
+                                  hintText: _isDriver
+                                      ? 'Фамилия, имя, отчество'
+                                      : null,
                                   icon: Icons.person_rounded,
                                 ),
                                 validator: (value) {
-                                  if (value == null || value.isEmpty) {
+                                  if (_isDriver &&
+                                      !hasFullDriverFio(value ?? '')) {
+                                    return driverFioRequired;
+                                  }
+                                  if (value == null || value.trim().isEmpty) {
                                     return 'Введите имя';
                                   }
                                   return null;
@@ -479,8 +489,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
                                   if (value == null || value.isEmpty) {
                                     return 'Введите пароль';
                                   }
-                                  if (value.length < 6) {
-                                    return 'Минимум 6 символов';
+                                  if (!isValidNewPassword(value)) {
+                                    return passwordLengthMessage;
                                   }
                                   return null;
                                 },

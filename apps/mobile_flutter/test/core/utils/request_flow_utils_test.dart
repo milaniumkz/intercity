@@ -35,7 +35,9 @@ void main() {
           const [
             paymentMethodCash,
             paymentMethodCard,
-            paymentMethodCardTransfer
+            paymentMethodCardTransfer,
+            paymentMethodKaspi,
+            paymentMethodHalyk,
           ],
         );
       }

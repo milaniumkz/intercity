@@ -1,3 +1,4 @@
+import '../../wallet/widgets/ride_payment_instructions.dart';
 import '../../../core/services/vtb_trip_checkout.dart';
 import '../../../core/widgets/passenger_map_tiles.dart';
 import '../../../core/utils/route_query.dart';
@@ -65,6 +66,8 @@ class _OrderSearchingPageState extends State<OrderSearchingPage> {
   String _message = 'Ищем водителя рядом с точкой подачи...';
   bool _loading = true;
   bool _refreshing = false;
+  bool _refreshQueued = false;
+  int _orderVersion = 0;
   bool _cancelling = false;
   bool _leavingBusy = false;
   Timer? _pollTimer;
@@ -283,11 +286,18 @@ class _OrderSearchingPageState extends State<OrderSearchingPage> {
       (event) async {
         final eventType = (event['event'] ?? '').toString();
         if (eventType != 'order-event') return;
+        final payload = event['data'];
+        final type = payload is Map ? '${payload['type']}' : '';
+        final offerChanged = type.startsWith('order.offer.');
         final now = DateTime.now();
         final last = _lastSseRefreshAt;
-        if (last != null && now.difference(last).inMilliseconds < 700) return;
+        if (!offerChanged &&
+            last != null &&
+            now.difference(last).inMilliseconds < 700) {
+          return;
+        }
         _lastSseRefreshAt = now;
-        await _loadOrder();
+        await _loadOrder(urgent: offerChanged);
       },
       onError: (_, __) {
         unawaited(_activatePollingFallback());
@@ -311,11 +321,17 @@ class _OrderSearchingPageState extends State<OrderSearchingPage> {
     });
   }
 
-  Future<void> _loadOrder() async {
-    if (_refreshing || !mounted) return;
+  Future<void> _loadOrder({bool urgent = false}) async {
+    if (!mounted) return;
+    if (_refreshing) {
+      _refreshQueued = _refreshQueued || urgent;
+      return;
+    }
     _refreshing = true;
+    final version = _orderVersion;
     try {
       final res = await _api.get('/orders/${widget.orderId}');
+      if (!mounted || version != _orderVersion) return;
       final order = Map<String, dynamic>.from(res.data as Map);
       order['passengerLeavingAt'] ??= _order?['passengerLeavingAt'];
       final status = _effectiveStatus(
@@ -362,6 +378,10 @@ class _OrderSearchingPageState extends State<OrderSearchingPage> {
       });
     } finally {
       _refreshing = false;
+      if (_refreshQueued) {
+        _refreshQueued = false;
+        if (mounted) unawaited(_loadOrder());
+      }
     }
   }
 
@@ -471,10 +491,10 @@ class _OrderSearchingPageState extends State<OrderSearchingPage> {
 
   int _offerSecondsRemaining(Map<String, dynamic> offer) {
     final until = DateTime.tryParse('${offer['expiresAt'] ?? ''}');
-    if (until == null) return 30;
+    if (until == null) return 60;
     return (until.difference(DateTime.now()).inMilliseconds / 1000)
         .ceil()
-        .clamp(0, 30);
+        .clamp(0, 60);
   }
 
   List<Map<String, dynamic>> _pendingOrderOffers(Map<String, dynamic>? order) {
@@ -486,7 +506,8 @@ class _OrderSearchingPageState extends State<OrderSearchingPage> {
         .where(
           (offer) =>
               (offer['status'] ?? '').toString().toUpperCase() == 'PENDING' &&
-              _offerSecondsRemaining(offer) > 0,
+              (_offerSecondsRemaining(offer) > 0 ||
+                  _acceptingOfferId == '${offer['id']}'),
         )
         .toList()
       ..sort((a, b) {
@@ -496,20 +517,40 @@ class _OrderSearchingPageState extends State<OrderSearchingPage> {
       });
   }
 
+  String? _acceptingOfferId;
+
   Future<void> _acceptOrderOffer(Map<String, dynamic> offer) async {
     final id = (offer['id'] ?? '').toString();
     if (id.isEmpty || _offerActionBusy) return;
-    setState(() => _offerActionBusy = true);
+    setState(() {
+      _offerActionBusy = true;
+      _acceptingOfferId = id;
+    });
     try {
-      await _api.post('/orders/offers/$id/accept');
-      await _loadOrder();
+      final response = await _api.post('/orders/offers/$id/accept');
+      if (!mounted) return;
+      final accepted = response.data;
+      if (accepted is Map &&
+          accepted['id']?.toString() == widget.orderId &&
+          _statusStep(accepted['status']?.toString() ?? '') >= 1) {
+        _orderVersion++;
+        setState(() => _order = Map<String, dynamic>.from(accepted));
+        unawaited(_loadOrder(urgent: true));
+      } else {
+        await _loadOrder(urgent: true);
+      }
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text(errorMessageRu(e))));
     } finally {
-      if (mounted) setState(() => _offerActionBusy = false);
+      if (mounted) {
+        setState(() {
+          _offerActionBusy = false;
+          _acceptingOfferId = null;
+        });
+      }
     }
   }
 
@@ -757,7 +798,9 @@ class _OrderSearchingPageState extends State<OrderSearchingPage> {
 
     return Scaffold(
       bottomNavigationBar: Column(mainAxisSize: MainAxisSize.min, children: [
-        VtbTripPaymentPanel(api: _api, kind: 'CITY', tripId: widget.orderId, trip: _order),
+        RidePaymentInstructions(trip: _order),
+        VtbTripPaymentPanel(
+            api: _api, kind: 'CITY', tripId: widget.orderId, trip: _order),
         const PassengerBottomNav(currentIndex: 0),
       ]),
       backgroundColor: isDark ? AppTheme.darkBackground : AppTheme.lightSurface,
@@ -1028,7 +1071,9 @@ class _OrderSearchingPageState extends State<OrderSearchingPage> {
         !_isFinal(_effectiveStatus(order, (order['status'] ?? '').toString()));
     return Scaffold(
       bottomNavigationBar: Column(mainAxisSize: MainAxisSize.min, children: [
-        VtbTripPaymentPanel(api: _api, kind: 'CITY', tripId: widget.orderId, trip: _order),
+        RidePaymentInstructions(trip: _order),
+        VtbTripPaymentPanel(
+            api: _api, kind: 'CITY', tripId: widget.orderId, trip: _order),
         const PassengerBottomNav(currentIndex: 0),
       ]),
       backgroundColor: isDark ? AppTheme.darkBackground : AppTheme.lightSurface,
@@ -1298,7 +1343,9 @@ class _OrderSearchingPageState extends State<OrderSearchingPage> {
     final eta = order == null ? '3 мин' : _arrivalText(order);
     return Scaffold(
       bottomNavigationBar: Column(mainAxisSize: MainAxisSize.min, children: [
-        VtbTripPaymentPanel(api: _api, kind: 'CITY', tripId: widget.orderId, trip: _order),
+        RidePaymentInstructions(trip: _order),
+        VtbTripPaymentPanel(
+            api: _api, kind: 'CITY', tripId: widget.orderId, trip: _order),
         const PassengerBottomNav(currentIndex: 0),
       ]),
       backgroundColor: isDark ? AppTheme.darkBackground : AppTheme.lightSurface,
@@ -2488,12 +2535,17 @@ class _OrderSearchingPageState extends State<OrderSearchingPage> {
           Row(children: [
             const Icon(Icons.timer_outlined, size: 15, color: Colors.white70),
             const SizedBox(width: 6),
-            Text('Ответьте за ${_offerSecondsRemaining(offer)} сек.',
+            Text(
+                _acceptingOfferId == '${offer['id']}'
+                    ? 'Подтверждаем заказ…'
+                    : 'Ответьте за ${_offerSecondsRemaining(offer)} сек.',
                 style: const TextStyle(color: Colors.white70, fontSize: 12)),
           ]),
           const SizedBox(height: 6),
           LinearProgressIndicator(
-              value: _offerSecondsRemaining(offer) / 30,
+              value: _acceptingOfferId == '${offer['id']}'
+                  ? null
+                  : _offerSecondsRemaining(offer) / 60,
               minHeight: 3,
               color: AppTheme.primaryColor,
               backgroundColor: Colors.white12),

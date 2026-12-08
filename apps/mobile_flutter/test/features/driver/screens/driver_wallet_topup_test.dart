@@ -7,6 +7,8 @@ import 'package:intercity_mobile/features/driver/screens/driver_wallet_page.dart
 
 class _Api extends ApiClient {
   Map? created;
+  Map<String, dynamic>? paymentModes;
+  Map<String, dynamic>? kaspiInstructions;
   bool pending = false;
   bool approved = true;
   bool demo = false;
@@ -21,15 +23,17 @@ class _Api extends ApiClient {
       Response(
           requestOptions: RequestOptions(path: path),
           data: path == '/wallet/kaspi/instructions'
-              ? {
-                  'available': true,
-                  'account': '70000000001',
-                  'paymentUrl': null,
-                  'bankConnectionReady': false,
-                  'message': 'Оплата Kaspi находится на подключении у банка.'
-                }
+              ? kaspiInstructions ??
+                  {
+                    'available': true,
+                    'account': '70000000001',
+                    'paymentUrl': null,
+                    'bankConnectionReady': false,
+                    'message': 'Оплата Kaspi находится на подключении у банка.'
+                  }
               : {
                   'money': money,
+                  if (paymentModes != null) 'paymentModes': paymentModes,
                   'bonus': 0,
                   'withdrawable': money,
                   'transactions': [],
@@ -102,6 +106,26 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('server hides online top-ups and the commission wallet has no withdrawal form',
+      (tester) async {
+    final api = _Api()
+      ..money = 5100
+      ..paymentModes = {
+        'onlineCardPaymentsEnabled': false,
+        'legacyPayoutEnabled': false,
+        'manualKaspiPayoutEnabled': true,
+      };
+    await open(tester, api);
+    await tester.tap(find.text('Пополнить'));
+    await tester.pumpAndSettle();
+    expect(find.text('Kaspi'), findsOneWidget);
+    expect(find.text('Онлайн картой'), findsNothing);
+    await tester.tap(find.text('Отмена'));
+    await tester.pumpAndSettle();
+    expect(find.text('Вывести на карту'), findsNothing);
+    expect(find.text('Вывести через Kaspi'), findsNothing);
+  });
+
   testWidgets(
       'Kaspi shows account without making a card payment or claiming credit',
       (tester) async {
@@ -122,6 +146,35 @@ void main() {
     await tester.tap(find.text('Обновить баланс'));
     await tester.pumpAndSettle();
     expect(api.money, 200);
+  });
+
+  testWidgets('missing Kaspi name opens a persistent dialog without scrolling',
+      (tester) async {
+    final api = _Api()
+      ..kaspiInstructions = {
+        'available': false,
+        'fioRequired': true,
+        'message': 'Укажите фамилию, имя и отчество в карточке водителя.',
+      };
+    await open(tester, api);
+    await tester.tap(find.text('Пополнить'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Kaspi'));
+    await tester.pumpAndSettle();
+
+    final dialog = find.byType(AlertDialog);
+    expect(
+        find.descendant(of: dialog, matching: find.text('Укажите полное ФИО')),
+        findsOneWidget);
+    expect(
+        find.descendant(of: dialog, matching: find.textContaining('отчество')),
+        findsOneWidget);
+    await tester.pump(const Duration(seconds: 10));
+    expect(dialog, findsOneWidget);
+    await tester.tap(find.text('Понятно'));
+    await tester.pumpAndSettle();
+    expect(dialog, findsNothing);
+    expect(api.created, isNull);
   });
 
   testWidgets(

@@ -253,8 +253,9 @@ class PushNotificationsService {
   Future<void> _showBrowserNotification(String title, String body, String tag,
       Map<String, dynamic> payload) async {
     if (!_isPermissionGranted) return;
-    if (payload['type'] == 'order_status' ||
-        payload['type'] == 'passenger_leaving') {
+    final tripStatus =
+        ['order_status', 'passenger_leaving'].contains(payload['type']);
+    if (tripStatus) {
       final key = '${payload['orderId']}:$title';
       if (!_shownTripNotices.add(key)) return;
       if (_shownTripNotices.length > 200) {
@@ -270,7 +271,7 @@ class PushNotificationsService {
               title,
               web.NotificationOptions(
                 body: body,
-                silent: payload['type'] == 'chat_message',
+                silent: tripStatus || payload['type'] == 'chat_message',
                 icon: '/icons/Icon-192.png',
                 tag: tag,
                 renotify: false,
@@ -284,7 +285,7 @@ class PushNotificationsService {
           title,
           web.NotificationOptions(
               body: body,
-              silent: payload['type'] == 'chat_message',
+              silent: tripStatus || payload['type'] == 'chat_message',
               icon: '/icons/Icon-192.png',
               tag: tag,
               data: payload.jsify()));
@@ -313,7 +314,9 @@ class PushNotificationsService {
     final status = message.data['type'] == 'passenger_leaving'
         ? 'passenger_leaving'
         : message.data['status']?.toString();
-    if (tripId != null && status != null) {
+    if (tripId != null &&
+        status != null &&
+        ['order_status', 'passenger_leaving'].contains(message.data['type'])) {
       unawaited(TripStatusSound.playOnce(tripId, status));
     }
     final notification = message.notification;

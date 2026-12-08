@@ -2,6 +2,9 @@ const {test}=require('node:test'),assert=require('node:assert/strict'),crypto=re
 const {PrismaClient}=require('@prisma/client');
 const {IdentityService}=require('../dist/src/identity/identity.service');
 const {DriverDocumentService}=require('../dist/src/identity/driver-document.service');
+const {AdminService}=require('../dist/src/admin/admin.service');
+const {AdminController}=require('../dist/src/admin/admin.controller');
+const {DriverService}=require('../dist/src/driver/driver.service');
 const database=process.env.DISPATCH_TEST_DATABASE_URL;
 test('driver document matching, authoritative vehicle correction and uncertain-document review',{skip:!database},async t=>{
  const url=new URL(database);assert.equal(url.hostname,'127.0.0.1');assert.equal(url.pathname,'/dispatch_test');
@@ -41,8 +44,35 @@ test('driver document matching, authoritative vehicle correction and uncertain-d
   await t.test('a driver cannot submit another account’s document',async()=>{
    const foreign=await file('passport',admin.id);await db.driverProfile.update({where:{id:driver.id},data:{passportUrl:`/api/driver/docs/files/${foreign.id}`}});await assert.rejects(docs.check(user.id),/Недопустимый документ/);
   });
+  await t.test('submitting driver documents no longer invokes the verification engine', async () => {
+   const drivers=new DriverService(db);
+   await assert.rejects(docs.assertVerified(user.id), /сверку/);
+   const result=await drivers.completeDocs(user.id,{});
+   assert.equal(result.id,driver.id);
+   assert.equal(result.status,'PENDING');
+   assert.notEqual(result.passportUrl,null);
+  });
+  await t.test('only an authorized admin can activate a driver without documents, and review revokes it',async()=>{
+   await db.driverProfile.update({where:{id:driver.id},data:{passportUrl:null,driverLicenseUrl:null,techPassportFrontUrl:null}});
+   const service=new AdminService(db);
+   service.adminHasPermission=async id=>id===admin.id;
+   const actions=[];
+   service.logAdminAction=async entry=>actions.push(entry);
+   const controller=new AdminController(service);
+   await assert.rejects(controller.approveDriver({user:{sub:user.id,role:'DRIVER'}},driver.id),/Admin access/);
+   await assert.rejects(docs.assertVerified(user.id),/сверку/);
+   const request={user:{sub:admin.id,role:'ADMIN'}};
+   assert.equal((await controller.approveDriver(request,driver.id)).status,'ACTIVE');
+   assert.equal((await db.driverProfile.findUnique({where:{id:driver.id}})).status,'ACTIVE');
+   await docs.assertVerified(user.id);
+   assert.equal(actions[0].action,'driver.approve');
+   await controller.returnDriverToReview(request,driver.id,{reason:'Resume document review'});
+   assert.equal((await db.driverProfile.findUnique({where:{id:driver.id}})).manuallyApprovedAt,null);
+   await assert.rejects(docs.assertVerified(user.id),/сверку/);
+  });
+
  }finally{
-  identity.onModuleDestroy();if(driver){await db.vehicle.deleteMany({where:{driverId:driver.id}});await db.driverProfile.deleteMany({where:{id:driver.id}});}await db.techFile.deleteMany({where:{id:{in:files}}});await db.adminAuditLog.deleteMany({where:{adminId:{in:users.map(u=>u.id)}}});await db.user.deleteMany({where:{id:{in:users.map(u=>u.id)}}});if(model)await db.carModel.deleteMany({where:{id:model.id}});if(make)await db.carMake.deleteMany({where:{id:make.id}});
+  identity.onModuleDestroy();if(driver){await db.driverServiceStats.deleteMany({where:{driverId:driver.id}});await db.vehicle.deleteMany({where:{driverId:driver.id}});await db.driverProfile.deleteMany({where:{id:driver.id}});}await db.techFile.deleteMany({where:{id:{in:files}}});await db.adminAuditLog.deleteMany({where:{adminId:{in:users.map(u=>u.id)}}});await db.user.deleteMany({where:{id:{in:users.map(u=>u.id)}}});if(model)await db.carModel.deleteMany({where:{id:model.id}});if(make)await db.carMake.deleteMany({where:{id:make.id}});
   if(settings)await db.appSettings.update({where:{key:settings.key},data:{value:settings.value}});else await db.appSettings.deleteMany({where:{key:'identityVerificationEnabled'}});await db.$disconnect();await fs.rm(root,{recursive:true,force:true});if(oldRoot===undefined)delete process.env.TECH_STORAGE_DIR;else process.env.TECH_STORAGE_DIR=oldRoot;
  }
 });

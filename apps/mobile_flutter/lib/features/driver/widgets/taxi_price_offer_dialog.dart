@@ -8,11 +8,13 @@ class TaxiPriceOfferDialog extends StatelessWidget {
       required this.order,
       required this.secondsLeft,
       required this.onSubmit,
-      required this.onReject});
+      required this.onReject,
+      this.fromAuctionList = false});
   final Map<String, dynamic> order;
   final int secondsLeft;
   final ValueChanged<double> onSubmit;
   final VoidCallback onReject;
+  final bool fromAuctionList;
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -22,7 +24,7 @@ class TaxiPriceOfferDialog extends StatelessWidget {
         value.isFinite &&
         value >= 1 &&
         value <= 10000000 &&
-        secondsLeft > 0;
+        (fromAuctionList || secondsLeft > 0);
     final currency = rideCurrencySymbol(order);
     return PopScope(
         canPop: false,
@@ -43,16 +45,18 @@ class TaxiPriceOfferDialog extends StatelessWidget {
                                 style: TextStyle(
                                     fontSize: 19,
                                     fontWeight: FontWeight.w800))),
-                        Text('$secondsLeft с',
-                            style: TextStyle(
-                                color: secondsLeft <= 10
-                                    ? Colors.redAccent
-                                    : theme.colorScheme.primary,
-                                fontWeight: FontWeight.w800)),
+                        if (!fromAuctionList)
+                          Text('$secondsLeft с',
+                              style: TextStyle(
+                                  color: secondsLeft <= 10
+                                      ? Colors.redAccent
+                                      : theme.colorScheme.primary,
+                                  fontWeight: FontWeight.w800)),
                       ]),
                       const SizedBox(height: 10),
-                      LinearProgressIndicator(
-                          value: secondsLeft.clamp(0, 30) / 30),
+                      if (!fromAuctionList)
+                        LinearProgressIndicator(
+                            value: secondsLeft.clamp(0, 60) / 60),
                       const SizedBox(height: 16),
                       for (final field in ['fromAddress', 'toAddress'])
                         Padding(
@@ -109,14 +113,15 @@ class TaxiPriceOfferDialog extends StatelessWidget {
                       ]),
                       const SizedBox(height: 12),
                       const Text(
-                          'После отправки пассажир подтверждает водителя. Предложение действует 30 секунд.',
+                          'После отправки пассажир подтверждает водителя. Предложение действует до 60 секунд.',
                           style: TextStyle(fontSize: 12)),
                       const SizedBox(height: 16),
                       SizedBox(
                           width: double.infinity,
                           child: OutlinedButton(
                               onPressed: onReject,
-                              child: const Text('Отклонить'))),
+                              child: Text(
+                                  fromAuctionList ? 'Закрыть' : 'Отклонить'))),
                     ],
                   ))),
         ));

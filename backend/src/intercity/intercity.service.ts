@@ -1,9 +1,10 @@
+import { directPaymentFor, directPaymentMethods, directPaymentSelect, requireDriverDirectPayment } from '../common/direct-ride-payment';
 import { requireNoDuplicateDeparture, departureDay } from '../common/intercity-departure-duplicate';
 import {notifyDeliveryDrivers} from '../common/delivery-notification';
 import {notifyTripChat} from '../common/trip-chat-notification';
 import {reviseDriverRating,ratingReviewHint} from '../common/driver-rating-review';
 import {routeMatchesRequestSchedule} from '../common/driver-route-schedule';
-import { settleBonusRidePayment } from '../common/bonus-ride-payment';
+import { bonusPart, lockPassengerBonusWallet, settleBonusRidePayment } from '../common/bonus-ride-payment';
 import { driverPerformance } from '../common/driver-performance';
 import { ensureRouteTopWindow, canSeePriorityRequest } from '../common/driver-route-top';
 import { lockIncomeAccounting, recordCashDriverIncome } from '../tax/tax-ledger';
@@ -153,10 +154,10 @@ export class IntercityService {
   private normalizePaymentMethod(raw?: string | null, requestType?: string) {
     const normalizedRaw = (raw || "").trim().toUpperCase();
     const normalized = normalizedRaw === "BONUS" ? "BONUSES" : normalizedRaw;
-    if (normalized === "BONUSES" && requestType?.startsWith("DELIVERY")) {
+    if (["BONUSES", "CASH_BONUS"].includes(normalized) && requestType?.startsWith("DELIVERY")) {
       throw new BadRequestException("Bonuses are not available for delivery");
     }
-    if (["CASH", "CARD", "CARD_TRANSFER", "BONUSES"].includes(normalized)) {
+    if (["CASH", "CARD", "CARD_TRANSFER", "BONUSES", "CASH_BONUS", ...directPaymentMethods].includes(normalized)) {
       return normalized;
     }
     return "CASH";
@@ -303,6 +304,9 @@ export class IntercityService {
       ? await Promise.all([fromLat != null && fromLng != null ? this.geoService.cityNameAtPoint(fromLat, fromLng, data.fromCity) : null, toLat != null && toLng != null ? this.geoService.cityNameAtPoint(toLat, toLng, data.toCity) : null])
       : [null, null];
     const currency = await this.geoService.departureCurrency(fromLat, fromLng, data.fromCity);
+    if (currency !== 'KZT' && (directPaymentMethods as readonly string[]).includes(paymentMethod)) {
+      throw new BadRequestException('Переводы Kaspi и Halyk доступны для поездок в тенге');
+    }
     const paymentCardId = paymentMethod === 'CARD' ? await this.cardPayments.cardForOrder(userId, currency) : null;
     const createdRequest = await this.prisma.$transaction(async (tx) => {
       if (requestType === 'INTERCITY') await requireNoDuplicateDeparture(tx,userId,'PASSENGER',{
@@ -383,8 +387,17 @@ export class IntercityService {
     const online = request.selectedDriverId && ['ACCEPTED','DRIVER_ASSIGNED','DRIVER_EN_ROUTE','DRIVER_ARRIVED','IN_PROGRESS'].includes(request.status)
       ? await this.prisma.driverOnline.findFirst({where:{driver:{userId:request.selectedDriverId}},select:{lastLat:true,lastLng:true,lastLocationAt:true,lastAccuracy:true}}) : null;
     const freshLocation = online?.lastAccuracy != null && online.lastAccuracy <= 100 && online.lastLocationAt && online.lastLocationAt.getTime() > Date.now()-120000 && online.lastLat != null && online.lastLng != null ? {lat:online.lastLat,lng:online.lastLng,at:online.lastLocationAt} : null;
+    const details = request.selectedDriverId &&
+      ['ACCEPTED','DRIVER_ASSIGNED','DRIVER_EN_ROUTE','DRIVER_ARRIVED','IN_PROGRESS'].includes(request.status) &&
+      (directPaymentMethods as readonly string[]).includes(request.paymentMethod)
+      ? directPaymentFor(request.paymentMethod, (await this.prisma.driverProfile.findUnique({
+          where: { userId: request.selectedDriverId },
+          select: { paymentDetails: { select: directPaymentSelect } },
+        }))?.paymentDetails) : null;
     return {
       ...request,
+      directPayment: details,
+      paymentFare: offers.find(offer => offer.id === request.selectedOfferId)?.price ?? request.price,
       pickupProgress: {route,driverLocation:freshLocation},
       cardPayment: this.cardPayments ? await this.cardPayments.state('INTERCITY',request.id) : null,
       offers: await this.enrichOffers(offers),
@@ -431,6 +444,9 @@ export class IntercityService {
 
     const profile = await this.prisma.driverProfile.findUnique({where:{userId:driverId},include:{serviceStats:true}});
     if(!profile || !['ACTIVE','APPROVED'].includes(profile.status) || (requestType==='INTERCITY' && !profile.acceptIntercity) || (requestType.startsWith('DELIVERY') && !profile.acceptDelivery) || (requestType==='CITY_AUCTION' && !profile.acceptCityAuction) || driverPerformance(profile).activity.blocked) throw new BadRequestException('Водителю нужен активный одобренный профиль и включённый режим этого заказа');
+    if ((directPaymentMethods as readonly string[]).includes(request.paymentMethod)) {
+      requireDriverDirectPayment(request.paymentMethod, await this.prisma.driverPaymentDetails.findUnique({ where: { driverId: profile.id } }));
+    }
     const window = await this.prisma.$transaction(tx=>ensureRouteTopWindow(tx,request));
     if(!profile || !canSeePriorityRequest(window,profile.id)) throw new BadRequestException('Заказ сначала предложен водителю в топе. Повторите после окончания первого доступа');
     const result=await this.prisma.$transaction(async tx=>{
@@ -540,7 +556,10 @@ export class IntercityService {
         freshOffer.request,
         freshOffer.driverId,
       );
-      await this.chargePassengerBonusForAcceptedOffer(
+      if ((directPaymentMethods as readonly string[]).includes(freshOffer.request.paymentMethod)) {
+        requireDriverDirectPayment(freshOffer.request.paymentMethod, await tx.driverPaymentDetails.findUnique({ where: { driverId: selectedProfile.id } }));
+      }
+      const bonusUsedAmount = await this.chargePassengerBonusForAcceptedOffer(
         tx,
         passengerId,
         freshOffer.request,
@@ -563,6 +582,7 @@ export class IntercityService {
           status: "DRIVER_ASSIGNED",
           selectedOfferId: offerId,
           selectedDriverId: freshOffer.driverId,
+          bonusUsedAmount,
           acceptedAt: new Date(),
         },
       });
@@ -1073,67 +1093,25 @@ export class IntercityService {
     request: Record<string, any>,
     offerPrice: number,
   ) {
-    const paymentMethod = (request["paymentMethod"] ?? "")
-      .toString()
-      .toUpperCase();
-    if (paymentMethod !== "BONUSES") return;
-
-    const amount = Number(offerPrice);
-    if (!Number.isFinite(amount) || amount <= 0) {
-      throw new BadRequestException("Invalid bonus payment amount");
-    }
-
-    const requestId = (request["id"] ?? "").toString();
-    if (!requestId) return;
-
-    const txAny = tx as any;
-    const wallet = await tx.wallet.findUnique({
-      where: { userId: passengerId },
-      select: { id: true, bonus: true, bonusRub: true },
+    const method = request.paymentMethod;
+    if (!['BONUSES', 'CASH_BONUS'].includes(method)) return 0;
+    if (!Number.isFinite(offerPrice) || offerPrice <= 0) throw new BadRequestException('Некорректная цена поездки');
+    const currency = request.currency ?? 'KZT';
+    const { wallet, available } = await lockPassengerBonusWallet(tx, passengerId, currency);
+    const idempotencyKey = `intercity-bonus:${request.id}:passenger:${passengerId}`;
+    const existing = await tx.walletTransaction.findFirst({ where: { idempotencyKey } });
+    if (existing) return existing.amount;
+    const amount = bonusPart(method, offerPrice, available);
+    if (amount <= 0 || !wallet) return 0;
+    await tx.wallet.update({
+      where: { id: wallet.id }, data: { [bonusField(currency)]: { decrement: amount } },
     });
-    if (!wallet || wallet[bonusField(request["currency"])] < amount) {
-      throw new BadRequestException("Insufficient bonus balance");
-    }
-
-    await tx.wallet.update({ where: { id: wallet.id }, data: { [bonusField(request["currency"])]: { increment: 0 } } });
-    const existing = await txAny.walletTransaction?.findFirst({
-      where: {
-        walletId: wallet.id,
-        type: "INTERCITY_OFFER_BONUS_USED",
-        intercityRequestId: requestId,
-      },
-    });
-    if (existing) return;
-
-    const debit = await tx.wallet.updateMany({
-      where: { id: wallet.id, [bonusField(request["currency"])]: { gte: amount } },
-      data: { [bonusField(request["currency"])]: { decrement: amount } },
-    });
-    if (debit.count !== 1) throw new BadRequestException("Insufficient bonus balance");
-    await txAny.walletTransaction
-      .create({
-        data: {
-          walletId: wallet.id,
-          type: "INTERCITY_OFFER_BONUS_USED",
-          direction: "DEBIT",
-          balanceSource: "BONUS",
-          currency: request["currency"] ?? "KZT",
-          amount,
-          actorUserId: passengerId,
-          intercityRequestId: requestId,
-          note: `Оплата бонусами по предложению водителя (${requestId})`,
-          idempotencyKey: `intercity-bonus:${requestId}:passenger:${passengerId}`,
-        },
-      })
-      .catch(async (error: unknown) => {
-        const duplicate = (
-          error instanceof Error ? error.message : String(error)
-        )
-          .toLowerCase()
-          .includes("idempotencykey");
-        if (duplicate) return null;
-        throw error;
-      });
+    await tx.walletTransaction.create({ data: {
+      walletId: wallet.id, type: 'INTERCITY_OFFER_BONUS_USED', direction: 'DEBIT',
+      balanceSource: 'BONUS', currency, amount, actorUserId: passengerId,
+      intercityRequestId: request.id, idempotencyKey,
+    } });
+    return amount;
   }
 
   private async refundPassengerBonusForCancelledRequest(

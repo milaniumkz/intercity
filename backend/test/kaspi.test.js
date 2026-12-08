@@ -23,7 +23,7 @@ test('Kaspi rejects untrusted IP and ignores forged forwarded headers',async()=>
 test('wallet history shows a human Kaspi label instead of bank metadata',async()=>{
  const {WalletService}=require('../dist/src/wallet/wallet.service');
  const wallet={id:'w',money:0,bonus:0,moneyRub:0,bonusRub:0,lockedBonus:0,lockedBonusRub:0,referralMoney:0};
- const p={wallet:{findUnique:async()=>wallet},topupRequest:{findMany:async()=>[]},payoutRequest:{findMany:async()=>[]},walletTransaction:{findMany:async()=>[{type:'TOPUP_KASPI',note:'{"txn_date":"20261112150000"}'}]}};
+ const p={appSettings:{findMany:async()=>[]},wallet:{findUnique:async()=>wallet},topupRequest:{findMany:async()=>[]},payoutRequest:{findMany:async()=>[]},walletTransaction:{findMany:async()=>[{type:'TOPUP_KASPI',note:'{"txn_date":"20261112150000"}'}]}};
  const result=await new WalletService(p,{}).getWallet('user');assert.equal(result.transactions[0].note,'Пополнение через Kaspi');
 });
 

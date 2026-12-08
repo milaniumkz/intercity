@@ -1,3 +1,4 @@
+import { paymentModes, requireOnlineCards, cardPaymentsPausedMessage } from '../common/payment-modes';
 import { BadGatewayException, BadRequestException, ForbiddenException, Injectable, NotFoundException, ServiceUnavailableException, Logger, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { PrismaService } from '../prisma.service';
@@ -67,11 +68,12 @@ export class VtbSandboxService implements OnModuleInit, OnModuleDestroy {
     }
 
     async instructions(userId: string) {
+        const { onlineCardPaymentsEnabled } = await paymentModes(this.prisma);
         const { eligible } = await this.actor(userId);
         const latest = eligible ? await this.prisma.vtbSandboxPayment.findFirst({ where: { userId, purpose: 'TOPUP' }, orderBy: { createdAt: 'desc' } }) : null;
         return {
-            eligible, configured: this.gateway.configured, available: eligible && this.enabled, currency: 'RUB', bankCurrency: 'KZT', conversionRate: VTB_KZT_PER_RUB, paymentMode: 'TEST', creditsWallet: this.walletCreditsEnabled,
-            message: !eligible ? 'ВТБ доступен только для российского профиля и рублёвого баланса.'
+            eligible, configured: this.gateway.configured, available: onlineCardPaymentsEnabled && eligible && this.enabled, currency: 'RUB', bankCurrency: 'KZT', conversionRate: VTB_KZT_PER_RUB, paymentMode: 'TEST', creditsWallet: this.walletCreditsEnabled,
+            message: !onlineCardPaymentsEnabled ? cardPaymentsPausedMessage : !eligible ? 'ВТБ доступен только для российского профиля и рублёвого баланса.'
                 : !this.enabled ? 'Тестовая оплата ВТБ ещё не настроена.'
                 : this.walletCreditsEnabled
                     ? 'ВТБ: тестовый контур. После подтверждения оплаты сумма зачисляется на рублёвый баланс. Курс: 1 ₽ = 7 ₸.'
@@ -102,6 +104,7 @@ export class VtbSandboxService implements OnModuleInit, OnModuleDestroy {
     }
 
     async create(userId: string, input: { amount: number; currency?: string; requestKey?: string; purpose?: string }) {
+        await requireOnlineCards(this.prisma);
         const { eligible, canTopup } = await this.actor(userId);
         const purpose = input.purpose || 'TOPUP';
         if (!['TOPUP', 'TRIP_TEST'].includes(purpose)) throw new BadRequestException('Некорректное назначение тестовой оплаты');

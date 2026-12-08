@@ -5,6 +5,11 @@ const bcrypt=require('bcrypt');
 (async()=>{
  const p=new PrismaClient();
  try {
+  const disabled = await p.appSettings.findUnique({ where: { key: 'disableKaspiCertificationAccountProvisioning' } });
+  if (disabled?.value === 'true') {
+   console.log('Kaspi certification account provisioning is disabled');
+   return;
+  }
   const phone='+70000000001',marker='KASPI_INTEGRATION_TEST';
   const password=await bcrypt.hash(randomBytes(48).toString('base64url'),12);
   await p.$transaction(async tx=>{

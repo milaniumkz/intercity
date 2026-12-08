@@ -1,6 +1,7 @@
+import { PASSWORD_MIN_LENGTH } from './password-policy';
 import { AccountDeletionService } from './account-deletion.service';
 import { IsString, MinLength, MaxLength } from 'class-validator';
-class ChangePasswordDto { @IsString() @MinLength(1) @MaxLength(72) currentPassword: string; @IsString() @MinLength(12) @MaxLength(72) newPassword: string; }
+class ChangePasswordDto { @IsString() @MinLength(1) @MaxLength(72) currentPassword: string; @IsString() @MinLength(PASSWORD_MIN_LENGTH) @MaxLength(72) newPassword: string; }
 class DeleteOwnAccountDto { @IsString() @MinLength(1) password: string; }
 import { Controller, Query, Post, Body, Get, UseGuards, Request, Patch, Res, Header } from '@nestjs/common';
 import { recoveryProviderAvailability } from './recovery-provider';
@@ -84,7 +85,7 @@ export class AuthController {
 
     @UseGuards(JwtAuthGuard)
     @Post('recovery/link/verify')
-    verifyLink(@Request() req,@Body() b:any) { return this.authService.finishProvider(b.provider,b.nonce,b.ticket,req.user.sub,b.password); }
+    verifyLink(@Request() req,@Body() b:any) { return this.authService.finishProvider(b.provider,b.nonce,b.ticket,req.user.sub); }
 
     @UseGuards(JwtAuthGuard)
     @Post('recovery/link/unlink')

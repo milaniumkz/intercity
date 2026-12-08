@@ -4,6 +4,13 @@ import 'package:flutter/material.dart';
 import '../../../core/api/admin_api_client.dart';
 import 'admin_dashboard_page.dart';
 
+const driverVehicleClasses = {
+  'ECONOMY': 'Эконом',
+  'OPTIMAL': 'Оптимал',
+  'COMFORT': 'Комфорт',
+  'BUSINESS': 'Бизнес',
+};
+
 const recordStatuses = {
   'PENDING': 'На проверке',
   'APPROVED': 'Одобрен',
@@ -369,24 +376,25 @@ class _AdminPersonPageState extends State<AdminPersonPage> {
   }
 
   Future<void> _action(String path, Map<String, dynamic> data,
-      {bool patch = false}) async {
-    setState(() => _busy = true);
+      {bool patch = false, String success = 'Изменения сохранены'}) async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
     try {
       if (patch) {
         await AdminApiClient.instance.patch(path, data: data);
       } else {
         await AdminApiClient.instance.post(path, data: data);
       }
+      if (!mounted) return;
       await _load();
-      if (mounted) {
+      if (mounted && _error == null) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('Изменения сохранены')));
+            .showSnackBar(SnackBar(content: Text(success)));
       }
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(recordError(e))));
-      }
+      if (mounted) setState(() => _error = recordError(e));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -394,8 +402,16 @@ class _AdminPersonPageState extends State<AdminPersonPage> {
 
   Future<void> _edit() async {
     final u = _data!['user'] as Map;
-    String name = '${u['name']}', phone = '${u['phone']}', reason = '';
+    final originalName = '${u['name'] ?? ''}'.trim();
+    final originalPhone = '${u['phone'] ?? ''}'.trim();
+    final originalCity = '${u['city']?['name'] ?? ''}';
+    String name = originalName, phone = originalPhone, reason = '';
     String? cityId = u['cityId'];
+    Map<String, dynamic> changedFields() => {
+          if (name.trim() != originalName) 'name': name.trim(),
+          if (phone.trim() != originalPhone) 'phone': phone.trim(),
+          if (cityId != u['cityId']) 'cityId': cityId,
+        };
     bool cityValid = true;
     final values = await showDialog<Map<String, dynamic>>(
         context: context,
@@ -410,20 +426,27 @@ class _AdminPersonPageState extends State<AdminPersonPage> {
                                 children: [
                               TextFormField(
                                   initialValue: name,
-                                  onChanged: (v) => name = v,
-                                  decoration:
-                                      const InputDecoration(labelText: 'Имя')),
+                                  onChanged: (v) => update(() => name = v),
+                                  textCapitalization: TextCapitalization.words,
+                                  maxLength: 100,
+                                  decoration: InputDecoration(
+                                      labelText: 'ФИО',
+                                      hintText: 'Иванов Олег Сергеевич',
+                                      helperMaxLines: 2,
+                                      helperText: u['driverProfile'] != null
+                                          ? 'Для Kaspi укажите фамилию, имя и отчество как в удостоверении.'
+                                          : 'Укажите фамилию, имя и отчество, если оно есть.')),
                               const SizedBox(height: 12),
                               TextFormField(
                                   initialValue: phone,
-                                  onChanged: (v) => phone = v,
+                                  onChanged: (v) => update(() => phone = v),
                                   keyboardType: TextInputType.phone,
                                   decoration: const InputDecoration(
                                       labelText: 'Телефон, начиная с +7')),
                               const SizedBox(height: 12),
                               Autocomplete<Map<String, dynamic>>(
-                                  initialValue: TextEditingValue(
-                                      text: '${u['city']?['name'] ?? ''}'),
+                                  initialValue:
+                                      TextEditingValue(text: originalCity),
                                   displayStringForOption: (o) =>
                                       '${o['name']} • ${o['countryCode']} ${o['region'] ?? ''}',
                                   optionsBuilder: (value) async {
@@ -455,10 +478,11 @@ class _AdminPersonPageState extends State<AdminPersonPage> {
                                           focusNode: focus,
                                           onChanged: (v) => update(() {
                                                 cityValid = v.trim().isEmpty ||
-                                                    v.trim() ==
-                                                        '${u['city']?['name'] ?? ''}';
-                                                if (v.trim().isEmpty) {
-                                                  cityId = null;
+                                                    v.trim() == originalCity;
+                                                if (cityValid) {
+                                                  cityId = v.trim().isEmpty
+                                                      ? null
+                                                      : u['cityId'];
                                                 }
                                               }),
                                           decoration: InputDecoration(
@@ -480,14 +504,13 @@ class _AdminPersonPageState extends State<AdminPersonPage> {
                           onPressed: () => Navigator.pop(dialog),
                           child: const Text('Отмена')),
                       FilledButton(
-                          onPressed: reason.trim().length < 5 || !cityValid
+                          onPressed: reason.trim().length < 5 ||
+                                  !cityValid ||
+                                  name.trim().length < 2 ||
+                                  changedFields().isEmpty
                               ? null
                               : () => Navigator.pop(dialog, {
-                                    'fields': {
-                                      'name': name.trim(),
-                                      'phone': phone.trim(),
-                                      'cityId': cityId
-                                    },
+                                    'fields': changedFields(),
                                     'reason': reason.trim()
                                   }),
                           child: const Text('Сохранить'))
@@ -502,6 +525,9 @@ class _AdminPersonPageState extends State<AdminPersonPage> {
     String car = '${d['carModel'] ?? ''}',
         plate = '${d['carNumber'] ?? ''}',
         reason = '';
+    final savedClass = d['vehicleClass']?.toString() ?? '';
+    var vehicleClass =
+        driverVehicleClasses.containsKey(savedClass) ? savedClass : '';
     final flags = <String, bool>{
       for (final key in [
         'acceptCityFixed',
@@ -536,6 +562,22 @@ class _AdminPersonPageState extends State<AdminPersonPage> {
                                   onChanged: (v) => plate = v,
                                   decoration: const InputDecoration(
                                       labelText: 'Госномер')),
+                              const SizedBox(height: 12),
+                              DropdownButtonFormField<String>(
+                                  initialValue: vehicleClass,
+                                  decoration: const InputDecoration(
+                                      labelText: 'Класс автомобиля'),
+                                  items: [
+                                    const DropdownMenuItem(
+                                        value: '', child: Text('Не назначен')),
+                                    for (final entry
+                                        in driverVehicleClasses.entries)
+                                      DropdownMenuItem(
+                                          value: entry.key,
+                                          child: Text(entry.value)),
+                                  ],
+                                  onChanged: (value) =>
+                                      update(() => vehicleClass = value ?? '')),
                               const SizedBox(height: 12),
                               const Text(
                                   'Изменение автомобиля потребует повторной сверки документов. Во время активной поездки менять автомобиль нельзя.'),
@@ -581,6 +623,10 @@ class _AdminPersonPageState extends State<AdminPersonPage> {
                               : () => Navigator.pop(dialog, {
                                     'fields': {
                                       ...flags,
+                                      if (vehicleClass != savedClass)
+                                        'vehicleClass': vehicleClass.isEmpty
+                                            ? null
+                                            : vehicleClass,
                                       if (car.trim().isNotEmpty)
                                         'carModel': car.trim(),
                                       if (plate.trim().isNotEmpty)
@@ -631,7 +677,7 @@ class _AdminPersonPageState extends State<AdminPersonPage> {
                           child: Column(children: [
                         if (images.isEmpty)
                           const Text(
-                              'Доступных документов нового формата нет. Проверьте историю проверок и техническую панель.'),
+                              'Загруженных документов для просмотра пока нет.'),
                         for (final entry in images.entries)
                           Column(children: [
                             Text(entry.key),
@@ -666,7 +712,6 @@ class _AdminPersonPageState extends State<AdminPersonPage> {
     final current =
         driver['status'] == 'APPROVED' ? 'ACTIVE' : driver['status'];
     const actions = {
-      'ACTIVE': ('Одобрить', 'approve'),
       'PENDING': ('Вернуть на проверку', 'return-to-review'),
       'REJECTED': ('Отклонить', 'reject'),
     };
@@ -732,6 +777,28 @@ class _AdminPersonPageState extends State<AdminPersonPage> {
                   onPressed: _busy ? null : _edit,
                   icon: const Icon(Icons.edit_outlined),
                   label: const Text('Изменить данные')),
+              if (d != null &&
+                  _data!['permissions']['manageDrivers'] == true) ...[
+                if (d['manuallyApprovedAt'] == null || d['status'] != 'ACTIVE')
+                  FilledButton.icon(
+                    onPressed: _busy
+                        ? null
+                        : () => _action('/admin/drivers/${d['id']}/approve', {},
+                            success: 'Водитель одобрен'),
+                    icon: const Icon(Icons.check),
+                    label: const Text('Одобрить'),
+                  ),
+                OutlinedButton.icon(
+                  onPressed: _busy ? null : _editDriver,
+                  icon: const Icon(Icons.tune),
+                  label: const Text('Класс и настройки'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: _busy ? null : () => _changeDriverStatus(d),
+                  icon: const Icon(Icons.fact_check_outlined),
+                  label: const Text('Изменить статус'),
+                ),
+              ],
               OutlinedButton(
                   onPressed: _busy ? null : _block,
                   child: Text(u['blockedAt'] == null
@@ -749,26 +816,25 @@ class _AdminPersonPageState extends State<AdminPersonPage> {
               recordLine('Дата регистрации', recordTime(u['createdAt'])),
               recordLine('Доступ',
                   u['blockedAt'] == null ? 'Разрешён' : 'Заблокирован'),
-              recordLine(
-                  'Видеопроверка',
-                  u['biometricProfile']?['status'] == 'VERIFIED'
-                      ? 'Пройдена'
-                      : 'Не пройдена'),
               if (d != null) ...[
-                recordLine('Статус водителя',
-                    recordStatuses[d['status']] ?? d['status']),
+                recordLine(
+                    'Статус водителя',
+                    d['status'] == 'ACTIVE' && d['manuallyApprovedAt'] != null
+                        ? 'Одобрен вручную'
+                        : recordStatuses[d['status']] ?? d['status']),
                 recordLine('Автомобиль',
                     '${d['carModel'] ?? 'Не указан'} • ${d['carNumber'] ?? 'Номер не указан'}'),
+                recordLine('Класс автомобиля',
+                    driverVehicleClasses[d['vehicleClass']] ?? 'Не назначен'),
                 recordLine('На линии',
                     d['online']?['isOnline'] == true ? 'Да' : 'Нет'),
                 recordLine('Причина отклонения', d['rejectionReason'])
               ]
             ]),
             Wrap(spacing: 8, runSpacing: 8, children: [
-              for (var i = 0; i < 4; i++)
+              for (var i = 0; i < 3; i++)
                 ChoiceChip(
-                    label:
-                        Text(['Заказы', 'Операции', 'Рефералы', 'Проверки'][i]),
+                    label: Text(['Заказы', 'Операции', 'Рефералы'][i]),
                     selected: _tab == i,
                     onSelected: (_) => setState(() => _tab = i))
             ]),
@@ -804,18 +870,6 @@ class _AdminPersonPageState extends State<AdminPersonPage> {
                           '/person/${_data!['referrals']['referrer']['id']}'),
                       child: const Text('Открыть пригласившего'))
               ]),
-            if (_tab == 3)
-              recordSection(context, 'Проверки личности', [
-                const Text(
-                    'Все попытки, причины ошибок и доступные записи находятся в истории проверок.'),
-                const SizedBox(height: 12),
-                FilledButton.icon(
-                    onPressed: () => Navigator.pushNamed(
-                        context, '/identity-history',
-                        arguments: {'userId': widget.userId}),
-                    icon: const Icon(Icons.video_library_outlined),
-                    label: const Text('Открыть историю проверок'))
-              ]),
             if (d != null)
               recordSection(context, 'Работа водителя', [
                 recordLine('Рейтинг',
@@ -840,10 +894,6 @@ class _AdminPersonPageState extends State<AdminPersonPage> {
                     label: const Text('Топливный бонус на 24 часа')),
                 const SizedBox(height: 12),
                 Wrap(spacing: 8, runSpacing: 8, children: [
-                  FilledButton.icon(
-                      onPressed: _busy ? null : _editDriver,
-                      icon: const Icon(Icons.tune),
-                      label: const Text('Настройки водителя')),
                   OutlinedButton.icon(
                       onPressed: _busy ? null : _documents,
                       icon: const Icon(Icons.folder_open),
@@ -867,12 +917,6 @@ class _AdminPersonPageState extends State<AdminPersonPage> {
                         label: Text(entry.key))
                 ]),
                 const SizedBox(height: 12),
-                if (_data!['permissions']['manageDrivers'] == true)
-                  OutlinedButton.icon(
-                    onPressed: _busy ? null : () => _changeDriverStatus(d),
-                    icon: const Icon(Icons.fact_check_outlined),
-                    label: const Text('Изменить статус'),
-                  )
               ]),
           ]
         ]));

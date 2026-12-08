@@ -3,18 +3,34 @@ import 'package:audioplayers/audioplayers.dart';
 class DriverOfferSound {
   static int _generation = 0;
   static final AudioPlayer _player = AudioPlayer();
-  static Future<void> prepare() async {
+  static final AudioPlayer _statusPlayer = AudioPlayer();
+
+  static Future<void> prepare() =>
+      _configure(_player, AndroidUsageType.notificationRingtone);
+
+  static Future<void> prepareStatus() =>
+      _configure(_statusPlayer, AndroidUsageType.notification);
+
+  static Future<void> _configure(
+      AudioPlayer player, AndroidUsageType usageType) async {
     try {
-      await _player.setAudioContext(AudioContext(
-        android: const AudioContextAndroid(
+      await player.setAudioContext(AudioContext(
+        android: AudioContextAndroid(
           contentType: AndroidContentType.sonification,
-          usageType: AndroidUsageType.notificationRingtone,
+          usageType: usageType,
           audioFocus: AndroidAudioFocus.gainTransientMayDuck,
         ),
         iOS: AudioContextIOS(
             category: AVAudioSessionCategory.playback,
             options: const {AVAudioSessionOptions.duckOthers}),
       ));
+    } catch (_) {}
+  }
+
+  static Future<void> playStatus() async {
+    try {
+      await prepareStatus();
+      await _statusPlayer.play(AssetSource('sounds/intercity_status.wav'));
     } catch (_) {}
   }
 

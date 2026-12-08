@@ -1,9 +1,10 @@
+import { isValidNewPassword, PASSWORD_LENGTH_MESSAGE } from './password-policy';
+import { DRIVER_FIO_REQUIRED, normalizeDriverFio } from '../common/driver-fio';
 import {sendRecoveryCode} from '../attention/whatsapp.channel';
 import {randomInt, createHmac, timingSafeEqual} from 'crypto';
 import { createHash, randomBytes } from 'crypto';
 import { browserProvider, recoveryProviderAvailability, verifiedSubject } from './recovery-provider';
 import { queueProviderRevocation, sealProviderToken } from './recovery-token';
-import { IdentityService } from '../identity/identity.service';
 import {
     BadRequestException,
     ConflictException,
@@ -32,7 +33,6 @@ export class AuthService {
         private jwtService: JwtService,
         private geoService: GeoService,
         private configService: ConfigService,
-        private identity: IdentityService,
     ) { }
 
     async referralValidity(raw:string) {
@@ -42,6 +42,9 @@ export class AuthService {
         return {valid:!!user&&!user.phone.startsWith('erased:')};
     }
     async register(dto: RegisterDto) {
+        if (!isValidNewPassword(dto.password)) throw new BadRequestException(PASSWORD_LENGTH_MESSAGE);
+        const driverFio = dto.driverRegistration ? normalizeDriverFio(dto.name) : null;
+        if (dto.driverRegistration && !driverFio) throw new BadRequestException(DRIVER_FIO_REQUIRED);
         const existingUser = await this.prisma.user.findUnique({
             where: { phone: dto.phone },
         });
@@ -83,7 +86,7 @@ export class AuthService {
                     phone: dto.phone,
                     publicId,
                     password: hashedPassword,
-                    name: dto.name,
+                    name: driverFio ?? dto.name,
                     refCode,
                     refLink,
                     referredBy,
@@ -357,7 +360,7 @@ export class AuthService {
         return createHmac('sha256',this.getRequiredSecret('JWT_SECRET')).update(`intercity-recovery-grant-v1:${nonce}:${ticketHash}:${userId}:${version}`).digest('hex');
     }
 
-    async finishProvider(provider: string, nonce: string, ticket: string, userId?: string, password?: string) {
+    async finishProvider(provider: string, nonce: string, ticket: string, userId?: string) {
         if (typeof nonce !== 'string' || !/^[a-f0-9]{64}$/.test(nonce)) throw new BadRequestException('Некорректный запрос');
         if(typeof ticket!=='string'||!/^[a-f0-9]{64}$/.test(ticket)) throw new BadRequestException('Начните вход заново');
         const preview=await this.prisma.recoveryProof.findUnique({where:{id:nonce}});
@@ -383,7 +386,6 @@ export class AuthService {
                     if(link?.userId===userId)return {linked:true};
                     throw new BadRequestException('Начните подтверждение заново');
                 }
-                if (typeof password !== 'string' || !password || Buffer.byteLength(password)>72 || !await bcrypt.compare(password,user.password)) throw new BadRequestException('Неверный текущий пароль');
                 const attached=await tx.recoveryIdentity.findUnique({where:{provider_subject:{provider,subject}}});
                 if(attached && attached.userId!==userId) {
                     const owner=await tx.user.findUnique({where:{id:attached.userId}});
@@ -429,8 +431,9 @@ export class AuthService {
     }
 
     async completeRecovery(grant: string, password: string) {
-        if (typeof grant!=='string' || !/^[0-9a-f]{64}$/.test(grant) || typeof password!=='string' || password.length<12 || Buffer.byteLength(password)>72)
-            throw new BadRequestException('Проверьте ссылку восстановления и новый пароль');
+        if (typeof grant!=='string' || !/^[0-9a-f]{64}$/.test(grant))
+            throw new BadRequestException('Проверьте ссылку восстановления');
+        if (!isValidNewPassword(password)) throw new BadRequestException(PASSWORD_LENGTH_MESSAGE);
         const id=createHash('sha256').update(grant).digest('hex');
         const preview=await this.prisma.recoveryProof.findUnique({where:{id}});
         if(!preview?.userId)throw new UnauthorizedException('Начните восстановление заново');
@@ -451,10 +454,11 @@ export class AuthService {
     }
 
     async resetPassword(dto: ResetPasswordDto) {
-        throw new ForbiddenException('Для восстановления пароля пройдите видеопроверку личности');
+        throw new ForbiddenException('Восстановите пароль через WhatsApp, Google или Apple');
     }
 
     async changePassword(userId: string, current: string, next: string) {
+        if (!isValidNewPassword(next)) throw new BadRequestException(PASSWORD_LENGTH_MESSAGE);
         const user = await this.prisma.user.findUnique({where:{id:userId}});
         if (!user || !await bcrypt.compare(current, user.password)) throw new UnauthorizedException('Неверный текущий пароль');
         if (next === current) throw new ForbiddenException('Новый пароль должен отличаться');
@@ -472,7 +476,7 @@ export class AuthService {
         });
         if (!user || user.blockedAt || user.phone.startsWith('erased:')) return null;
         const { password, ...safeUser } = user;
-        return { ...safeUser, driverDocumentsRequired: !!user.driverProfile && (await this.identity?.driverDocumentsRequired(user.id) ?? false), identityRequired: false, refLink: this.buildReferralLink(user.refCode) };
+        return { ...safeUser, driverDocumentsRequired: false, identityRequired: false, refLink: this.buildReferralLink(user.refCode) };
     }
 
     async getReferralSummary(userId: string) {

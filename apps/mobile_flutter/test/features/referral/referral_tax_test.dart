@@ -11,10 +11,12 @@ class TaxApi extends ApiClient {
     this.isDriver = false,
     this.balance = '6240',
     this.paused = false,
+    this.kaspi = false,
   });
   final Map<String, dynamic>? profile;
   final bool isDriver;
   final bool paused;
+  final bool kaspi;
   final String balance;
   Map<String, dynamic>? payload;
   String? posted;
@@ -37,6 +39,11 @@ class TaxApi extends ApiClient {
                     'referralBalance': balance,
                     'minPayout': '5000',
                     'income': [],
+                    if (kaspi)
+                      'paymentModes': {
+                        'manualKaspiPayoutEnabled': true,
+                        'legacyPayoutEnabled': false,
+                      },
                   }
                 : {
                     'refCode': 'TEST',
@@ -135,6 +142,37 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+  testWidgets(
+      'Kaspi mode hides the card form and sends phone, full name and amount',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final api = TaxApi(kaspi: true);
+    await tester
+        .pumpWidget(MaterialApp(home: ReferralAccountPage(apiClient: api)));
+    await tester.pumpAndSettle();
+    expect(find.text('Вывести на карту'), findsNothing);
+    await tester.tap(find.text('Вывести через Kaspi'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('09:00 до 22:00'), findsWidgets);
+    expect(find.text('Номер карты'), findsNothing);
+    await tester.enterText(find.widgetWithText(TextField, 'Сумма, тг'), '5000');
+    await tester.enterText(
+        find.widgetWithText(TextField, 'Номер телефона Kaspi'), '+77001234567');
+    await tester.enterText(
+        find.widgetWithText(TextField, 'Фамилия, имя, отчество'),
+        'Иванов Иван Иванович');
+    await tester.tap(find.text('Создать заявку'));
+    await tester.pumpAndSettle();
+    expect(api.payload, {
+      'source': 'REFERRAL',
+      'currency': 'KZT',
+      'amount': 5000,
+      'kaspiPhone': '+77001234567',
+      'recipientName': 'Иванов Иван Иванович',
+    });
+  });
   testWidgets(
     'passenger with rejected legacy status sees no registration or verification',
     (tester) async {

@@ -1,3 +1,4 @@
+import '../../wallet/widgets/payout_dialog.dart';
 import 'package:flutter/material.dart';
 import '../../../core/api/api_client.dart';
 import '../../../core/utils/error_message_ru.dart';
@@ -45,80 +46,22 @@ class _ReferralAccountPageState extends State<ReferralAccountPage> {
 
   String _amount(dynamic value) =>
       (double.tryParse('$value') ?? 0).toStringAsFixed(2);
-  Future<void> _withdraw() async {
-    final amount =
-        TextEditingController(text: _amount(_summary?['referralBalance']));
-    final card = TextEditingController();
-    var saving = false;
-    String error = '';
-    await showDialog<void>(
-        context: context,
-        builder: (ctx) => StatefulBuilder(
-            builder: (ctx, update) => AlertDialog(
-                  title: const Text('Вывести реферальный доход'),
-                  content: SingleChildScrollView(
-                      child: Column(mainAxisSize: MainAxisSize.min, children: [
-                    Text(
-                        'Минимум ${_amount(_summary?['minPayout'])} тг. Бонусы акций не выводятся.'),
-                    TextField(
-                        controller: amount,
-                        keyboardType: const TextInputType.numberWithOptions(
-                            decimal: true),
-                        decoration:
-                            const InputDecoration(labelText: 'Сумма, тг')),
-                    TextField(
-                        controller: card,
-                        keyboardType: TextInputType.number,
-                        decoration:
-                            const InputDecoration(labelText: 'Номер карты')),
-                    if (error.isNotEmpty)
-                      Text(error,
-                          style: TextStyle(
-                              color: Theme.of(ctx).colorScheme.error)),
-                  ])),
-                  actions: [
-                    TextButton(
-                        onPressed: saving ? null : () => Navigator.pop(ctx),
-                        child: const Text('Отмена')),
-                    FilledButton(
-                        onPressed: saving
-                            ? null
-                            : () async {
-                                update(() => saving = true);
-                                try {
-                                  final response = await _api
-                                      .post('/wallet/payout-request', data: {
-                                    'source': 'REFERRAL',
-                                    'currency': 'KZT',
-                                    'amount': double.tryParse(
-                                        amount.text.replaceAll(',', '.')),
-                                    'cardNumber': card.text
-                                  });
-                                  if (!ctx.mounted) {
-                                    return;
-                                  }
-                                  Navigator.pop(ctx);
-                                  if (mounted) {
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                        SnackBar(
-                                            content: Text(
-                                                '${response.data['message'] ?? 'Заявка на вывод создана'}')));
-                                    await _load();
-                                  }
-                                } catch (e) {
-                                  if (ctx.mounted) {
-                                    update(() {
-                                      error = errorMessageRu(e);
-                                      saving = false;
-                                    });
-                                  }
-                                }
-                              },
-                        child: Text(saving ? 'Отправляем…' : 'Создать заявку'))
-                  ],
-                )));
-    amount.dispose();
-    card.dispose();
+  double get _referralBalance =>
+      double.tryParse('${_summary?['referralBalance']}') ?? 0;
+  double get _payoutMinimum =>
+      double.tryParse('${_summary?['minPayout']}') ?? 5000;
+
+  Future<void> _withdraw({required bool kaspi}) async {
+    final changed = await showPayoutDialog(
+      context,
+      api: _api,
+      kaspi: kaspi,
+      source: 'REFERRAL',
+      initialAmount: _amount(kaspi
+          ? (_referralBalance - 100).clamp(0, _referralBalance)
+          : _referralBalance),
+    );
+    if (changed && mounted) await _load();
   }
 
   @override
@@ -129,6 +72,10 @@ class _ReferralAccountPageState extends State<ReferralAccountPage> {
     final verified = profile?['status'] == 'VERIFIED';
     final paused = _summary?['driverTaxIntegrationPaused'] == true;
     final canWithdraw = paused || !driver || individual || verified;
+    final modes = _summary?['paymentModes'] as Map?;
+    final kaspi = modes?['manualKaspiPayoutEnabled'] == true;
+    final legacy = modes?['legacyPayoutEnabled'] != false;
+    final enough = _referralBalance >= _payoutMinimum;
     final income = (_summary?['income'] as List?) ?? [];
     return Scaffold(
       appBar: AppBar(title: const Text('Реферальная система')),
@@ -206,7 +153,7 @@ class _ReferralAccountPageState extends State<ReferralAccountPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text('Доступно к выводу'),
+                      const Text('Реферальный баланс'),
                       const SizedBox(height: 6),
                       Text(
                         '${_amount(_summary!['referralBalance'])} тг',
@@ -222,25 +169,25 @@ class _ReferralAccountPageState extends State<ReferralAccountPage> {
                         Text(
                           'Ожидают подтверждения: ${_amount(_summary!['pendingReferral'])} тг',
                         ),
-                      const SizedBox(height: 12),
-                      SizedBox(
-                        width: double.infinity,
-                        child: FilledButton.icon(
+                      if (kaspi) ...[
+                        const SizedBox(height: 12),
+                        const Text(kaspiPayoutHours),
+                        FilledButton.icon(
                           onPressed: canWithdraw &&
-                                  (double.tryParse(
-                                            '${_summary!['referralBalance']}',
-                                          ) ??
-                                          0) >=
-                                      (double.tryParse(
-                                            '${_summary!['minPayout']}',
-                                          ) ??
-                                          5000)
-                              ? _withdraw
+                                  _referralBalance >= _payoutMinimum + 100
+                              ? () => _withdraw(kaspi: true)
                               : null,
                           icon: const Icon(Icons.account_balance_outlined),
-                          label: const Text('Вывести на карту'),
+                          label: const Text('Вывести через Kaspi'),
                         ),
-                      ),
+                      ],
+                      if (legacy)
+                        OutlinedButton(
+                          onPressed: canWithdraw && enough
+                              ? () => _withdraw(kaspi: false)
+                              : null,
+                          child: const Text('Вывести на карту'),
+                        ),
                       const Text(
                         'Обычные бонусы и бонусы акций не доступны для вывода.',
                       ),

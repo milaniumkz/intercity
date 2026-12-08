@@ -1,6 +1,8 @@
+import { directPaymentMethods, directPaymentSelect, kaspiPayLink, requireDriverDirectPayment, transferPhone, unavailableDirectPaymentMethods } from '../common/direct-ride-payment';
+import { DriverPaymentDetailsDto } from './dto/driver.dto';
+import { DRIVER_FIO_REQUIRED, normalizeDriverFio } from '../common/driver-fio';
 import { CardPaymentsService } from '../payments/card-payments.service';
 import {requireNoDuplicateDeparture} from '../common/intercity-departure-duplicate';
-import { DriverDocumentService } from '../identity/driver-document.service';
 import { driverTaxChecksEnabled } from '../tax/driver-tax-mode';
 import {routeRequestTimeRange, routeMatchesRequestSchedule} from '../common/driver-route-schedule';
 import { Optional } from '@nestjs/common';
@@ -36,69 +38,101 @@ export class DriverService {
         private autoDispatchService: AutoDispatchService,
         private taxService: TaxService,
         @Optional() private technicalService?: TechnicalService,
-        @Optional() private identityDocuments?: DriverDocumentService,
         @Optional() private cardPayments?: CardPaymentsService,
     ) { }
 
     async createProfile(userId: string, dto: CreateDriverProfileDto) {
-        const rollout = await driverTaxChecksEnabled(this.prisma);
-        if (rollout && !dto.taxCountry && !await this.prisma.driverProfile.findUnique({ where: { userId } })) throw new BadRequestException('Укажите страну налогового статуса');
-        if (rollout && dto.taxCountry === 'KZ') {
-            const tax = await this.prisma.taxProfile.findUnique({ where: { userId } });
-            if (!tax || tax.status === 'REJECTED') throw new BadRequestException('Выберите и сохраните статус: самозанятый, ИП или физическое лицо');
-        }
-        await this.prisma.user.update({
-            where: { id: userId },
-            data: { role: 'DRIVER' },
-        });
+        return this.prisma.$transaction(async tx => {
+            await tx.$executeRaw`SELECT id FROM "User" WHERE id=${userId} FOR UPDATE`;
+            const existingProfile = await tx.driverProfile.findUnique({ where: { userId } });
+            const rollout = await driverTaxChecksEnabled(tx);
+            if (rollout && !dto.taxCountry && !existingProfile) throw new BadRequestException('Укажите страну налогового статуса');
+            if (rollout && dto.taxCountry === 'KZ') {
+                const tax = await tx.taxProfile.findUnique({ where: { userId } });
+                if (!tax || tax.status === 'REJECTED') throw new BadRequestException('Выберите и сохраните статус: самозанятый, ИП или физическое лицо');
+            }
+            let fullName: string | null = null;
+            if (!existingProfile || dto.fullName !== undefined) {
+                const user = await tx.user.findUniqueOrThrow({ where: { id: userId } });
+                fullName = normalizeDriverFio(dto.fullName ?? user.name);
+                if (!fullName) throw new BadRequestException(DRIVER_FIO_REQUIRED);
+            }
+            await tx.user.update({
+                where: { id: userId },
+                data: { role: 'DRIVER', ...(fullName ? { name: fullName } : {}) },
+            });
 
-        const existingProfile = await this.prisma.driverProfile.findUnique({
-            where: { userId },
-        });
+            if (existingProfile) {
+                const carChanged = existingProfile.carModel !== dto.carModel ||
+                    existingProfile.carNumber !== dto.carNumber;
+                const preserveApproval = !carChanged && ['ACTIVE', 'APPROVED'].includes(existingProfile.status);
+                return tx.driverProfile.update({
+                    where: { userId },
+                    data: {
+                        carModel: dto.carModel,
+                        carNumber: dto.carNumber,
+                        ...(preserveApproval ? {} : { status: 'PENDING', rejectionReason: null, manuallyApprovedAt: null }),
+                        ...(carChanged ? { vehicleClass: null } : {}),
+                        ...this.driverAcceptModesData(dto),
+                    },
+                });
+            }
 
-        if (existingProfile) {
-            const preserveApproval = ['ACTIVE', 'APPROVED'].includes(existingProfile.status) &&
-                existingProfile.carModel === dto.carModel && existingProfile.carNumber === dto.carNumber;
-            return this.prisma.driverProfile.update({
-                where: { userId },
+            const profile = await tx.driverProfile.create({
                 data: {
+                    userId,
                     carModel: dto.carModel,
                     carNumber: dto.carNumber,
-                    ...(preserveApproval ? {} : { status: 'PENDING', rejectionReason: null }),
+                    status: 'PENDING',
+                    rejectionReason: null,
                     ...this.driverAcceptModesData(dto),
                 },
             });
-        }
 
-        const profile = await this.prisma.driverProfile.create({
-            data: {
-                userId,
-                carModel: dto.carModel,
-                carNumber: dto.carNumber,
-                status: 'PENDING',
-                rejectionReason: null,
-                ...this.driverAcceptModesData(dto),
-            },
-        });
+            // Create related records
+            await tx.driverOnline.create({
+                data: { driverId: profile.id, isOnline: false },
+            });
+            await tx.driverRating.create({
+                data: { driverId: profile.id, ratingAvg: 5.0, ratingCount: 0 },
+            });
+            await tx.driverPriorityFlags.create({
+                data: { driverId: profile.id, hasCheckers: false, hasBranding: false },
+            });
+            await tx.driverServiceStats.create({
+                data: { driverId: profile.id },
+            });
+            await tx.driverPartnerFuelBonus.create({
+                data: { driverId: profile.id },
+            });
 
-        // Create related records
-        await this.prisma.driverOnline.create({
-            data: { driverId: profile.id, isOnline: false },
+            return profile;
         });
-        await this.prisma.driverRating.create({
-            data: { driverId: profile.id, ratingAvg: 5.0, ratingCount: 0 },
-        });
-        await this.prisma.driverPriorityFlags.create({
-            data: { driverId: profile.id, hasCheckers: false, hasBranding: false },
-        });
-        await this.prisma.driverServiceStats.create({
-            data: { driverId: profile.id },
-        });
-        await this.prisma.driverPartnerFuelBonus.create({
-            data: { driverId: profile.id },
-        });
+    }
 
-        return profile;
+    async getPaymentDetails(userId: string) {
+        const profile = await this.prisma.driverProfile.findUnique({
+            where: { userId },
+            select: { paymentDetails: { select: directPaymentSelect } },
+        });
+        if (!profile) throw new NotFoundException('Анкета водителя не найдена');
+        return profile.paymentDetails ?? { kaspiPhone: null, halykPhone: null, kaspiPayUrl: null };
+    }
+
+    async updatePaymentDetails(userId: string, dto: DriverPaymentDetailsDto) {
+        const profile = await this.prisma.driverProfile.findUnique({ where: { userId }, select: { id: true } });
+        if (!profile) throw new NotFoundException('Анкета водителя не найдена');
+        const data = {
+            ...(dto.kaspiPhone !== undefined ? { kaspiPhone: transferPhone(dto.kaspiPhone) } : {}),
+            ...(dto.halykPhone !== undefined ? { halykPhone: transferPhone(dto.halykPhone) } : {}),
+            ...(dto.kaspiPayUrl !== undefined ? { kaspiPayUrl: kaspiPayLink(dto.kaspiPayUrl) } : {}),
+        };
+        return this.prisma.driverPaymentDetails.upsert({
+            where: { driverId: profile.id },
+            create: { driverId: profile.id, ...data },
+            update: data,
+            select: directPaymentSelect,
+        });
     }
 
     async updateServiceModes(userId: string, dto: Partial<CreateDriverProfileDto>) {
@@ -294,7 +328,6 @@ export class DriverService {
             throw new BadRequestException('Driver profile not approved');
         }
         if (dto.isOnline) {
-            await this.identityDocuments?.assertVerified(driverUserId);
             const city = await this.prisma.city.findUnique({ where: { id: dto.cityId ?? profile.online?.cityId ?? profile.user?.cityId ?? '' } });
             const rollout = await driverTaxChecksEnabled(this.prisma);
             if (rollout && city?.countryCode === 'KZ') {
@@ -424,7 +457,7 @@ export class DriverService {
         return order;
     }
 
-    async getNearbyOrders(driverUserId: string) {
+    async getNearbyOrders(driverUserId: string, auctionBoard = false) {
         const profile = await this.prisma.driverProfile.findUnique({
             where: { userId: driverUserId },
             include: {
@@ -463,8 +496,29 @@ export class DriverService {
             return [];
         }
 
+        if (auctionBoard && (!['ACTIVE', 'APPROVED'].includes(profile.status) || !profile.acceptCityAuction || !profile.online.cityId ||
+            profile.online.lastLat == null || profile.online.lastLng == null)) return [];
+        if (auctionBoard) {
+            const [activeCity, activeIntercity] = await Promise.all([
+                this.prisma.order.count({ where: {
+                    driverId: profile.id,
+                    status: { in: ['DRIVER_ASSIGNED', 'DRIVER_EN_ROUTE', 'DRIVER_ARRIVED', 'IN_PROGRESS'] },
+                }}),
+                this.prisma.intercityRequest.count({ where: {
+                    selectedDriverId: driverUserId,
+                    status: { in: ['ACCEPTED', 'DRIVER_ASSIGNED', 'DRIVER_EN_ROUTE', 'DRIVER_ARRIVED', 'IN_PROGRESS'] },
+                }}),
+            ]);
+            if (activeCity || activeIntercity) return [];
+        }
+
         const settings = await this.prisma.appSettings.findMany();
         const searchRadiusKm = parseFloat(settings.find(s => s.key === 'searchRadiusKm')?.value || '5');
+        if (auctionBoard) {
+            const freshnessSec = Number(settings.find(s => s.key === 'minDriverLocationFreshSec')?.value || '60');
+            if (!profile.online.lastLocationAt ||
+                profile.online.lastLocationAt.getTime() < Date.now() - freshnessSec * 1000) return [];
+        }
 
         const offerAcceptSec = await this.getOfferAcceptWindowSec();
         const nowMs = Date.now();
@@ -478,7 +532,18 @@ export class DriverService {
         if (profile.acceptCargo) orderModeFilters.push({ mode: 'CARGO' });
         if (profile.acceptDelivery) orderModeFilters.push({ mode: 'DELIVERY' });
 
-        const cityWhere: any = {
+        const cityWhere: any = auctionBoard ? {
+            status: 'SEARCHING_DRIVER',
+            mode: 'CITY',
+            requestType: 'CITY_AUCTION',
+            cityId: profile.online.cityId,
+            driverId: null,
+            passengerId: { not: driverUserId },
+            auctionInvitations: { none: {
+                driverId: profile.id, status: { in: ['DECLINED', 'PRICE_SENT'] },
+            }},
+            AND: [],
+        } : {
             status: 'SEARCHING_DRIVER',
             OR: orderModeFilters,
             AND: [{ OR: [
@@ -507,8 +572,9 @@ export class DriverService {
             ] });
         }
 
+        const paymentDetails = await this.prisma.driverPaymentDetails.findUnique({ where: { driverId: profile.id } });
         const orders = orderModeFilters.length === 0 ? [] : await this.prisma.order.findMany({
-            where: cityWhere,
+            where: { ...cityWhere, paymentMethod: { notIn: unavailableDirectPaymentMethods(paymentDetails) } },
             include: {
                 passenger: { select: clientUserSelect },
                 auctionInvitations: {where: {driverId: profile.id, status: 'PENDING'}},
@@ -547,6 +613,17 @@ export class DriverService {
             .filter((order) => order.requestType !== 'CITY_AUCTION' || order.hasUnconfirmedLocation || order.distanceKm <= searchRadiusKm)
             .sort((a, b) => b.rankScore - a.rankScore);
 
+        if (auctionBoard) return nearbyOrders.map(order => ({
+            id: order.id,
+            requestType: order.requestType,
+            price: order.price,
+            currency: order.currency,
+            paymentMethod: order.paymentMethod,
+            vehicleClass: order.vehicleClass,
+            fromAddress: order.fromAddress,
+            toAddress: order.toAddress,
+            distanceKm: order.distanceKm,
+        }));
         const intercityRequests = profile.acceptIntercity
             ? await this.getNearbyIntercityRequestsForDriver(profile.id, driverLat, driverLng, searchRadiusKm, offerAcceptSec, nowMs, driverUserId)
             : [];
@@ -576,8 +653,9 @@ export class DriverService {
             filters.push({requestType:{in:localTypes},OR:origins});
         }
         if (!filters.length) return [];
+        const paymentDetails = await this.prisma.driverPaymentDetails.findUnique({ where: { driverId: profile.id } });
         const requests = await this.prisma.intercityRequest.findMany({
-            where: { status: 'OPEN', OR:filters },
+            where: { status: 'OPEN', OR: filters, paymentMethod: { notIn: unavailableDirectPaymentMethods(paymentDetails) } },
             include: { offers: { where: { driverId: driverUserId, status: 'PENDING', updatedAt: {gt: new Date(Date.now()-30000)} },
                 select: { id: true, price: true, seats: true, status: true } } },
             orderBy: [{ date: 'asc' }, { createdAt: 'desc' }], take: 100,
@@ -674,9 +752,11 @@ export class DriverService {
             this.routeKey(route.toCity) === this.routeKey(request.toCity) &&
             route.seatsAvailable >= Math.max(1,Math.trunc(Number(request.seats ?? 1))) && routeMatchesRequestSchedule(route,request));
 
+        const paymentDetails = await this.prisma.driverPaymentDetails.findUnique({ where: { driverId } });
         const allRequests = await this.prisma.intercityRequest.findMany({
             where: {
                 status: 'OPEN',
+                paymentMethod: { notIn: unavailableDirectPaymentMethods(paymentDetails) },
                 requestType: { in: ['INTERCITY', 'DELIVERY_INTERCITY', 'DELIVERY_RF'] },
                 OR:scheduledRoutes.map(route=>({fromCity:{equals:route.fromCity,mode:'insensitive'},toCity:{equals:route.toCity,mode:'insensitive'},date:routeRequestTimeRange(route)!})),
                 offers: { none: { driverId: driverUserId, status: { in: ['PENDING', 'ACCEPTED'] } } },
@@ -767,6 +847,9 @@ export class DriverService {
 
         const result = await this.prisma.$transaction(async (tx) => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(741302091)`;
+        if ((directPaymentMethods as readonly string[]).includes(order.paymentMethod)) {
+            requireDriverDirectPayment(order.paymentMethod, await tx.driverPaymentDetails.findUnique({ where: { driverId: profile.id } }));
+        }
         const accepted = await tx.order.updateMany({
             where: { id: orderId, status: 'SEARCHING_DRIVER', driverId: null,
                 dispatchDriverId: profile.id, dispatchExpiresAt: { gt: new Date() } },
@@ -928,7 +1011,15 @@ export class DriverService {
         await this.prisma.$transaction(async tx => {
             await tx.$executeRaw`SELECT id FROM "User" WHERE id=${driverUserId} FOR UPDATE`;
             if (!await tx.user.findUnique({where:{id:driverUserId}})) throw new NotFoundException('Аккаунт удалён');
-            await tx.driverProfile.update({where:{id:profile.id},data:{[updateField]:url,status:'PENDING',rejectionReason:null}});
+            const current = await tx.driverProfile.findUniqueOrThrow({ where: { id: profile.id } });
+            await tx.driverProfile.update({
+                where: { id: profile.id },
+                data: {
+                    [updateField]: url,
+                    ...(current.status === 'ACTIVE' && current.manuallyApprovedAt
+                        ? {} : { status: 'PENDING', rejectionReason: null, manuallyApprovedAt: null }),
+                },
+            });
         });
         return {ok:true,docType,url,quality:stored.verdict,qualityReason:stored.reason};
     }
@@ -966,20 +1057,23 @@ export class DriverService {
             if(!stored||stored.userId!==driverUserId||stored.verdict==='REJECT'||stored.deletedAt) throw new BadRequestException('Документ должен быть загружен владельцем и пройти проверку');
         }
 
-        const updated = await this.prisma.driverProfile.update({
-            where: { userId: driverUserId },
-            data: {
-                selfieUrl: dto.selfieUrl ?? profile.selfieUrl,
-                techPassportFrontUrl: dto.techPassportFrontUrl ?? profile.techPassportFrontUrl,
-                techPassportBackUrl: dto.techPassportBackUrl ?? profile.techPassportBackUrl,
-                driverLicenseUrl: dto.driverLicenseUrl ?? profile.driverLicenseUrl,
-                passportUrl: dto.passportUrl ?? profile.passportUrl,
-                status: 'PENDING',
-                rejectionReason: null,
-            },
+        const updated = await this.prisma.$transaction(async tx => {
+            await tx.$executeRaw`SELECT id FROM "User" WHERE id=${driverUserId} FOR UPDATE`;
+            const current = await tx.driverProfile.findUniqueOrThrow({ where: { userId: driverUserId } });
+            return tx.driverProfile.update({
+                where: { userId: driverUserId },
+                data: {
+                    selfieUrl: dto.selfieUrl ?? undefined,
+                    techPassportFrontUrl: dto.techPassportFrontUrl ?? undefined,
+                    techPassportBackUrl: dto.techPassportBackUrl ?? undefined,
+                    driverLicenseUrl: dto.driverLicenseUrl ?? undefined,
+                    passportUrl: dto.passportUrl ?? undefined,
+                    ...(current.status === 'ACTIVE' && current.manuallyApprovedAt
+                        ? {} : { status: 'PENDING', rejectionReason: null, manuallyApprovedAt: null }),
+                },
+            });
         });
-        const checks = await this.identityDocuments?.check(driverUserId);
-        return {...updated,documentChecks:checks};
+        return updated;
     }
 
     private haversine(lat1: number, lng1: number, lat2: number, lng2: number): number {

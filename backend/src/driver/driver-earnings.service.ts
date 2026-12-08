@@ -57,7 +57,7 @@ export class DriverEarningsService {
             const acceptedPrices = new Map(offers.map(row => [row.id, row.price]));
             const bonusByTrip = new Map(bonusPayments.map(row => [row.orderId ? `CITY:${row.orderId}` : `INTERCITY:${row.intercityRequestId}`, money(row.amount)]));
             const paymentByTrip = new Map(cardPayments.map(row => [`${row.kind}:${row.tripId}`, row]));
-            const trips = [...orders.map(row => ({ ...row, paymentMethod:row.paidWithBonus ? 'BONUSES' : row.paymentMethod, kind: 'CITY' })), ...requests.map(row => ({ ...row,
+            const trips = [...orders.map(row => ({ ...row, paymentMethod: row.paymentMethod === 'CASH_BONUS' ? row.paymentMethod : row.paidWithBonus ? 'BONUSES' : row.paymentMethod, kind: 'CITY' })), ...requests.map(row => ({ ...row,
                 kind: 'INTERCITY', price: acceptedPrices.get(row.selectedOfferId) ?? row.price }))];
             let bonus = money(0), pendingBonus = money(0);
             let gross = money(0), cash = money(0), card = money(0), pendingCard = money(0), refundedCard = money(0);

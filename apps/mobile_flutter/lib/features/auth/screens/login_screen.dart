@@ -1,5 +1,6 @@
 import '../../shared/widgets/legal_documents.dart';
 import '../../../core/services/pwa_support.dart';
+import '../../../core/utils/password_policy.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
@@ -57,14 +58,6 @@ class _LoginScreenState extends State<LoginScreen> {
           return;
         }
       }
-      if (response.data['user']?['identityRequired'] == true) {
-        if (mounted) {
-          context.go(Uri(path: '/identity', queryParameters: {
-            'driver': response.data['user']?['role'] == 'DRIVER' ? '1' : '0'
-          }).toString());
-        }
-        return;
-      }
       await PushNotificationsService.instance.syncTokenIfAuthorized();
       final role = (response.data['user']?['role'] ?? '').toString();
       final route = await AppModeManager.resolveHomeRoute(apiClient,
@@ -96,7 +89,7 @@ class _LoginScreenState extends State<LoginScreen> {
                 content: SingleChildScrollView(
                     child: Column(mainAxisSize: MainAxisSize.min, children: [
                   const Text(
-                      'Для продолжения установите свой пароль: от 12 до 72 символов.'),
+                      'Для продолжения установите свой пароль. Минимум 6 символов.'),
                   TextField(
                       controller: current,
                       obscureText: true,
@@ -131,8 +124,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                     error = 'Введите текущий временный пароль');
                                 return;
                               }
-                              if (next.text.length < 12 ||
-                                  next.text.length > 72 ||
+                              if (!isValidNewPassword(next.text) ||
                                   next.text != confirm.text) {
                                 update(() => error =
                                     'Проверьте длину и совпадение паролей');
@@ -300,7 +292,9 @@ class _LoginScreenState extends State<LoginScreen> {
                                 onPressed: _isLoading ? null : _login,
                               ),
                               const SizedBox(height: 18),
-                              const Text('Продолжая, вы соглашаетесь с условиями документов InterCity.', textAlign: TextAlign.center),
+                              const Text(
+                                  'Продолжая, вы соглашаетесь с условиями документов InterCity.',
+                                  textAlign: TextAlign.center),
                               const LegalDocuments(),
                               const Spacer(flex: 3),
                               if (PwaSupport.isWeb)

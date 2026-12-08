@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'admin_attention_page.dart';
 import '../widgets/finance_dashboard.dart';
 import 'dart:async';
@@ -1364,6 +1365,21 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
     }
   }
 
+  Future<void> _setPaymentMode(String key, bool enabled) async {
+    setState(() => _saving = true);
+    try {
+      await AdminApiClient.instance.post('/admin/settings',
+          data: {'key': key, 'value': enabled.toString()});
+      if (mounted) await _load();
+    } catch (e) {
+      if (mounted) {
+        setState(() => _message = 'Не удалось сохранить настройку: $e');
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return AdminShell(
@@ -1396,6 +1412,28 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
           const DriverRouteTopSettingsCard(),
           const SizedBox(height: 16),
           const _DriverDailyBonusSettingsCard(),
+          const SizedBox(height: 16),
+          _SectionCard(
+            title: 'Оплата и вывод средств',
+            child: Column(children: [
+              for (final mode in const {
+                'onlineCardPaymentsEnabled':
+                    'Онлайн-оплата банковскими картами',
+                'legacyPayoutEnabled': 'Реферальный вывод на карту',
+                'manualKaspiPayoutEnabled': 'Ручной вывод через Kaspi',
+                'driverDailyPromotionEnabled': 'Ежедневная акция для водителей',
+              }.entries)
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(mode.value),
+                  value: _settings.whereType<Map>().any((setting) =>
+                      setting['key'] == mode.key && setting['value'] == 'true'),
+                  onChanged: _loading || _saving
+                      ? null
+                      : (enabled) => _setPaymentMode(mode.key, enabled),
+                ),
+            ]),
+          ),
           const SizedBox(height: 16),
           _SectionCard(
             title: 'Редактор настроек',
@@ -1604,7 +1642,8 @@ class _AdminTopupsPageState extends State<AdminTopupsPage> {
 }
 
 class AdminPayoutsPage extends StatefulWidget {
-  const AdminPayoutsPage({super.key});
+  const AdminPayoutsPage({super.key, this.kaspi = false});
+  final bool kaspi;
 
   @override
   State<AdminPayoutsPage> createState() => _AdminPayoutsPageState();
@@ -1639,7 +1678,8 @@ class _AdminPayoutsPageState extends State<AdminPayoutsPage> {
   Future<void> _load() async {
     setState(() => _loading = true);
     try {
-      final res = await AdminApiClient.instance.get('/admin/payouts');
+      final res = await AdminApiClient.instance
+          .get(widget.kaspi ? '/admin/kaspi-payouts' : '/admin/payouts');
       if (!mounted) return;
       setState(() {
         _payouts = List<dynamic>.from(res.data as List);
@@ -1655,25 +1695,52 @@ class _AdminPayoutsPageState extends State<AdminPayoutsPage> {
     }
   }
 
-  Future<void> _approve(String id) => _runAction('Approve payout', () async {
-        await AdminApiClient.instance.post('/admin/payouts/$id/approve', data: {
-          'reason': 'Approved via admin_web',
-        });
-        await _load();
+  Future<void> _decide(String id, {required bool paid}) async {
+    final label = paid ? 'Выведено' : 'Отменить';
+    if (widget.kaspi) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: Text(paid ? 'Подтвердить перевод?' : 'Отменить заявку?'),
+          content: Text(paid
+              ? 'Отметьте выплату после перевода в Kaspi. Пользователь получит уведомление.'
+              : 'Зарезервированная сумма вернётся на доступный баланс пользователя.'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog, false),
+              child: const Text('Назад'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialog, true),
+              child: Text(label),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted || _busyAction != null) return;
+    }
+    final action = paid ? 'approve' : 'reject';
+    await _runAction(label, () async {
+      await AdminApiClient.instance.post('/admin/payouts/$id/$action', data: {
+        'reason': widget.kaspi
+            ? (paid
+                ? 'Перевод Kaspi выполнен вручную'
+                : 'Ручной вывод Kaspi отменён')
+            : (paid
+                ? 'Выплата одобрена в админке'
+                : 'Выплата отклонена в админке'),
       });
-
-  Future<void> _reject(String id) => _runAction('Reject payout', () async {
-        await AdminApiClient.instance.post('/admin/payouts/$id/reject', data: {
-          'reason': 'Rejected via admin_web',
-        });
-        await _load();
-      });
+      if (mounted) await _load();
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
     return AdminShell(
-      title: 'Выплаты',
-      subtitle: 'Обработка заявок водителей на вывод средств.',
+      title: widget.kaspi ? 'Kaspi выводы' : 'Выплаты',
+      subtitle: widget.kaspi
+          ? 'Ручные переводы с 09:00 до 22:00 по времени Астаны'
+          : 'Обработка заявок на вывод средств.',
       child: ListView(
         children: [
           _StatusBanner(message: _message),
@@ -1687,6 +1754,18 @@ class _AdminPayoutsPageState extends State<AdminPayoutsPage> {
                 : Column(
                     children: _payouts.map((p) {
                       final m = p as Map<String, dynamic>;
+                      final wallet = m['wallet'] as Map?;
+                      final user = wallet?['user'] as Map?;
+                      final status = switch (m['status']) {
+                        'PENDING' => 'Ожидает перевода',
+                        'APPROVED' => 'Выведено',
+                        'REJECTED' => 'Отменено',
+                        _ => '${m['status']}',
+                      };
+                      final recipient = '${m['kaspiPhone'] ?? ''}';
+                      final role =
+                          user?['role'] == 'DRIVER' ? 'Водитель' : 'Пассажир';
+                      final referral = m['source'] == 'REFERRAL';
                       return Padding(
                         padding: const EdgeInsets.only(bottom: 12),
                         child: ListTile(
@@ -1698,7 +1777,30 @@ class _AdminPayoutsPageState extends State<AdminPayoutsPage> {
                           subtitle: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text('ID ${m['id']} • ${m['status']}'),
+                              Text(status),
+                              if (widget.kaspi) ...[
+                                const SizedBox(height: 6),
+                                Text(
+                                    '$role · ${user?['name'] ?? ''} · ${user?['phone'] ?? ''}'),
+                                SelectableText(
+                                    '${m['recipientName']} · $recipient'),
+                                Text(
+                                    'Текущий доступный баланс: ${wallet?['money'] ?? 0} ₸'),
+                                if (referral)
+                                  Text(
+                                      'Доступный реферальный баланс: ${wallet?['referralMoney'] ?? 0} ₸'),
+                                if (m['status'] == 'PENDING')
+                                  Text(
+                                      'В резерве по этой заявке: ${m['amount']} ₸'),
+                                TextButton.icon(
+                                  onPressed: () => Clipboard.setData(
+                                      ClipboardData(text: recipient)),
+                                  icon:
+                                      const Icon(Icons.copy_outlined, size: 16),
+                                  label: const Text('Скопировать номер Kaspi'),
+                                ),
+                              ],
+                              SelectableText('ID ${m['id']}'),
                               const SizedBox(height: 8),
                               Wrap(
                                 spacing: 8,
@@ -1706,16 +1808,21 @@ class _AdminPayoutsPageState extends State<AdminPayoutsPage> {
                                   FilledButton.tonal(
                                     onPressed: _busyAction == null &&
                                             m['status'] == 'PENDING'
-                                        ? () => _approve(m['id'] as String)
+                                        ? () => _decide(m['id'] as String,
+                                            paid: true)
                                         : null,
-                                    child: const Text('Одобрить'),
+                                    child: Text(
+                                        widget.kaspi ? 'Выведено' : 'Одобрить'),
                                   ),
                                   OutlinedButton(
                                     onPressed: _busyAction == null &&
                                             m['status'] == 'PENDING'
-                                        ? () => _reject(m['id'] as String)
+                                        ? () => _decide(m['id'] as String,
+                                            paid: false)
                                         : null,
-                                    child: const Text('Отклонить'),
+                                    child: Text(widget.kaspi
+                                        ? 'Отменить'
+                                        : 'Отклонить'),
                                   ),
                                 ],
                               ),
@@ -2164,23 +2271,14 @@ class AdminShell extends StatelessWidget {
     ('/users', 'Пользователи', Icons.people_alt_outlined),
     ('/drivers', 'Водители', Icons.verified_user_outlined),
     ('/trip-register', 'Заказы и поездки', Icons.route_outlined),
-    (
-      '/identity-history',
-      'История видеопроверок',
-      Icons.video_library_outlined
-    ),
     ('/cities', 'Города', Icons.location_city_outlined),
     ('/tariffs', 'Тарифы', Icons.sell_outlined),
     ('/whatsapp-dialogs', 'Диалоги WhatsApp', Icons.forum_outlined),
     ('/whatsapp', 'Канал WhatsApp', Icons.chat_outlined),
     ('/settings', 'Настройки', Icons.tune_rounded),
     ('/topups', 'Пополнения', Icons.account_balance_wallet_outlined),
+    ('/kaspi-payouts', 'Kaspi выводы', Icons.account_balance_wallet_outlined),
     ('/payouts', 'Выплаты', Icons.payments_outlined),
-    (
-      '/identity-reviews',
-      'Проверка личности',
-      Icons.face_retouching_natural_outlined
-    ),
     ('/notifications', 'Уведомления', Icons.notifications_active_outlined),
     ('/attention', 'Требуют внимания', Icons.notification_important_outlined),
     ('/finance-audit', 'Финансовый аудит', Icons.receipt_long_outlined),

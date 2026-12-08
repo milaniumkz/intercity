@@ -1,9 +1,7 @@
 import 'core/api/review_demo.dart';
 import 'core/utils/driver_entry.dart';
-import 'core/services/identity_session.dart';
 import 'core/services/auth_return.dart';
 import 'features/auth/screens/linked_accounts_page.dart';
-import 'features/auth/screens/face_verification_page.dart';
 import 'core/services/chat_message_notices.dart';
 import 'core/services/sse_service.dart';
 import 'features/referral/screens/referral_account_page.dart';
@@ -51,24 +49,16 @@ GoRouter createRouter({
   String initialLocation = '/startup',
   bool disableAuthRedirect = false,
   ApiClient? orderApiClient,
+  ApiClient? driverVerificationApiClient,
   TileProvider? mapTileProvider,
 }) =>
     GoRouter(
       initialLocation: initialLocation,
-      refreshListenable: IdentitySession.required,
       redirect: (context, state) async {
         if (disableAuthRedirect) return null;
         final tokenStore = SecureApiTokenStore();
         final token = await tokenStore.read(AppConstants.accessTokenKey);
         final hasToken = (token ?? '').isNotEmpty;
-        if (hasToken &&
-            IdentitySession.required.value &&
-            state.uri.path != '/identity' &&
-            !isPublicRoute(state.uri.path)) {
-          return Uri(
-              path: '/identity',
-              queryParameters: {'next': state.uri.toString()}).toString();
-        }
         if (hasToken &&
             (state.uri.path == '/driver/home' ||
                 state.uri.path.startsWith('/driver/home/'))) {
@@ -85,11 +75,7 @@ GoRouter createRouter({
         );
       },
       routes: [
-        GoRoute(
-            path: '/identity',
-            builder: (context, state) => FaceVerificationPage(
-                driver: state.uri.queryParameters['driver'] == '1',
-                next: state.uri.queryParameters['next'] ?? '/startup')),
+        GoRoute(path: '/identity', redirect: (_, __) => '/startup'),
         GoRoute(
             path: '/startup',
             builder: (context, state) => const StartupScreen()),
@@ -241,11 +227,13 @@ GoRouter createRouter({
         ),
         GoRoute(
           path: '/driver/verification',
-          builder: (context, state) => const DriverVerificationPage(),
+          builder: (context, state) =>
+              DriverVerificationPage(apiClient: driverVerificationApiClient),
         ),
         GoRoute(
           path: '/driver/verification/:stage',
           builder: (context, state) => DriverVerificationPage(
+            apiClient: driverVerificationApiClient,
             routeStage: state.pathParameters['stage'],
           ),
         ),

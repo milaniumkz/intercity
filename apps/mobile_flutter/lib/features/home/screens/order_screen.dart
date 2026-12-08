@@ -499,6 +499,8 @@ class _OrderScreenState extends State<OrderScreen> {
   int _orderStep = 0; // 0 mode, 1 route, 2 options, 3 confirm
   String _paymentMethod = paymentMethodCash;
   bool _savedCardReady = false;
+  bool _showOnlineCards = true;
+  Map<dynamic, dynamic>? _passengerBalances;
   String? _savedCardLast4;
   String _vehicleClass = vehicleClassEconomy;
   bool _intercityWholeCabin = false;
@@ -720,6 +722,7 @@ class _OrderScreenState extends State<OrderScreen> {
     _loadCityOptions();
     _loadPassengerRuntimeSettings();
     unawaited(_loadSavedCardAvailability());
+    unawaited(_loadPassengerPaymentBalances());
     unawaited(_loadVtbAvailability());
     _draftReady = _restoreBoardDraft();
     _locationPermission = locationPermissionGrantedEvents().listen((_) async {
@@ -791,6 +794,30 @@ class _OrderScreenState extends State<OrderScreen> {
     });
   }
 
+  Future<void> _loadPassengerPaymentBalances() async {
+    try {
+      final response = await _api.get('/wallet');
+      final data = response.data;
+      if (!mounted || data is! Map) return;
+      final balances = data['balances'];
+      if (balances is Map) setState(() => _passengerBalances = balances);
+    } catch (_) {}
+  }
+
+  num? get _passengerBonusBalance =>
+      (_passengerBalances?[_rideCurrency] as Map?)?['bonus'] as num?;
+
+  bool get _canPayWithBonus => _passengerBonusBalance == null ||
+      _passengerBonusBalance! > 0;
+
+  bool get _canPayFullBonus {
+    final bonus = _passengerBonusBalance;
+    final fare = _requestType() == requestTypeCityAuction
+        ? _passengerAuctionPrice
+        : _boardPrice;
+    return _canPayWithBonus && (bonus == null || fare == null || bonus >= fare);
+  }
+
   Future<void> _loadSavedCardAvailability() async {
     try {
       final response = await _api.get('/payments/cards');
@@ -800,6 +827,12 @@ class _OrderScreenState extends State<OrderScreen> {
           .whereType<Map>()
           .where((c) => c['isDefault'] == true);
       setState(() {
+        _showOnlineCards = data['onlineCardPaymentsEnabled'] != false;
+        if (!_showOnlineCards && _paymentMethod == paymentMethodCard) {
+          _paymentMethod = paymentMethodCash;
+          _boardPrice = null;
+          _boardRequestId++;
+        }
         _savedCardReady = data['configured'] == true && cards.isNotEmpty;
         _savedCardLast4 = cards.isEmpty ? null : '${cards.first['last4']}';
       });
@@ -3307,6 +3340,9 @@ class _OrderScreenState extends State<OrderScreen> {
         unawaited(_saveBoardDraft());
         _scheduleAutoBoard();
       },
+      showOnlineCards: _showOnlineCards,
+      allowBonus: _canPayWithBonus,
+      allowFullBonus: _canPayFullBonus,
       cardAvailable: _savedCardReady || (_rideCurrency == 'RUB' && _vtbTripAvailable),
       currency: _rideCurrency,
       price: _cityModeIndex == 1
@@ -3338,7 +3374,7 @@ class _OrderScreenState extends State<OrderScreen> {
       commentExpanded: _cityCommentExpanded,
       onCommentToggle: () =>
           setState(() => _cityCommentExpanded = !_cityCommentExpanded),
-      cardPanel: _cityCardsExpanded
+      cardPanel: _showOnlineCards && _cityCardsExpanded
           ? SavedPaymentCards(
               apiClient: _api,
               onReadyChanged: (ready, last4) {
@@ -4019,7 +4055,7 @@ class _OrderScreenState extends State<OrderScreen> {
                   onTap: () => _selectPaymentAndContinue(paymentMethodCash),
                 ),
                 const SizedBox(height: 14),
-                if (_rideCurrency == 'KZT') ...[
+                if (_showOnlineCards && _rideCurrency == 'KZT') ...[
                   SavedPaymentCards(
                       apiClient: _api,
                       onReadyChanged: (ready, last4) {
@@ -4042,7 +4078,7 @@ class _OrderScreenState extends State<OrderScreen> {
                           _selectPaymentAndContinue(paymentMethodCard)),
                   const SizedBox(height: 12),
                 ],
-                if (_rideCurrency == 'RUB') ...[
+                if (_showOnlineCards && _rideCurrency == 'RUB') ...[
                   _boardPaymentRow(
                     title: 'Банковская карта · ВТБ',
                     subtitle: 'Тестовая оплата · 1 ₽ = 7 ₸',
@@ -4053,22 +4089,21 @@ class _OrderScreenState extends State<OrderScreen> {
                   ),
                   const SizedBox(height: 12),
                 ],
-                _boardPaymentRow(
-                  title: 'Перевод водителю',
-                  subtitle: 'По реквизитам водителя',
-                  icon: Icons.credit_card_rounded,
-                  selected: _paymentMethod == paymentMethodCardTransfer,
-                  onTap: () =>
-                      _selectPaymentAndContinue(paymentMethodCardTransfer),
-                ),
-                const SizedBox(height: 14),
-                _boardPaymentRow(
-                  title: 'Бонусами',
-                  subtitle: 'До 100% стоимости поездки ($_currencySymbol)',
-                  icon: Icons.stars_rounded,
-                  selected: _paymentMethod == paymentMethodBonus,
-                  onTap: () => _selectPaymentAndContinue(paymentMethodBonus),
-                ),
+                for (final method in [
+                  if (_rideCurrency == 'KZT') ...[paymentMethodKaspi, paymentMethodHalyk]
+                  else paymentMethodCardTransfer,
+                  if (_canPayFullBonus) paymentMethodBonus,
+                  if (_canPayWithBonus) paymentMethodCashBonus,
+                ]) ...[
+                  _boardPaymentRow(
+                    title: paymentMethodLabel(method),
+                    subtitle: _paymentMethodSubtitle(method),
+                    icon: _paymentMethodIcon(method),
+                    selected: _paymentMethod == method,
+                    onTap: () => _selectPaymentAndContinue(method),
+                  ),
+                  const SizedBox(height: 12),
+                ],
                 const SizedBox(height: 24),
                 Text(_displayPrice,
                     style: theme.textTheme.headlineSmall
@@ -10726,6 +10761,8 @@ class _OrderScreenState extends State<OrderScreen> {
   }
 
   Future<void> _showPaymentMethodSheet() async {
+    await Future.wait([_loadSavedCardAvailability(), _loadPassengerPaymentBalances()]);
+    if (!mounted) return;
     final methods = paymentMethodsForRequestType(_requestType())
         .where(_paymentMethodEnabled)
         .toList();
@@ -10860,9 +10897,13 @@ class _OrderScreenState extends State<OrderScreen> {
 
   bool _paymentMethodEnabled(String method) =>
       paymentMethodsForRequestType(_requestType()).contains(method) &&
+      (method != paymentMethodBonus || _canPayFullBonus) &&
+      (method != paymentMethodCashBonus || _canPayWithBonus) &&
+      (method != paymentMethodCardTransfer || _rideCurrency != 'KZT') &&
+      ((method != paymentMethodKaspi && method != paymentMethodHalyk) || _rideCurrency == 'KZT') &&
       (method != paymentMethodCard ||
-          ((_rideCurrency == 'KZT' && _savedCardReady) ||
-              (_rideCurrency == 'RUB' && _vtbTripAvailable)));
+          (_showOnlineCards && ((_rideCurrency == 'KZT' && _savedCardReady) ||
+              (_rideCurrency == 'RUB' && _vtbTripAvailable))));
 
   String _nextPaymentMethod(String current) {
     final methods = paymentMethodsForRequestType(_requestType())
@@ -10876,7 +10917,10 @@ class _OrderScreenState extends State<OrderScreen> {
     switch (method) {
       case paymentMethodCard:
       case paymentMethodCardTransfer:
+      case paymentMethodKaspi:
+      case paymentMethodHalyk:
         return Icons.credit_card_rounded;
+      case paymentMethodCashBonus:
       case paymentMethodBonus:
         return Icons.stars_rounded;
       case paymentMethodCash:
@@ -10890,8 +10934,14 @@ class _OrderScreenState extends State<OrderScreen> {
       case paymentMethodCard:
         if (_rideCurrency == 'RUB') return 'ВТБ · тестовый режим · реальная поездка не оплачивается';
         return 'Списание при начале поездки · •••• ${_savedCardLast4 ?? ''}';
+      case paymentMethodKaspi:
+        return 'Перевод по номеру или оплата по ссылке Kaspi Pay';
+      case paymentMethodHalyk:
+        return 'Перевод водителю по номеру телефона';
       case paymentMethodCardTransfer:
         return 'Перевод водителю по реквизитам';
+      case paymentMethodCashBonus:
+        return 'Доступные бонусы спишутся, остаток оплатите наличными';
       case paymentMethodBonus:
         return 'Оплата бонусами до 100% стоимости поездки';
       case paymentMethodCash:

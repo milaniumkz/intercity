@@ -3,7 +3,6 @@ import 'features/admin/screens/whatsapp_page.dart';
 import 'features/admin/screens/admin_attention_page.dart';
 import 'features/admin/screens/admin_identity_history_page.dart';
 import 'features/admin/screens/admin_people_page.dart';
-import 'features/admin/screens/admin_identity_reviews_page.dart';
 import 'features/admin/screens/admin_tax_registry_page.dart';
 import 'features/admin/screens/admin_trip_reviews_page.dart';
 import 'features/admin/screens/admin_rating_reviews_page.dart';
@@ -137,9 +136,10 @@ class _IntercityAdminAppState extends State<IntercityAdminApp> {
         '/whatsapp': (context) => const WhatsappPage(),
         '/settings': (context) => const AdminSettingsPage(),
         '/topups': (context) => const AdminTopupsPage(),
+        '/kaspi-payouts': (context) => const AdminPayoutsPage(kaspi: true),
         '/payouts': (context) => const AdminPayoutsPage(),
         '/identity-history': (context) => const AdminIdentityHistoryPage(),
-        '/identity-reviews': (context) => const _IdentityReviewAccess(),
+        '/identity-reviews': (context) => const AdminPeoplePage(drivers: true),
         '/notifications': (context) => const AdminNotificationsPage(),
         '/attention': (_) => const AdminAttentionPage(),
         '/finance-audit': (context) => const AdminFinanceAuditPage(),
@@ -151,35 +151,4 @@ class _IntercityAdminAppState extends State<IntercityAdminApp> {
       },
     );
   }
-}
-
-class _IdentityReviewAccess extends StatefulWidget {
-  const _IdentityReviewAccess();
-  @override
-  State<_IdentityReviewAccess> createState() => _IdentityReviewAccessState();
-}
-
-class _IdentityReviewAccessState extends State<_IdentityReviewAccess> {
-  late final Future<bool> _authorized = _check();
-  Future<bool> _check() async {
-    final api = AdminApiClient.instance;
-    if (api is AdminApiClient && !await api.hasSavedSession()) return false;
-    try {
-      final response = await api.get('/auth/me');
-      return response.data is Map && response.data['role'] == 'ADMIN';
-    } catch (_) {
-      return false;
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) => FutureBuilder<bool>(
-        future: _authorized,
-        builder: (context, snapshot) => snapshot.connectionState !=
-                ConnectionState.done
-            ? const Scaffold(body: Center(child: CircularProgressIndicator()))
-            : snapshot.data == true
-                ? const AdminIdentityReviewsPage()
-                : const AdminLoginPage(reviewAfterLogin: true),
-      );
 }

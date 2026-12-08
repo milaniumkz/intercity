@@ -305,6 +305,35 @@ void main() {
     await events.close();
   });
 
+  testWidgets('the auction button opens still available city orders',
+      (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    tester.view.physicalSize = const Size(360, 740);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final api = _AuctionBoardApi();
+    await tester.pumpWidget(MaterialApp(
+        home: DriverHomePage(
+            apiClient: api, mapTileProvider: MemoryTileProvider())));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+
+    await tester.tap(find.byKey(const ValueKey('driver-auction-board-button')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Сатпаева → Абая'), findsOneWidget);
+    await tester.tap(find.text('Сатпаева → Абая'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Принять цену пассажира'), findsOneWidget);
+    await tester.tap(find.text('Принять цену пассажира'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(api.price, 700);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   for (final size in [const Size(360, 740), const Size(320, 568)]) {
     testWidgets(
         'full screen driver map and anchored metrics remain usable at $size',
@@ -364,6 +393,42 @@ void main() {
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
+    });
+  }
+}
+
+class _AuctionBoardApi extends _HomeApi {
+  num? price;
+
+  @override
+  Future<Response<dynamic>> get(String path,
+      {Map<String, dynamic>? queryParameters, Options? options}) async {
+    if (path == '/driver/orders/auction') {
+      return Response(requestOptions: RequestOptions(path: path), data: [
+        {
+          'id': 'still-open',
+          'requestType': 'CITY_AUCTION',
+          'fromAddress': 'Сатпаева',
+          'toAddress': 'Абая',
+          'price': 700,
+          'currency': 'KZT',
+        }
+      ]);
+    }
+    return super.get(path, queryParameters: queryParameters, options: options);
+  }
+
+  @override
+  Future<Response<dynamic>> post(String path,
+      {dynamic data,
+      Map<String, dynamic>? queryParameters,
+      Options? options}) async {
+    expect(path, '/orders/still-open/offers');
+    price = data['price'] as num;
+    return Response(requestOptions: RequestOptions(path: path), data: {
+      'id': 'offer',
+      'expiresAt':
+          DateTime.now().add(const Duration(minutes: 1)).toIso8601String(),
     });
   }
 }

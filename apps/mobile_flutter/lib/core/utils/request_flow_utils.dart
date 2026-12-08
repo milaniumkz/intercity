@@ -12,6 +12,9 @@ const String paymentMethodCard = 'CARD';
 const String paymentMethodCash = 'CASH';
 const String paymentMethodCardTransfer = 'CARD_TRANSFER';
 const String paymentMethodBonus = 'BONUS';
+const String paymentMethodCashBonus = 'CASH_BONUS';
+const String paymentMethodKaspi = 'KASPI_TRANSFER';
+const String paymentMethodHalyk = 'HALYK_TRANSFER';
 
 const String vehicleClassEconomy = 'ECONOMY';
 const String vehicleClassOptimal = 'OPTIMAL';
@@ -27,7 +30,10 @@ List<String> paymentMethodsForRequestType(String requestType) {
         paymentMethodCash,
         paymentMethodCard,
         paymentMethodCardTransfer,
+        paymentMethodKaspi,
+        paymentMethodHalyk,
         paymentMethodBonus,
+        paymentMethodCashBonus,
       ];
     case requestTypeDeliveryCity:
     case requestTypeDeliveryIntercity:
@@ -36,12 +42,16 @@ List<String> paymentMethodsForRequestType(String requestType) {
         paymentMethodCash,
         paymentMethodCard,
         paymentMethodCardTransfer,
+        paymentMethodKaspi,
+        paymentMethodHalyk,
       ];
     default:
       return const [
         paymentMethodCash,
         paymentMethodCard,
         paymentMethodCardTransfer,
+        paymentMethodKaspi,
+        paymentMethodHalyk,
       ];
   }
 }
@@ -106,12 +116,32 @@ String paymentMethodLabel(String? paymentMethod) {
           'банковской картой', 'банк картасымен');
     case paymentMethodCardTransfer:
       return LocalizationService.translate('переводом', 'аударыммен');
+    case paymentMethodKaspi:
+      return 'Перевод на Kaspi';
+    case paymentMethodHalyk:
+      return 'Перевод на Halyk';
+    case paymentMethodCashBonus:
+      return 'Бонусы + наличные';
+    case 'BONUSES':
     case paymentMethodBonus:
       return LocalizationService.translate('бонусами', 'бонустармен');
     case paymentMethodCash:
     default:
       return LocalizationService.translate('наличными', 'қолма-қол');
   }
+}
+
+String ridePaymentSummary(Map<dynamic, dynamic>? ride) {
+  final method = ride?['paymentMethod']?.toString();
+  if (method != paymentMethodCashBonus || ride?['bonusUsedAmount'] is! num) {
+    return paymentMethodLabel(method);
+  }
+  final bonus = ride!['bonusUsedAmount'] as num;
+  final price = (ride['paymentFare'] as num?) ?? (ride['price'] as num?) ?? 0;
+  final cash = (price - bonus).clamp(0, price);
+  final currency = ride['currency'] == 'RUB' ? '₽' : '₸';
+  String money(num amount) => amount.toStringAsFixed(amount % 1 == 0 ? 0 : 2);
+  return 'Бонусами ${money(bonus)} $currency · Наличными ${money(cash)} $currency';
 }
 
 String vehicleClassLabel(String? vehicleClass) {

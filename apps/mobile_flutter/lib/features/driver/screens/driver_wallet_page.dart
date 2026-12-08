@@ -105,8 +105,6 @@ class _DriverWalletPageState extends State<DriverWalletPage>
   String _currency = 'KZT';
   String get _currencySymbol => _currency == 'RUB' ? '₽' : '₸';
   final _topupCtrl = TextEditingController();
-  final _payoutCtrl = TextEditingController(text: '1000');
-  final _cardCtrl = TextEditingController();
   String _message = '';
   Map<String, dynamic>? _vtbPayment;
   bool _checkingVtb = false;
@@ -154,8 +152,6 @@ class _DriverWalletPageState extends State<DriverWalletPage>
     WidgetsBinding.instance.removeObserver(this);
     _topupPoll?.cancel();
     _topupCtrl.dispose();
-    _payoutCtrl.dispose();
-    _cardCtrl.dispose();
     super.dispose();
   }
 
@@ -283,12 +279,16 @@ class _DriverWalletPageState extends State<DriverWalletPage>
         false;
   }
 
+  Map? get _paymentModes => _wallet?['paymentModes'] as Map?;
+  bool get _onlineCards => _paymentModes?['onlineCardPaymentsEnabled'] != false;
+  bool get _canTopup => _onlineCards || _currency == 'KZT';
+
   Future<String?> _chooseTopupProvider() => showDialog<String>(
       context: context,
       builder: (ctx) => SimpleDialog(
             title: const Text('Способ пополнения'),
             children: [
-              SimpleDialogOption(
+              if (_onlineCards) SimpleDialogOption(
                   onPressed: () => Navigator.pop(ctx, 'KASSA24'),
                   child: const ListTile(
                       leading: Icon(Icons.credit_card),
@@ -317,13 +317,35 @@ class _DriverWalletPageState extends State<DriverWalletPage>
         webOnlyWindowName: '_self');
   }
 
+  Future<void> _showTopupNotice(String message, {String title = 'Пополнение'}) {
+    return showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialog) => AlertDialog(
+        icon: const Icon(Icons.info_outline_rounded),
+        title: Text(title),
+        content: SingleChildScrollView(child: Text(message)),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.pop(dialog),
+            child: const Text('Понятно'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _showKaspiTopup() async {
     final res = await _api.get('/wallet/kaspi/instructions');
     if (!mounted) return;
     final data = Map<String, dynamic>.from(res.data as Map);
     if (data['available'] != true) {
-      setState(
-          () => _message = (data['message'] ?? 'Kaspi недоступен').toString());
+      await _showTopupNotice(
+        (data['message'] ?? 'Kaspi недоступен').toString(),
+        title: data['fioRequired'] == true
+            ? 'Укажите полное ФИО'
+            : 'Пополнение через Kaspi',
+      );
       return;
     }
     final account = (data['account'] ?? '').toString();
@@ -334,7 +356,9 @@ class _DriverWalletPageState extends State<DriverWalletPage>
         if (opened) {
           await _load();
         } else {
-          setState(() => _message = 'Не удалось открыть Kaspi. Попробуйте ещё раз.');
+          await _showTopupNotice(
+              'Не удалось открыть Kaspi. Попробуйте ещё раз.',
+              title: 'Пополнение через Kaspi');
         }
       }
       return;
@@ -382,11 +406,10 @@ class _DriverWalletPageState extends State<DriverWalletPage>
   }
 
   Future<void> _topup() async {
-    if (_topupBusy) return;
+    if (_topupBusy || !_canTopup) return;
     setState(() => _topupBusy = true);
     try {
-      if (_wallet?['countryCode'] == 'RU') {
-        setState(() => _currency = 'RUB');
+      if (_wallet?['countryCode'] == 'RU' && _currency == 'RUB') {
         final info = await VtbSandboxCheckout.instructions(_api);
         if (!mounted) return;
         if (info['available'] != true) throw Exception((info['message'] ?? 'ВТБ в рублях пока недоступен').toString());
@@ -436,7 +459,7 @@ class _DriverWalletPageState extends State<DriverWalletPage>
       await _load();
       if (mounted) _beginTopupCheck(id, manual: data['provider'] == 'MANUAL');
     } catch (e) {
-      if (mounted) setState(() => _message = errorMessageRu(e));
+      if (mounted) await _showTopupNotice(errorMessageRu(e));
     } finally {
       if (mounted) setState(() => _topupBusy = false);
     }
@@ -544,271 +567,6 @@ class _DriverWalletPageState extends State<DriverWalletPage>
     } finally {
       if (mounted) setState(() => _checkingTopup = false);
     }
-  }
-
-  Future<bool> _openPaymentUrl(String value) async {
-    final opened = await showPaymentModal(context, value);
-    if (!opened && mounted) {
-      setState(
-        () => _message =
-            'Не удалось открыть оплату автоматически. Скопируйте ссылку и откройте её в браузере.',
-      );
-    }
-    return opened;
-  }
-
-  Future<void> _payout() async {
-    try {
-      final amount =
-          double.tryParse(_payoutCtrl.text.replaceAll(',', '.')) ?? 0;
-      if (amount <= 0) {
-        if (!mounted) return;
-        await _showWalletInfoDialog(
-          title: 'Вывод средств',
-          message: 'Введите сумму вывода больше нуля.',
-          copyValue: null,
-        );
-        return;
-      }
-      final res = await (widget.apiClient ?? ApiClient())
-          .post('/wallet/payout-request', data: {
-        'amount': amount,
-        'currency': _currency,
-        'cardNumber': _cardCtrl.text.trim(),
-      });
-      final data = res.data is Map
-          ? Map<String, dynamic>.from(res.data as Map)
-          : <String, dynamic>{};
-      final withdrawId = (data['withdrawId'] ?? '').toString();
-      final remoteMessage = (data['message'] ?? '').toString();
-      if (!mounted) return;
-      setState(() => _message = '');
-      if (mounted) {
-        await _showWalletInfoDialog(
-          title: 'Вывод средств',
-          message: remoteMessage.isNotEmpty
-              ? remoteMessage
-              : 'Заявка на вывод создана и отправлена на обработку.',
-          copyValue: withdrawId.isEmpty ? null : withdrawId,
-          copyLabel: 'Скопировать ID',
-        );
-      }
-      await _load();
-    } catch (e) {
-      final message = errorMessageRu(e);
-      if (!mounted) return;
-      setState(() => _message = '');
-      await _showWalletInfoDialog(
-        title: 'Вывод средств',
-        message: message,
-        copyValue: null,
-      );
-    }
-  }
-
-  Future<void> _showWalletInfoDialog({
-    required String title,
-    required String message,
-    String? copyValue,
-    String copyLabel = 'Скопировать',
-  }) {
-    return showDialog<void>(
-      context: context,
-      builder: (context) => Dialog(
-        backgroundColor: Colors.transparent,
-        insetPadding: const EdgeInsets.all(20),
-        child: Container(
-          constraints: const BoxConstraints(maxWidth: 430),
-          decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.surface,
-            borderRadius: BorderRadius.circular(28),
-            border: Border.all(
-              color: AppTheme.secondaryColor.withValues(alpha: 0.16),
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.22),
-                blurRadius: 28,
-                offset: const Offset(0, 14),
-              ),
-            ],
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Container(
-                padding: const EdgeInsets.all(18),
-                decoration: const BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [Color(0xFF1B0D33), Color(0xFF0B0817)],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                  ),
-                  borderRadius: BorderRadius.vertical(
-                    top: Radius.circular(28),
-                  ),
-                ),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 54,
-                      height: 54,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        gradient: const LinearGradient(
-                          colors: [
-                            AppTheme.secondaryColor,
-                            AppTheme.primaryColor,
-                          ],
-                        ),
-                        boxShadow: [
-                          BoxShadow(
-                            color:
-                                AppTheme.primaryColor.withValues(alpha: 0.28),
-                            blurRadius: 18,
-                            offset: const Offset(0, 8),
-                          ),
-                        ],
-                      ),
-                      child: const Icon(
-                        Icons.account_balance_wallet_rounded,
-                        color: Colors.white,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        title,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w900,
-                          fontSize: 20,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: AppTheme.primaryColor.withValues(alpha: 0.08),
-                        borderRadius: BorderRadius.circular(18),
-                        border: Border.all(
-                          color: AppTheme.primaryColor.withValues(alpha: 0.14),
-                        ),
-                      ),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Icon(
-                            Icons.info_outline_rounded,
-                            color: AppTheme.primaryColor,
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              message,
-                              style: TextStyle(
-                                color: Theme.of(context)
-                                    .colorScheme
-                                    .onSurfaceVariant,
-                                fontWeight: FontWeight.w700,
-                                height: 1.3,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    if ((copyValue ?? '').isNotEmpty) ...[
-                      const SizedBox(height: 12),
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: Theme.of(context)
-                              .colorScheme
-                              .surfaceContainerHighest
-                              .withValues(alpha: 0.55),
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(
-                            color:
-                                AppTheme.secondaryColor.withValues(alpha: 0.12),
-                          ),
-                        ),
-                        child: SelectableText(
-                          copyValue!,
-                          style: const TextStyle(
-                            fontWeight: FontWeight.w800,
-                            height: 1.25,
-                          ),
-                        ),
-                      ),
-                    ],
-                    const SizedBox(height: 16),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: (copyValue ?? '').startsWith('http')
-                              ? ICPremiumTextButton(
-                                  label: 'Открыть оплату',
-                                  icon: Icons.open_in_new_rounded,
-                                  onPressed: () => _openPaymentUrl(copyValue!),
-                                )
-                              : ICPremiumTextButton(
-                                  label: copyLabel,
-                                  icon: Icons.copy_rounded,
-                                  onPressed: (copyValue ?? '').isEmpty
-                                      ? null
-                                      : () async {
-                                          await Clipboard.setData(
-                                            ClipboardData(text: copyValue!),
-                                          );
-                                          if (context.mounted) {
-                                            Navigator.pop(context);
-                                          }
-                                        },
-                                ),
-                        ),
-                        if ((copyValue ?? '').startsWith('http')) ...[
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: ICPremiumTextButton(
-                              label: copyLabel,
-                              icon: Icons.copy_rounded,
-                              onPressed: () async {
-                                await Clipboard.setData(
-                                  ClipboardData(text: copyValue!),
-                                );
-                              },
-                            ),
-                          ),
-                        ],
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: ICGradientButton(
-                            label: 'Закрыть',
-                            onPressed: () => Navigator.pop(context),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
   }
 
   Widget _card({required Widget child}) {
@@ -1000,50 +758,6 @@ class _DriverWalletPageState extends State<DriverWalletPage>
               onPressed: () => context.go('/driver/trip-create'),
               icon: const Icon(Icons.rocket_launch_rounded),
               label: const Text('Поднять заявку в топ за бонусы'),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _driverPayoutCard({bool compact = false}) {
-    return _card(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _sectionTitle(
-            icon: Icons.outbox_rounded,
-            title: 'Вывод средств',
-            subtitle:
-                'Доступно: ${_moneyText(_wallet?["withdrawable"])} $_currencySymbol. Бонусы не выводятся.',
-          ),
-          SizedBox(height: compact ? 10 : 12),
-          TextField(
-            controller: _payoutCtrl,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: _inputDecoration(
-              label: 'Сумма вывода',
-              icon: Icons.payments_outlined,
-            ),
-          ),
-          SizedBox(height: compact ? 8 : 10),
-          TextField(
-            controller: _cardCtrl,
-            keyboardType: TextInputType.number,
-            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-            decoration: _inputDecoration(
-              label: 'Номер карты для вывода',
-              icon: Icons.credit_card_rounded,
-            ),
-          ),
-          const SizedBox(height: 8),
-          SizedBox(
-            width: double.infinity,
-            child: ICGradientButton(
-              label: 'Создать заявку на вывод',
-              icon: Icons.outbox_rounded,
-              onPressed: _payout,
             ),
           ),
         ],
@@ -1312,63 +1026,13 @@ class _DriverWalletPageState extends State<DriverWalletPage>
                     const SizedBox(height: 8),
                     ICGradientButton(
                       label: 'Пополнить',
-                      onPressed: _topupBusy ? null : _topup,
+                      onPressed: _topupBusy || !_canTopup ? null : _topup,
                       icon: Icons.add_rounded,
                     ),
                   ],
                 ),
               ),
               const SizedBox(height: 12),
-              _card(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _sectionTitle(
-                      icon: Icons.outbox_rounded,
-                      title: 'Вывод средств',
-                      subtitle:
-                          'Доступно: ${_moneyText(_wallet?["withdrawable"])} $_currencySymbol. Бонусы не выводятся.',
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: _payoutCtrl,
-                      keyboardType:
-                          const TextInputType.numberWithOptions(decimal: true),
-                      decoration: _inputDecoration(
-                        label: 'Сумма вывода',
-                        icon: Icons.payments_outlined,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    TextField(
-                      controller: _cardCtrl,
-                      keyboardType: TextInputType.number,
-                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                      decoration: _inputDecoration(
-                        label: 'Номер карты для вывода',
-                        icon: Icons.credit_card_rounded,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      'После отправки заявка появится в админке и будет обработана онлайн или вручную.',
-                      style: TextStyle(
-                        color: theme.colorScheme.onSurfaceVariant,
-                        fontSize: 12,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    SizedBox(
-                      width: double.infinity,
-                      child: ICGradientButton(
-                        label: 'Создать заявку на вывод',
-                        icon: Icons.outbox_rounded,
-                        onPressed: _payout,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
               const SizedBox(height: 10),
               if (_message.isNotEmpty) ICPremiumInfoBanner(text: _message),
             ],
@@ -1491,7 +1155,7 @@ class _DriverWalletPageState extends State<DriverWalletPage>
                       width: 132,
                       child: ICGradientButton(
                         label: 'Пополнить',
-                        onPressed: _topupBusy ? null : _topup,
+                        onPressed: _topupBusy || !_canTopup ? null : _topup,
                       ),
                     ),
                   ],
@@ -1506,7 +1170,7 @@ class _DriverWalletPageState extends State<DriverWalletPage>
                   const SizedBox(width: 8),
                   Expanded(
                       child: _boardStatCard(
-                          'К выплате', '$payout $_currencySymbol')),
+                          'Доступно для комиссий', '$payout $_currencySymbol')),
                   const SizedBox(width: 8),
                   Expanded(
                       child: _boardStatCard('Всего заработано',
@@ -1516,7 +1180,6 @@ class _DriverWalletPageState extends State<DriverWalletPage>
               const SizedBox(height: 10),
               _driverBonusCard(),
               const SizedBox(height: 10),
-              _driverPayoutCard(compact: true),
               if (_loading) ...[
                 const SizedBox(height: 10),
                 ClipRRect(
@@ -1775,8 +1438,8 @@ class _DriverWalletPageState extends State<DriverWalletPage>
         _boardOperationCard(
           icon: Icons.payments_rounded,
           iconColor: const Color(0xFF26B36A),
-          title: 'Доступно к выплате',
-          subtitle: 'Можно вывести на карту',
+          title: 'Доступно для комиссий',
+          subtitle: 'Собственные средства для комиссий',
           amount: '$payout $_currencySymbol',
           amountColor: const Color(0xFF26B36A),
           time: 'сейчас',

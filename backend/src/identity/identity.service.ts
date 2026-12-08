@@ -53,7 +53,7 @@ export class IdentityService implements OnModuleInit,OnModuleDestroy {
  async driverDocumentsRequired(userId:string,db:any=this.prisma){
   if((await db.appSettings.findUnique({where:{key:'identityVerificationEnabled'}}))?.value!=='true')return false;
   const [bio,driver]=await Promise.all([db.biometricProfile.findUnique({where:{userId},select:{status:true,driverConsent:true,driverDocumentHash:true,vehicleDocumentHash:true,vehicleData:true}}),db.driverProfile.findUnique({where:{userId}})]);
-  if(!driver)return false;
+  if(!driver || (driver.manuallyApprovedAt && driver.status === 'ACTIVE'))return false;
   if(!bio||bio.status!=='VERIFIED'||!bio.driverConsent||!bio.driverDocumentHash||!bio.vehicleDocumentHash||!bio.vehicleData)return true;
   const checksum=async(url:string|null)=>{
    const id=/^\/api\/driver\/docs\/files\/([a-f0-9]{32})$/.exec(url||'')?.[1];

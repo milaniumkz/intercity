@@ -21,6 +21,7 @@ void main() {
       initialLocation: route,
       disableAuthRedirect: true,
       orderApiClient: _NoActiveOrderApi(),
+      driverVerificationApiClient: _VerificationApi(route.contains('/docs')),
       mapTileProvider: MemoryTileProvider(),
     );
     await tester.pumpWidget(
@@ -128,7 +129,7 @@ void main() {
     ('/wallet', 'Бонусы'),
     ('/orders-history', 'Мои поездки'),
     ('/orders-history/seed', 'Мои поездки'),
-    ('/driver/verification/personal', 'Личные данные'),
+    ('/driver/verification/personal', 'Информация'),
     ('/driver/verification/car', 'Информация'),
     ('/driver/verification/docs', 'Документы'),
     ('/driver/home/driver_home', 'Показатели водителя'),
@@ -548,7 +549,8 @@ void main() {
     expect(find.textContaining('1 бонус = 1 ₸'), findsOneWidget);
     await tester.drag(find.byType(Scrollable).first, const Offset(0, -360));
     await tester.pump();
-    expect(find.text('Создать заявку на вывод'), findsWidgets);
+    expect(find.text('Вывести на карту'), findsNothing);
+    expect(find.text('Вывести через Kaspi'), findsNothing);
     expect(find.textContaining('Выплаты'), findsNothing);
     expect(find.textContaining('Выплата'), findsNothing);
 
@@ -564,7 +566,7 @@ void main() {
       tester,
       startRoute: '/driver/wallet',
       tapText: 'Статистика',
-      expectedText: 'Доступно к выплате',
+      expectedText: 'Доступно для комиссий',
     );
   });
 
@@ -719,6 +721,27 @@ class _NoActiveOrderApi extends ApiClient {
     if (path == '/app/runtime-settings') {
       data = {'passengerMapHomeEnabled': false};
     }
+    return Response(requestOptions: RequestOptions(path: path), data: data);
+  }
+}
+
+class _VerificationApi extends ApiClient {
+  _VerificationApi(this.hasVehicle);
+  final bool hasVehicle;
+
+  @override
+  Future<Response<dynamic>> get(String path,
+      {Map<String, dynamic>? queryParameters, Options? options}) async {
+    final data = switch (path) {
+      '/driver/profile' when hasVehicle => {
+          'id': 'preview-driver',
+          'status': 'PENDING',
+          'carModel': 'Toyota Camry',
+          'carNumber': '123ABC02',
+        },
+      '/tax/me' => {'driverTaxIntegrationPaused': true},
+      _ => null,
+    };
     return Response(requestOptions: RequestOptions(path: path), data: data);
   }
 }

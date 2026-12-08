@@ -16,12 +16,13 @@ on:
           - restart
           - redeploy-current
           - rollback
+          - reset-customers
       target:
-        description: Service for logs or release commit for rollback
+        description: Service for logs or full deployed commit SHA for rollback and customer reset
         required: false
 
 concurrency:
-  group: intercity-production-vps-ops
+  group: intercity-production-vps
   cancel-in-progress: false
 
 jobs:
@@ -72,8 +73,15 @@ jobs:
           ACTION: ${{ inputs.action }}
           TARGET: ${{ inputs.target }}
         run: |
+          if [[ "$ACTION" == "reset-customers" && ! "$TARGET" =~ ^[0-9a-f]{40}$ ]]; then
+            echo 'Expected full deployed commit SHA' >&2
+            exit 1
+          fi
           scp scripts/vps_ops.sh "$VPS_USER@$VPS_HOST:/tmp/vps_ops.sh"
           if [[ "$ACTION" == "seed-city-tariffs" ]]; then
             scp backend/scripts/seed-all-city-tariffs.cjs "$VPS_USER@$VPS_HOST:/tmp/seed-all-city-tariffs.cjs"
+          fi
+          if [[ "$ACTION" == "reset-customers" ]]; then
+            scp scripts/reset_production_customers.sql "$VPS_USER@$VPS_HOST:/tmp/intercity-reset-customers-$TARGET.sql"
           fi
           ssh "$VPS_USER@$VPS_HOST" "bash /tmp/vps_ops.sh '$ACTION' '$TARGET'"

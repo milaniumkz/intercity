@@ -1,5 +1,7 @@
+import { directPaymentFor, directPaymentMethods, directPaymentSelect, requireDriverDirectPayment } from '../common/direct-ride-payment';
+import { CITY_AUCTION_PRICE_MS } from './city-auction-timing';
 import {notifyTripChat} from '../common/trip-chat-notification';
-import { settleBonusRidePayment } from '../common/bonus-ride-payment';
+import { bonusPart, lockPassengerBonusWallet, settleBonusRidePayment } from '../common/bonus-ride-payment';
 import { lockIncomeAccounting, recordCashDriverIncome } from '../tax/tax-ledger';
 import { CITY_TARIFF_DEFAULTS, cityTariffDefaults } from '../common/city-tariff-defaults';
 import { passengerLeaving } from '../common/passenger-leaving';
@@ -75,7 +77,7 @@ export class OrdersService {
     private normalizePaymentMethod(raw?: string | null) {
         const normalized = (raw || '').trim().toUpperCase();
         if (normalized === 'BONUS') return 'BONUSES';
-        if (['CASH', 'CARD', 'CARD_TRANSFER', 'BONUSES'].includes(normalized)) {
+        if (['CASH', 'CARD', 'CARD_TRANSFER', 'BONUSES', 'CASH_BONUS', ...directPaymentMethods].includes(normalized)) {
             return normalized;
         }
         return 'CASH';
@@ -186,8 +188,8 @@ export class OrdersService {
         if (isCityAuction && (!Number.isFinite(dto.desiredPrice) || dto.desiredPrice! <= 0)) {
             throw new BadRequestException('Укажите желаемую цену поездки');
         }
-        const useBonus = !isCityAuction && (paymentMethod === 'BONUSES' ? true : dto.useBonus === true);
-        if (mode === 'DELIVERY' && paymentMethod === 'BONUSES') {
+        const useBonus = !isCityAuction && (['BONUSES', 'CASH_BONUS'].includes(paymentMethod) || dto.useBonus === true);
+        if (mode === 'DELIVERY' && ['BONUSES', 'CASH_BONUS'].includes(paymentMethod)) {
             throw new BadRequestException('Bonuses are not available for delivery');
         }
 
@@ -196,6 +198,9 @@ export class OrdersService {
             : await this.previewOrderDtoToOrder(dto);
         if (!isCityAuction && (!Number.isFinite(preview.price) || preview.price <= 0)) {
             throw new BadRequestException('Unable to calculate order price');
+        }
+        if (preview.currency !== 'KZT' && (directPaymentMethods as readonly string[]).includes(paymentMethod)) {
+            throw new BadRequestException('Переводы Kaspi и Halyk доступны для поездок в тенге');
         }
         if (paymentMethod === 'CARD' && preview.currency === 'RUB' && useBonus) throw new BadRequestException('Для оплаты ВТБ отключите оплату бонусами');
         const paymentCardId = paymentMethod === 'CARD' ? await this.cardPayments.cardForOrder(userId, preview.currency) : null;
@@ -208,29 +213,20 @@ export class OrdersService {
 
         if (!Number.isFinite(commissionPercent) || commissionPercent < 0 || commissionPercent > 100) throw new BadRequestException('Некорректная настройка комиссии. Обратитесь в поддержку');
 
-        let bonusUsedAmount = 0;
-        if (useBonus) {
-            const wallet = await this.prisma.wallet.findUnique({ where: { userId } });
-            if (!wallet || wallet[bonusField(preview.currency)] < preview.price) {
-                throw new BadRequestException('Insufficient bonus balance');
-            }
-            bonusUsedAmount = preview.price;
-        }
-
         const order = await this.prisma.$transaction(async (tx) => {
             await requireNoActivePassengerOrder(tx, userId);
+            let bonusUsedAmount = 0;
             let userWalletId: string | null = null;
-            if (bonusUsedAmount > 0) {
-                const wallet = await tx.wallet.findUnique({
-                    where: { userId },
-                    select: { id: true },
-                });
-                userWalletId = wallet?.id ?? null;
-                const debit = await tx.wallet.updateMany({
-                    where: { userId, [bonusField(preview.currency)]: { gte: bonusUsedAmount } },
-                    data: { [bonusField(preview.currency)]: { decrement: bonusUsedAmount } },
-                });
-                if (debit.count !== 1) throw new BadRequestException('Insufficient bonus balance');
+            if (useBonus) {
+                const { wallet, available } = await lockPassengerBonusWallet(tx, userId, preview.currency);
+                bonusUsedAmount = bonusPart(paymentMethod, preview.price, available);
+                if (bonusUsedAmount > 0 && wallet) {
+                    userWalletId = wallet.id;
+                    await tx.wallet.update({
+                        where: { id: wallet.id },
+                        data: { [bonusField(preview.currency)]: { decrement: bonusUsedAmount } },
+                    });
+                }
             }
 
             const createdOrder = await tx.order.create({
@@ -498,7 +494,13 @@ export class OrdersService {
         if (!isAdmin && !isPassengerOwner && !isAssignedDriver && !isOfferDriver) {
             throw new ForbiddenException('Access denied to this order');
         }
-        return { ...order, cardPayment: this.cardPayments ? await this.cardPayments.state('CITY',order.id) : null };
+        const details = isPassengerOwner && order.driverId &&
+            ['DRIVER_ASSIGNED', 'DRIVER_EN_ROUTE', 'DRIVER_ARRIVED', 'IN_PROGRESS'].includes(order.status) &&
+            (directPaymentMethods as readonly string[]).includes(order.paymentMethod)
+            ? directPaymentFor(order.paymentMethod, await this.prisma.driverPaymentDetails.findUnique({
+                where: { driverId: order.driverId }, select: directPaymentSelect,
+            })) : null;
+        return { ...order, directPayment: details, cardPayment: this.cardPayments ? await this.cardPayments.state('CITY',order.id) : null };
     }
 
     async getOrderChat(orderId: string, actor: { userId: string; role?: string }) {
@@ -610,8 +612,21 @@ export class OrdersService {
             if (waiting) throw new BadRequestException('Дождитесь ответа на предыдущее предложение');
             const current = await tx.order.findUnique({where: {id: orderId}});
             if (current?.status !== 'SEARCHING_DRIVER' || current.driverId) throw new BadRequestException('Заказ уже недоступен');
-            const released = await tx.orderAuctionInvitation.updateMany({where: {orderId, driverId: profile.id, status: 'PENDING', expiresAt: {gt: now}}, data: {status: 'PRICE_SENT'}});
-            if (released.count !== 1) throw new BadRequestException('Заказ уже недоступен');
+            const invitation = await tx.orderAuctionInvitation.findUnique({
+                where: { orderId_driverId: { orderId, driverId: profile.id } },
+            });
+            if (invitation?.status === 'DECLINED' || invitation?.status === 'PRICE_SENT') {
+                throw new BadRequestException('Вы уже ответили на этот аукцион');
+            }
+            if ((!invitation || invitation.status !== 'PENDING' || invitation.expiresAt <= now) &&
+                !await this.autoDispatchService.canBidOnOpenAuction(tx, current, profile.id)) {
+                throw new BadRequestException('Заказ уже недоступен');
+            }
+            await tx.orderAuctionInvitation.upsert({
+                where: { orderId_driverId: { orderId, driverId: profile.id } },
+                update: { status: 'PRICE_SENT' },
+                create: { orderId, driverId: profile.id, status: 'PRICE_SENT', expiresAt: now },
+            });
             return tx.orderOffer.upsert({
                 where: {
                     orderId_driverId: {
@@ -623,7 +638,7 @@ export class OrdersService {
                     price: offerPrice,
                     comment: input.comment?.trim() || null,
                     status: 'PENDING',
-                    expiresAt: new Date(Date.now() + 30_000),
+                    expiresAt: new Date(now.getTime() + CITY_AUCTION_PRICE_MS),
                 },
                 create: {
                     orderId,
@@ -631,7 +646,7 @@ export class OrdersService {
                     price: offerPrice,
                     comment: input.comment?.trim() || null,
                     status: 'PENDING',
-                    expiresAt: new Date(Date.now() + 30_000),
+                    expiresAt: new Date(now.getTime() + CITY_AUCTION_PRICE_MS),
                 },
                 include: {
                     driver: {
@@ -651,11 +666,16 @@ export class OrdersService {
             at: new Date().toISOString(),
             payload: { orderId, offerId: offer.id, driverId: profile.id },
         });
-        await this.autoDispatchService.assignCityOrder(orderId).catch(() => null);
+        void this.pushService.sendToUser?.(order.passengerId, {
+            title: 'Водитель предложил цену',
+            body: 'Откройте заказ, чтобы посмотреть предложение.',
+            data: { type: 'order_status', orderId, status: `PRICE_OFFER:${offer.id}`, route: `/order/searching/${orderId}` },
+        }).catch(() => false);
         return offer;
     }
 
     async acceptOrderOffer(offerId: string, passengerUserId: string) {
+        const requestedAt = new Date();
         const offer = await (this.prisma as any).orderOffer.findUnique({
             where: { id: offerId },
             include: { order: true, driver: true },
@@ -663,7 +683,7 @@ export class OrdersService {
         if (!offer || offer.order.passengerId !== passengerUserId) {
             throw new NotFoundException('Предложение не найдено');
         }
-        if (offer.order.status !== 'SEARCHING_DRIVER' || offer.status !== 'PENDING' || offer.expiresAt <= new Date()) {
+        if (offer.order.status !== 'SEARCHING_DRIVER' || offer.status !== 'PENDING' || offer.expiresAt <= requestedAt) {
             throw new BadRequestException('Предложение уже недоступно');
         }
         const settings = await this.prisma.appSettings.findMany({
@@ -677,8 +697,16 @@ export class OrdersService {
         const updated = await this.prisma.$transaction(async (tx) => {
             await tx.$executeRaw`SELECT pg_advisory_xact_lock(741302091)`;
             const now = new Date();
-            const liveOffer = await tx.orderOffer.findFirst({where: {id: offerId, status: 'PENDING', expiresAt: {gt: now}}});
-            if (!liveOffer) throw new BadRequestException('Время предложения истекло');
+            const acceptedOffer = await tx.orderOffer.updateMany({
+                where: {
+                    id: offerId,
+                    status: 'PENDING',
+                    updatedAt: offer.updatedAt,
+                    expiresAt: { gt: requestedAt },
+                },
+                data: { status: 'ACCEPTED' },
+            });
+            if (acceptedOffer.count !== 1) throw new BadRequestException('Время предложения истекло');
             const activeCity = await tx.order.findFirst({where: {driverId: offer.driverId, status: {in: ['DRIVER_ASSIGNED', 'DRIVER_EN_ROUTE', 'DRIVER_ARRIVED', 'IN_PROGRESS']}}});
             const activeIntercity = await tx.intercityRequest.findFirst({where: {selectedDriverId: offer.driver.userId, status: {in: ['ACCEPTED', 'DRIVER_ASSIGNED', 'DRIVER_EN_ROUTE', 'DRIVER_ARRIVED', 'IN_PROGRESS']}}});
             const online = await tx.driverOnline.findUnique({where: {driverId: offer.driverId}});
@@ -691,16 +719,18 @@ export class OrdersService {
             });
             if (claimed.count !== 1) throw new BadRequestException('Order already assigned');
             let bonusUsedAmount = offer.order.bonusUsedAmount || 0;
-            if (offer.order.paymentMethod === 'BONUSES' && bonusUsedAmount === 0) {
-                const field = bonusField(offer.order.currency);
-                const debit = await tx.wallet.updateMany({ where: { userId: passengerUserId, [field]: { gte: offer.price } }, data: { [field]: { decrement: offer.price } } });
-                if (debit.count !== 1) throw new BadRequestException('Insufficient bonus balance');
-                const wallet = await tx.wallet.findUnique({ where: { userId: passengerUserId } });
-                await tx.walletTransaction.create({ data: { walletId: wallet!.id, currency: offer.order.currency, type: 'ORDER_BONUS_USED', direction: 'DEBIT', balanceSource: 'BONUS', amount: offer.price, orderId: offer.orderId } });
-                bonusUsedAmount = offer.price;
+            if ((directPaymentMethods as readonly string[]).includes(offer.order.paymentMethod)) {
+                requireDriverDirectPayment(offer.order.paymentMethod, await tx.driverPaymentDetails.findUnique({ where: { driverId: offer.driverId } }));
             }
-            const acceptedOffer = await tx.orderOffer.updateMany({where: {id: offerId, status: 'PENDING', expiresAt: {gt: new Date()}}, data: {status: 'ACCEPTED'}});
-            if (acceptedOffer.count !== 1) throw new BadRequestException('Предложение уже недоступно');
+            if (['BONUSES', 'CASH_BONUS'].includes(offer.order.paymentMethod) && bonusUsedAmount === 0) {
+                const { wallet, available } = await lockPassengerBonusWallet(tx, passengerUserId, offer.order.currency);
+                bonusUsedAmount = bonusPart(offer.order.paymentMethod, offer.price, available);
+                if (bonusUsedAmount > 0 && wallet) {
+                    await tx.wallet.update({ where: { id: wallet.id }, data: { [bonusField(offer.order.currency)]: { decrement: bonusUsedAmount } } });
+                    await tx.walletTransaction.create({ data: { walletId: wallet.id, currency: offer.order.currency,
+                        type: 'ORDER_BONUS_USED', direction: 'DEBIT', balanceSource: 'BONUS', amount: bonusUsedAmount, orderId: offer.orderId } });
+                }
+            }
             await (tx as any).orderOffer.updateMany({
                 where: { orderId: offer.orderId, id: { not: offerId }, status: 'PENDING' },
                 data: { status: 'REJECTED' },
@@ -761,7 +791,7 @@ export class OrdersService {
             at: new Date().toISOString(),
             payload: { orderId: offer.orderId, offerId, driverId: offer.driverId },
         });
-        await this.pushService.sendOrderStatusToPassenger(offer.orderId, 'DRIVER_EN_ROUTE');
+        void this.pushService.sendOrderStatusToPassenger(offer.orderId, 'DRIVER_EN_ROUTE').catch(() => false);
         return updated;
     }
 

@@ -164,7 +164,8 @@ test(
                 const r = await request('auth/register', {
                     phone: '+7' + String(Date.now()).slice(-9) + suffix,
                     password: 'App-password-123',
-                    name: 'Technical fixture ' + suffix,
+                    name: suffix === '1' ? 'Technical Driver Alpha' : 'Technical Driver Beta',
+                    driverRegistration: true,
                 });
                 assert.equal(r.status, 201, JSON.stringify(r.data));
                 return r.data;
@@ -182,7 +183,7 @@ test(
                     ).status,
                     401,
                 );
-                await request(
+                const profileA = await request(
                     'driver/profile',
                     { carModel: 'Test vehicle', carNumber: 'TEST123' },
                     {
@@ -190,7 +191,8 @@ test(
                         'X-Client-Session': 'fixture-session-A',
                     },
                 );
-                await request(
+                assert.equal(profileA.status, 201, JSON.stringify(profileA.data));
+                const profileB = await request(
                     'driver/profile',
                     { carModel: 'Test vehicle', carNumber: 'TEST123' },
                     {
@@ -198,6 +200,7 @@ test(
                         'X-Client-Session': 'fixture-session-B',
                     },
                 );
+                assert.equal(profileB.status, 201, JSON.stringify(profileB.data));
                 const loginResult = await request('auth/login', {
                     phone: a.user.phone,
                     password: 'App-password-123',

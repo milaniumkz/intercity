@@ -1,3 +1,4 @@
+import { isValidNewPassword, PASSWORD_LENGTH_MESSAGE } from '../auth/password-policy';
 import {OrdersService} from '../orders/orders.service';
 import {IntercityService} from '../intercity/intercity.service';
 import {AttentionService} from '../attention/attention.service';
@@ -224,15 +225,10 @@ export class TechnicalController {
     }
     @Post('me/password') async ownPassword(@Req() req: any, @Body() b: any) {
         await this.tech.reauth(req.tech, b.currentPassword);
-        if (
-            typeof b.newPassword !== 'string' ||
-            b.newPassword.length < 14 ||
-            Buffer.byteLength(b.newPassword) > 72 ||
-            b.newPassword === b.currentPassword
-        )
-            throw new BadRequestException(
-                'Новый пароль: 14–72 байта, должен отличаться',
-            );
+        if (!isValidNewPassword(b.newPassword))
+            throw new BadRequestException(PASSWORD_LENGTH_MESSAGE);
+        if (b.newPassword === b.currentPassword)
+            throw new BadRequestException('Новый пароль должен отличаться');
         await this.tech.audit(
             req.tech.id,
             'account.password.change',
@@ -825,12 +821,8 @@ export class TechnicalController {
             disabled: b.disabled === true,
         };
         if (b.newPassword) {
-            if (
-                typeof b.newPassword !== 'string' ||
-                b.newPassword.length < 14 ||
-                Buffer.byteLength(b.newPassword) > 72
-            )
-                throw new BadRequestException('Пароль: 14–72 символа');
+            if (!isValidNewPassword(b.newPassword))
+                throw new BadRequestException(PASSWORD_LENGTH_MESSAGE);
             data.passwordHash = await bcrypt.hash(b.newPassword, 12);
         }
         if (!b.id && !data.passwordHash)

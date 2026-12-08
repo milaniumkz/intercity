@@ -90,11 +90,17 @@ test('admin rejects unsupported countries and invalid city prices', async () => 
 });
 
 test('RUB bonuses cannot be funded from the KZT balance', async () => {
-    const orders = new OrdersService({
+    const database = {
+        $transaction: callback => callback(database),
+        $queryRaw: async () => [{ id: 'passenger' }],
+        $executeRaw: async () => 1,
+        order: { findFirst: async () => null },
+        intercityRequest: { findFirst: async () => null },
         tariffCity: { findMany: async () => [{ basePrice: 150, pricePerKm: 20, pricePerMin: 5, minPrice: 200 }] },
         appSettings: { findMany: async () => [] },
         wallet: { findUnique: async () => ({ bonus: 100000, bonusRub: 0 }) },
-    }, {
+    };
+    const orders = new OrdersService(database, {
         reverseGeocode: async () => ({ cityId: 'ru', currency: 'RUB' }),
         getRoute: async () => ({ distance: 3, duration: 6 }),
     }, {}, {}, {});

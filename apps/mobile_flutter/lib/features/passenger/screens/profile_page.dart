@@ -1126,7 +1126,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage>
                     value: '',
                     onTap: () => context.go('/profile/payments'),
                   ),
-                  _boardSettingsRow(
+                                    _boardSettingsRow(
                     icon: Icons.notifications_none_rounded,
                     title: 'Уведомления',
                     value: '',
@@ -2271,7 +2271,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage>
                 value: 'Открыть',
                 onTap: () => context.go('/profile/payments'),
               ),
-              _boardProfileRow(
+                            _boardProfileRow(
                 icon: Icons.drive_eta_rounded,
                 title: _driverSwitchLoading
                     ? 'Открываем режим водителя...'

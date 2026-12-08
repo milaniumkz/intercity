@@ -239,7 +239,9 @@ export class AdminController {
     @ApiOperation({ summary: 'Approve driver' })
     async approveDriver(@Request() req, @Param('id') id: string, @Body() body?: { reason?: string }) {
         await this.ensurePermission(req, 'drivers.manage');
-        const reason = this.requiredReason(body?.reason);
+        const reason = typeof body?.reason === 'string' && body.reason.trim()
+            ? body.reason.trim()
+            : 'Ручное одобрение водителя в админке';
         return this.runTracked(
             req,
             'driver.approve',
@@ -682,6 +684,12 @@ export class AdminController {
         return this.adminService.getPayouts();
     }
 
+    @Get('kaspi-payouts')
+    async getKaspiPayouts(@Request() req) {
+        await this.ensurePermission(req, 'finance.view');
+        return this.adminService.getPayouts(true);
+    }
+
     @Get('wallet-transactions')
     @ApiOperation({ summary: 'Get wallet transactions for finance audit' })
     async getWalletTransactions(
@@ -752,7 +760,7 @@ export class AdminController {
             'payout.approve',
             `PayoutRequest:${id}`,
             { reason },
-            () => this.adminService.approvePayout(id),
+            () => this.adminService.approvePayout(id, req.user.sub),
         );
     }
 
@@ -766,7 +774,7 @@ export class AdminController {
             'payout.reject',
             `PayoutRequest:${id}`,
             { reason },
-            () => this.adminService.rejectPayout(id),
+            () => this.adminService.rejectPayout(id, req.user.sub),
         );
     }
 
