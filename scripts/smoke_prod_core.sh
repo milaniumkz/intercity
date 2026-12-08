@@ -252,7 +252,7 @@ main() {
   DRIVER_PHONE="$(generate_phone 2)"
 
   local passenger_name="QA_TEST_PASSENGER_${QA_TIMESTAMP}"
-  local driver_name="QA_TEST_DRIVER_${QA_TIMESTAMP}"
+  local driver_name="QATEST Driver Fixture"
 
   log_step "Admin login"
   call_api POST "auth/login" "$(json_build \
@@ -277,7 +277,7 @@ main() {
     --arg phone "$DRIVER_PHONE" \
     --arg password "$QA_PASSWORD" \
     --arg name "$driver_name" \
-    '{phone:$phone,password:$password,name:$name}')" ""
+    '{phone:$phone,password:$password,name:$name,driverRegistration:true}')" ""
   assert_status_one_of "driver register" 200 201
   DRIVER_USER_ID="$(json_read '.user.id // empty')"
   DRIVER_TOKEN="$(json_read '.accessToken // empty')"
