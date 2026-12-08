@@ -15,7 +15,20 @@ test('financial dashboard and attention queues use actual isolated PostgreSQL',{
  await t.test('period uses UTC+5 boundaries, separates real/demo/RUB and sums both commission types',async()=>{const report=await financeDashboard(db,{period:'custom',from:'2100-01-02',to:'2100-01-02'});assert.equal(report.range.from,'2100-01-01T19:00:00.000Z');const group=(category,currency='KZT')=>report.groups.find(g=>g.category===category&&g.currency===currency);assert.equal(group('TOPUP').amount,1000);assert.equal(group('DEMO_TOPUP').amount,500);assert.equal(group('COMMISSION').amount,150);assert.equal(group('TOPUP','RUB').amount,40);assert.equal(report.trips.find(r=>r.currency==='KZT').completed,1);assert.equal(report.trips.find(r=>r.currency==='KZT').created,0);assert.equal(report.trips.find(r=>r.currency==='KZT').turnover,3000);const details=await financeEntries(db,{...report.range,category:'COMMISSION',currency:'KZT'});assert.equal(details.total,2);assert.equal(details.items.reduce((s,r)=>s+r.amount,0),150);for(const entry of details.items)assert.equal(transactionCategory(entry.type,entry.balanceSource,entry.direction),'COMMISSION');});
  const topup=await tx.topupRequest.create({data:{walletId:user.wallet.id,amount:100,status:'PENDING'}}),online=await tx.topupRequest.create({data:{walletId:user.wallet.id,amount:100,status:'PENDING',provider:'ONLINE'}}),payout=await tx.payoutRequest.create({data:{walletId:user.wallet.id,amount:50,status:'PENDING'}});
  const check=await tx.biometricChallenge.create({data:{userId:user.id,authVersion:0,purpose:'RECOVERY',status:'REVIEW',actions:[],subjectHash:randomUUID(),ipHash:randomUUID(),secretHash:randomUUID(),consentVersion:'intercity-face-2026-11-v3',expiresAt:new Date(Date.now()+60000)}});
- await t.test('manual reviews, manual money requests and complaints notify; normal orders and pending automatic payments do not',async()=>{const service=new AttentionService(db,{});service.deliver=async()=>{};await service.scan();await service.scan();const alerts=await tx.adminAttention.findMany({where:{sourceId:{in:[topup.id,online.id,payout.id,check.id,order.id]}}});assert.equal(alerts.filter(x=>x.sourceId===topup.id).length,1);assert.equal(alerts.filter(x=>x.sourceId===payout.id).length,1);assert.equal(alerts.filter(x=>x.sourceId===check.id).length,1);assert(!alerts.some(x=>[order.id,online.id].includes(x.sourceId)));assert.equal(await service.allowed(user.id,'finance.view'),false);await tx.topupRequest.update({where:{id:topup.id},data:{status:'APPROVED'}});await service.scan();assert((await tx.adminAttention.findUnique({where:{eventKey:'topup:'+topup.id}})).resolvedAt);});
+ const driver=await tx.driverProfile.create({data:{userId:user.id,status:'PENDING',passportUrl:'/passport',driverLicenseUrl:'/license',techPassportFrontUrl:'/vehicle'}});
+ await t.test('manual document and finance reviews notify while retired video reviews do not',async()=>{
+  const service=new AttentionService(db,{});
+  service.deliver=async()=>{};
+  await service.scan();
+  await service.scan();
+  const alerts=await tx.adminAttention.findMany({where:{sourceId:{in:[topup.id,online.id,payout.id,check.id,driver.id,order.id]}}});
+  for (const sourceId of [topup.id,payout.id,driver.id]) assert.equal(alerts.filter(x=>x.sourceId===sourceId).length,1);
+  assert(!alerts.some(x=>[order.id,online.id,check.id].includes(x.sourceId)));
+  assert.equal(await service.allowed(user.id,'finance.view'),false);
+  await tx.topupRequest.update({where:{id:topup.id},data:{status:'APPROVED'}});
+  await service.scan();
+  assert((await tx.adminAttention.findUnique({where:{eventKey:'topup:'+topup.id}})).resolvedAt);
+ });
  await t.test('push delivery retries on provider failure and never repeats an accepted event',async()=>{
   const alert=await tx.adminAttention.findUnique({where:{eventKey:'payout:'+payout.id}}),actor=randomUUID();let sends=0;
   const limited=new Proxy(db,{get:(target,key)=>key==='adminWebPushSubscription'?{findMany:async()=>[{id:'device-qa',userId:actor,subscription:{}}]}:key==='techPush'?{findMany:async()=>[]}:key==='adminAttention'?{findMany:args=>tx.adminAttention.findMany({...args,where:{...args.where,id:alert.id}})}:target[key]});
