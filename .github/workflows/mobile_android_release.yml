@@ -68,44 +68,37 @@ jobs:
           java-version: '17'
           cache: gradle
 
-      - name: Assert release secrets are configured
-        env:
-          INTERCITY_ANDROID_RELEASE_KEYSTORE_BASE64: ${{ secrets.INTERCITY_ANDROID_RELEASE_KEYSTORE_BASE64 }}
-          INTERCITY_ANDROID_RELEASE_STORE_PASSWORD: ${{ secrets.INTERCITY_ANDROID_RELEASE_STORE_PASSWORD }}
-          INTERCITY_ANDROID_RELEASE_KEY_ALIAS: ${{ secrets.INTERCITY_ANDROID_RELEASE_KEY_ALIAS }}
-          INTERCITY_ANDROID_RELEASE_KEY_PASSWORD: ${{ secrets.INTERCITY_ANDROID_RELEASE_KEY_PASSWORD }}
+      - name: Configure side-by-side test app
         run: |
-          missing=0
-          for key in \
-            INTERCITY_ANDROID_RELEASE_KEYSTORE_BASE64 \
-            INTERCITY_ANDROID_RELEASE_STORE_PASSWORD \
-            INTERCITY_ANDROID_RELEASE_KEY_ALIAS \
-            INTERCITY_ANDROID_RELEASE_KEY_PASSWORD; do
-            if [ -z "${!key:-}" ]; then
-              echo "Missing required secret: $key" >&2
-              missing=1
-            fi
-          done
-          if [ "$missing" -ne 0 ]; then
-            exit 1
-          fi
+          python3 - <<'PYTHON'
+          from pathlib import Path
 
-      - name: Build Android release artifact
-        env:
-          FLUTTER_BIN: flutter
-          RELEASE_TARGET: ${{ inputs.release_target }}
-          INTERCITY_API_BASE_URL: https://api.intercity.89-207-255-27.sslip.io/api
-          INTERCITY_ANDROID_RELEASE_KEYSTORE_BASE64: ${{ secrets.INTERCITY_ANDROID_RELEASE_KEYSTORE_BASE64 }}
-          INTERCITY_ANDROID_RELEASE_STORE_PASSWORD: ${{ secrets.INTERCITY_ANDROID_RELEASE_STORE_PASSWORD }}
-          INTERCITY_ANDROID_RELEASE_KEY_ALIAS: ${{ secrets.INTERCITY_ANDROID_RELEASE_KEY_ALIAS }}
-          INTERCITY_ANDROID_RELEASE_KEY_PASSWORD: ${{ secrets.INTERCITY_ANDROID_RELEASE_KEY_PASSWORD }}
-        run: bash scripts/build_mobile_android_release.sh
+          android = Path('apps/mobile_flutter/android/app')
+          gradle = android / 'build.gradle.kts'
+          source = gradle.read_text()
+          source = source.replace('applicationId = "com.milanium.intercity"', 'applicationId = "com.milanium.intercity.test"')
+          source = source.replace('["appAuthRedirectScheme"] = "com.milanium.intercity"', '["appAuthRedirectScheme"] = "com.milanium.intercity.test"')
+          gradle.write_text(source)
+          manifest = android / 'src/main/AndroidManifest.xml'
+          manifest.write_text(manifest.read_text().replace('android:label="InterCity"', 'android:label="InterCity Тест"'))
+          for config in android.glob('**/google-services.json'):
+              config.write_text(config.read_text().replace('"package_name": "com.milanium.intercity"', '"package_name": "com.milanium.intercity.test"'))
+          PYTHON
 
-      - name: Upload release artifact
-        uses: actions/upload-artifact@v4
+      - name: Build test APK
+        working-directory: apps/mobile_flutter
+        run: flutter build apk --debug --dart-define=INTERCITY_API_BASE_URL=https://api.intercity.89-207-255-27.sslip.io/api
+
+      - name: Verify and upload test APK
+        run: |
+          apk=apps/mobile_flutter/build/app/outputs/flutter-apk/app-debug.apk
+          build_tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          "$build_tools/apksigner" verify --print-certs "$apk"
+          "$build_tools/aapt" dump badging "$apk" | sed -n '1p' | grep -F "com.milanium.intercity.test"
+          mv "$apk" InterCity-Kaspi-test.apk
+      - uses: actions/upload-artifact@v4
         with:
-          name: mobile-android-${{ inputs.release_target }}
-          path: |
-            apps/mobile_flutter/build/app/outputs/bundle/release/*.aab
-            apps/mobile_flutter/build/app/outputs/flutter-apk/*.apk
+          name: intercity-kaspi-test-apk
+          path: InterCity-Kaspi-test.apk
+          compression-level: 0
           if-no-files-found: error
