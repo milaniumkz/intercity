@@ -1,3 +1,4 @@
+import { DRIVER_FIO_REQUIRED, normalizeDriverFio } from '../common/driver-fio';
 import { CardPaymentsService } from '../payments/card-payments.service';
 import {requireNoDuplicateDeparture} from '../common/intercity-departure-duplicate';
 import { driverTaxChecksEnabled } from '../tax/driver-tax-mode';
@@ -39,66 +40,72 @@ export class DriverService {
     ) { }
 
     async createProfile(userId: string, dto: CreateDriverProfileDto) {
-        const rollout = await driverTaxChecksEnabled(this.prisma);
-        if (rollout && !dto.taxCountry && !await this.prisma.driverProfile.findUnique({ where: { userId } })) throw new BadRequestException('Укажите страну налогового статуса');
-        if (rollout && dto.taxCountry === 'KZ') {
-            const tax = await this.prisma.taxProfile.findUnique({ where: { userId } });
-            if (!tax || tax.status === 'REJECTED') throw new BadRequestException('Выберите и сохраните статус: самозанятый, ИП или физическое лицо');
-        }
-        await this.prisma.user.update({
-            where: { id: userId },
-            data: { role: 'DRIVER' },
-        });
+        return this.prisma.$transaction(async tx => {
+            await tx.$executeRaw`SELECT id FROM "User" WHERE id=${userId} FOR UPDATE`;
+            const existingProfile = await tx.driverProfile.findUnique({ where: { userId } });
+            const rollout = await driverTaxChecksEnabled(tx);
+            if (rollout && !dto.taxCountry && !existingProfile) throw new BadRequestException('Укажите страну налогового статуса');
+            if (rollout && dto.taxCountry === 'KZ') {
+                const tax = await tx.taxProfile.findUnique({ where: { userId } });
+                if (!tax || tax.status === 'REJECTED') throw new BadRequestException('Выберите и сохраните статус: самозанятый, ИП или физическое лицо');
+            }
+            let fullName: string | null = null;
+            if (!existingProfile || dto.fullName !== undefined) {
+                const user = await tx.user.findUniqueOrThrow({ where: { id: userId } });
+                fullName = normalizeDriverFio(dto.fullName ?? user.name);
+                if (!fullName) throw new BadRequestException(DRIVER_FIO_REQUIRED);
+            }
+            await tx.user.update({
+                where: { id: userId },
+                data: { role: 'DRIVER', ...(fullName ? { name: fullName } : {}) },
+            });
 
-        const existingProfile = await this.prisma.driverProfile.findUnique({
-            where: { userId },
-        });
+            if (existingProfile) {
+                const carChanged = existingProfile.carModel !== dto.carModel ||
+                    existingProfile.carNumber !== dto.carNumber;
+                const preserveApproval = !carChanged && ['ACTIVE', 'APPROVED'].includes(existingProfile.status);
+                return tx.driverProfile.update({
+                    where: { userId },
+                    data: {
+                        carModel: dto.carModel,
+                        carNumber: dto.carNumber,
+                        ...(preserveApproval ? {} : { status: 'PENDING', rejectionReason: null, manuallyApprovedAt: null }),
+                        ...(carChanged ? { vehicleClass: null } : {}),
+                        ...this.driverAcceptModesData(dto),
+                    },
+                });
+            }
 
-        if (existingProfile) {
-            const carChanged = existingProfile.carModel !== dto.carModel ||
-                existingProfile.carNumber !== dto.carNumber;
-            const preserveApproval = !carChanged && ['ACTIVE', 'APPROVED'].includes(existingProfile.status);
-            return this.prisma.driverProfile.update({
-                where: { userId },
+            const profile = await tx.driverProfile.create({
                 data: {
+                    userId,
                     carModel: dto.carModel,
                     carNumber: dto.carNumber,
-                    ...(preserveApproval ? {} : { status: 'PENDING', rejectionReason: null, manuallyApprovedAt: null }),
-                    ...(carChanged ? { vehicleClass: null } : {}),
+                    status: 'PENDING',
+                    rejectionReason: null,
                     ...this.driverAcceptModesData(dto),
                 },
             });
-        }
 
-        const profile = await this.prisma.driverProfile.create({
-            data: {
-                userId,
-                carModel: dto.carModel,
-                carNumber: dto.carNumber,
-                status: 'PENDING',
-                rejectionReason: null,
-                ...this.driverAcceptModesData(dto),
-            },
-        });
+            // Create related records
+            await tx.driverOnline.create({
+                data: { driverId: profile.id, isOnline: false },
+            });
+            await tx.driverRating.create({
+                data: { driverId: profile.id, ratingAvg: 5.0, ratingCount: 0 },
+            });
+            await tx.driverPriorityFlags.create({
+                data: { driverId: profile.id, hasCheckers: false, hasBranding: false },
+            });
+            await tx.driverServiceStats.create({
+                data: { driverId: profile.id },
+            });
+            await tx.driverPartnerFuelBonus.create({
+                data: { driverId: profile.id },
+            });
 
-        // Create related records
-        await this.prisma.driverOnline.create({
-            data: { driverId: profile.id, isOnline: false },
+            return profile;
         });
-        await this.prisma.driverRating.create({
-            data: { driverId: profile.id, ratingAvg: 5.0, ratingCount: 0 },
-        });
-        await this.prisma.driverPriorityFlags.create({
-            data: { driverId: profile.id, hasCheckers: false, hasBranding: false },
-        });
-        await this.prisma.driverServiceStats.create({
-            data: { driverId: profile.id },
-        });
-        await this.prisma.driverPartnerFuelBonus.create({
-            data: { driverId: profile.id },
-        });
-
-        return profile;
     }
 
     async updateServiceModes(userId: string, dto: Partial<CreateDriverProfileDto>) {

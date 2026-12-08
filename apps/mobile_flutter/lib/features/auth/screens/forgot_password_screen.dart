@@ -1,4 +1,5 @@
 import '../../../core/utils/app_mode_manager.dart';
+import '../../../core/utils/password_policy.dart';
 import 'package:dio/dio.dart';
 import 'provider_sign_in.dart';
 import 'package:flutter/material.dart';
@@ -226,9 +227,10 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                                 decoration: const InputDecoration(
                                     labelText: 'Новый пароль'),
                                 onChanged: (value) => password = value,
-                                validator: (value) => (value ?? '').length >= 12
-                                    ? null
-                                    : 'Введите не менее 12 символов',
+                                validator: (value) =>
+                                    isValidNewPassword(value ?? '')
+                                        ? null
+                                        : passwordLengthMessage,
                               ),
                             if (notice.isNotEmpty) Text(notice),
                             ICGradientButton(

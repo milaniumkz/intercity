@@ -1,4 +1,4 @@
-import 'dart:convert';
+import '../utils/password_policy.dart';
 import 'package:flutter/material.dart';
 import '../api/api_client.dart';
 import '../utils/error_message_ru.dart';
@@ -42,12 +42,11 @@ class _PasswordChangeDialogState extends State<PasswordChangeDialog> {
   Future<void> _save() async {
     if (_saving) return;
     if (_current.text.isEmpty ||
-        _next.text.length < 12 ||
-        utf8.encode(_next.text).length > 72 ||
+        !isValidNewPassword(_next.text) ||
         _next.text != _confirm.text ||
         _current.text == _next.text) {
       setState(() => _error =
-          'Введите текущий пароль и новый пароль от 12 символов (до 72 байт). Повтор должен совпадать, новый пароль должен отличаться.');
+          'Введите текущий пароль и новый пароль от 6 символов (до 72 байт). Повтор должен совпадать, новый пароль должен отличаться.');
       return;
     }
     setState(() {
@@ -82,7 +81,7 @@ class _PasswordChangeDialogState extends State<PasswordChangeDialog> {
             mainAxisSize: MainAxisSize.min,
             children: [
               const Text(
-                  'Новый пароль — от 12 символов. После смены пароля другие устройства выйдут из аккаунта.'),
+                  'Новый пароль — от 6 символов. После смены пароля другие устройства выйдут из аккаунта.'),
               TextField(
                   controller: _current,
                   obscureText: true,

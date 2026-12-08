@@ -10,12 +10,13 @@ test('temporary password requires change; only correct current password replaces
   const auth=new AuthService(db,{}, {}, {});auth.generateTokens=async()=>({accessToken:'local-only',refreshToken:'local-only'});
   assert.equal((await auth.login({phone,password:'123456'})).user.mustChangePassword,true);
   await tx.refreshToken.create({data:{userId:user.id,token:randomUUID(),expiresAt:new Date(Date.now()+86400000)}});
-  await assert.rejects(auth.changePassword(user.id,'wrong','New-long-password-9'),/Неверный текущий/);
+  await assert.rejects(auth.changePassword(user.id,'wrong','New!42'),/Неверный текущий/);
   assert.equal((await tx.user.findUnique({where:{id:user.id}})).mustChangePassword,true);
-  await auth.changePassword(user.id,'123456','New-long-password-9');
+  await assert.rejects(auth.changePassword(user.id,'123456','New!4'),/не менее 6 символов/);
+  await auth.changePassword(user.id,'123456','New!42');
   const changed=await tx.user.findUnique({where:{id:user.id}});assert.equal(changed.mustChangePassword,false);assert.equal(changed.authVersion,2);assert.equal(await tx.refreshToken.count({where:{userId:user.id}}),0);
   await assert.rejects(auth.login({phone,password:'123456'}),/Invalid credentials/);
-  assert.equal((await auth.login({phone,password:'New-long-password-9'})).user.mustChangePassword,false);
+  assert.equal((await auth.login({phone,password:'New!42'})).user.mustChangePassword,false);
   throw rollback;
  },{timeout:60000}),e=>e===rollback)}finally{await p.$disconnect()}
 });

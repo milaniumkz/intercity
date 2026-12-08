@@ -2,6 +2,7 @@ import 'dart:async';
 import '../../../core/utils/driver_access.dart';
 import '../../referral/widgets/driver_tax_notice.dart';
 import '../../referral/widgets/tax_status_panel.dart';
+import '../../../core/utils/driver_fio.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -37,6 +38,8 @@ class _DriverVerificationPageState extends State<DriverVerificationPage>
   final _carBrandCtrl = TextEditingController();
   final _carModelCtrl = TextEditingController();
   final _carNumberCtrl = TextEditingController();
+  final _driverFioCtrl = TextEditingController();
+  bool _needsDriverFio = false;
   String _message = '';
   String _taxCountry = 'KZ';
   bool _taxSaved = false;
@@ -78,6 +81,7 @@ class _DriverVerificationPageState extends State<DriverVerificationPage>
     _carBrandCtrl.dispose();
     _carModelCtrl.dispose();
     _carNumberCtrl.dispose();
+    _driverFioCtrl.dispose();
     super.dispose();
   }
 
@@ -131,11 +135,25 @@ class _DriverVerificationPageState extends State<DriverVerificationPage>
   Future<void> _loadDriverDocs() async {
     if (_profileError != null) setState(() => _profileError = null);
     try {
-      final res = await _api.get('/driver/profile');
+      Map data = const {};
+      try {
+        final res = await _api.get('/driver/profile');
+        if (res.data is Map) data = res.data as Map;
+      } on DioException catch (error) {
+        if (error.response?.statusCode != 404) rethrow;
+      }
+      String? accountName;
+      if (data.isEmpty) {
+        final me = await _api.get('/auth/me');
+        accountName = me.data is Map ? (me.data['name'] ?? '').toString() : '';
+      }
       if (!mounted) return;
-      final data = res.data is Map ? res.data as Map : const {};
       setState(() {
         _profileLoaded = true;
+        _needsDriverFio = accountName != null && !hasFullDriverFio(accountName);
+        if (_needsDriverFio && _driverFioCtrl.text.isEmpty) {
+          _driverFioCtrl.text = accountName!;
+        }
         _savedCar = (data['carModel'] ?? '').toString().trim();
         _savedPlate = (data['carNumber'] ?? '').toString().trim();
         const documentFields = {
@@ -148,15 +166,6 @@ class _DriverVerificationPageState extends State<DriverVerificationPage>
           if ((data[entry.value] ?? '').toString().isNotEmpty) {
             _uploadedDocTypes.add(entry.key);
           }
-        }
-      });
-    } on DioException catch (error) {
-      if (!mounted) return;
-      setState(() {
-        if (error.response?.statusCode == 404) {
-          _profileLoaded = true;
-        } else {
-          _profileError = errorMessageRu(error);
         }
       });
     } catch (error) {
@@ -338,6 +347,10 @@ class _DriverVerificationPageState extends State<DriverVerificationPage>
       setState(() => _message = 'Сначала сохраните налоговый статус.');
       return;
     }
+    if (_needsDriverFio && !hasFullDriverFio(_driverFioCtrl.text)) {
+      setState(() => _message = driverFioRequired);
+      return;
+    }
     if (carModel.isEmpty || carNumber.isEmpty) {
       setState(() => _message = 'Укажите автомобиль и гос. номер.');
       return;
@@ -345,6 +358,7 @@ class _DriverVerificationPageState extends State<DriverVerificationPage>
     setState(() => _loading = true);
     try {
       await _api.post('/driver/profile', data: {
+        if (_needsDriverFio) 'fullName': _driverFioCtrl.text.trim(),
         'taxCountry': _taxCountry,
         'carModel': carModel,
         'carNumber': carNumber,
@@ -458,6 +472,9 @@ class _DriverVerificationPageState extends State<DriverVerificationPage>
                 const SizedBox(height: 18),
                 _boardProgress(0),
                 const SizedBox(height: 22),
+                if (_needsDriverFio)
+                  _boardInput('Фамилия, имя, отчество',
+                      controller: _driverFioCtrl),
                 if (_savedCar.isEmpty) ...[
                   _boardInput('Марка',
                       controller: _carBrandCtrl,

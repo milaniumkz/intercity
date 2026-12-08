@@ -28,7 +28,7 @@ const {AuthService}=require('../dist/src/auth/auth.service');
 const {AdminService}=require('../dist/src/admin/admin.service');
 test('legacy phone-only password reset stays disabled even with the former unsafe environment switch',async()=>{
  const old=process.env.ALLOW_UNVERIFIED_PASSWORD_RESET;process.env.ALLOW_UNVERIFIED_PASSWORD_RESET='true';
- try{await assert.rejects(new AuthService().resetPassword({phone:'+77000000000',password:'arbitrary-new-password'}),/видеопроверку/);}finally{if(old===undefined)delete process.env.ALLOW_UNVERIFIED_PASSWORD_RESET;else process.env.ALLOW_UNVERIFIED_PASSWORD_RESET=old;}
+ try{await assert.rejects(new AuthService().resetPassword({phone:'+77000000000',password:'arbitrary-new-password'}),/WhatsApp, Google или Apple/);}finally{if(old===undefined)delete process.env.ALLOW_UNVERIFIED_PASSWORD_RESET;else process.env.ALLOW_UNVERIFIED_PASSWORD_RESET=old;}
 });
 test('biometric review permissions fail closed when RBAC lookup fails',async()=>{
  const admin=new AdminService({user:{findUnique:async()=>({role:'ADMIN'})},adminRole:{count:async()=>{throw new Error('unavailable')}}});

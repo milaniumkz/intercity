@@ -977,7 +977,7 @@ async function render() {
                     ),
                     newpw = field(
                         f,
-                        'Новый пароль (14–72 символа)',
+                        'Новый пароль (от 6 символов, до 72 байт)',
                         'password',
                     ),
                     disabled = field(f, 'Отключена', 'checkbox'),

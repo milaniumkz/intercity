@@ -1,4 +1,5 @@
-import { IsString, IsNotEmpty, MinLength, Matches, IsOptional, IsNumber } from 'class-validator';
+import { PASSWORD_MIN_LENGTH } from '../password-policy';
+import { IsString, IsNotEmpty, IsBoolean, MinLength, Matches, IsOptional, IsNumber } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class RegisterDto {
@@ -8,13 +9,18 @@ export class RegisterDto {
 
     @ApiProperty({ example: 'password123' })
     @IsString()
-    @MinLength(6)
+    @MinLength(PASSWORD_MIN_LENGTH)
     password: string;
 
     @ApiProperty({ example: 'John' })
     @IsString()
     @IsNotEmpty()
     name: string;
+
+    @ApiPropertyOptional()
+    @IsOptional()
+    @IsBoolean()
+    driverRegistration?: boolean;
 
     @ApiPropertyOptional({ example: 'ABC123' })
     @IsOptional()
@@ -57,7 +63,7 @@ export class ResetPasswordDto {
 
     @ApiProperty({ example: 'newPassword123' })
     @IsString()
-    @MinLength(6)
+    @MinLength(PASSWORD_MIN_LENGTH)
     password: string;
 }
 

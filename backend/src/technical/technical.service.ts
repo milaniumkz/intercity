@@ -1,3 +1,4 @@
+import { isValidNewPassword, PASSWORD_LENGTH_MESSAGE } from '../auth/password-policy';
 import {AttentionService} from '../attention/attention.service';
 import {dataCatalog,dataList,dataRecord,editDataRecord,adjustWallet} from './data-management';
 import {AccountDeletionService} from '../auth/account-deletion.service';
@@ -886,14 +887,8 @@ export class TechnicalService implements OnModuleInit, OnModuleDestroy {
         else if (action === 'block') data.blockedAt = new Date();
         else if (action === 'unblock') data.blockedAt = null;
         else if (action === 'temporary-password') {
-            if (
-                typeof body.temporaryPassword !== 'string' ||
-                body.temporaryPassword.length < 12 ||
-                body.temporaryPassword.length > 72
-            )
-                throw new BadRequestException(
-                    'Временный пароль: от 12 до 72 символов',
-                );
+            if (!isValidNewPassword(body.temporaryPassword))
+                throw new BadRequestException(PASSWORD_LENGTH_MESSAGE);
             data.password = await bcrypt.hash(body.temporaryPassword, 12);
             data.mustChangePassword = true;
         } else if (action !== 'revoke-sessions')

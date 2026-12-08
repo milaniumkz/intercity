@@ -13,7 +13,11 @@ test('pause permits unclassified drivers, stops all new withholding/debt collect
   const u=await tx.user.create({data:{phone:'pause:'+randomUUID(),password:'qa',name:'Driver QA',refCode:randomUUID(),refLink:'qa',cityId:city.id}});
   await tx.wallet.create({data:{userId:u.id,money:10000}});
   const tax=new TaxService(db),drivers=new DriverService(db,{}, {publish(){}},{},{},tax);
-  const profile=await drivers.createProfile(u.id,{carModel:'QA',carNumber:'QA01',taxCountry:'KZ'});await tx.driverProfile.update({where:{id:profile.id},data:{status:'ACTIVE'}});
+  const vehicle={carModel:'QA',carNumber:'QA01',taxCountry:'KZ'};
+  await assert.rejects(drivers.createProfile(u.id,vehicle),/фамилию, имя и отчество/);
+  assert.equal((await tx.user.findUnique({where:{id:u.id}})).role,'PASSENGER');
+  const profile=await drivers.createProfile(u.id,{...vehicle,fullName:'  Иванов  Иван Иванович '});
+  assert.equal((await tx.user.findUnique({where:{id:u.id}})).name,'Иванов Иван Иванович');await tx.driverProfile.update({where:{id:profile.id},data:{status:'ACTIVE'}});
   await drivers.setOnline(u.id,{isOnline:true,cityId:city.id});assert.equal((await tx.driverOnline.findUnique({where:{driverId:profile.id}})).isOnline,true);
   const event={key:randomUUID(),userId:u.id,sourceKind:'CITY',sourceId:randomUUID(),gross:10000,currency:'KZT',occurredAt:new Date()};
   assert.equal(await recordTaxIncome(db,event),null);assert.equal((await tx.wallet.findUnique({where:{userId:u.id}})).money,10000);

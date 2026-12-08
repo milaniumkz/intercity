@@ -11,6 +11,86 @@ compose() {
 }
 
 case "$ACTION" in
+  reset-customers)
+    [[ "$TARGET" =~ ^[0-9a-f]{40}$ ]] || { echo 'Expected deployed commit SHA is required' >&2; exit 1; }
+    test "$(cat "$APP_ROOT/current_commit")" = "$TARGET"
+    sql="/tmp/intercity-reset-customers-$TARGET.sql"
+    test -s "$sql"
+    umask 077
+    shared="$APP_ROOT/shared"
+    backup="$(mktemp -d "$APP_ROOT/backups/reset-customers-$(date -u +%Y%m%d-%H%M%S)-XXXXXX")"
+
+    reset_psql() {
+      docker exec -i intercity-postgres sh -c 'exec psql -XqAt -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1'
+    }
+    resume_backend() {
+      compose start backend
+    }
+    trap resume_backend EXIT
+    compose stop backend
+    docker exec intercity-postgres sh -c 'exec pg_dump -Fc -U "$POSTGRES_USER" -d "$POSTGRES_DB"' > "$backup/database.dump"
+    test -s "$backup/database.dump"
+    docker exec -i intercity-postgres pg_restore --list < "$backup/database.dump" > "$backup/contents.txt"
+    test -s "$backup/contents.txt"
+    tar -C "$shared" -czf "$backup/uploads.tar.gz" uploads
+    tar -C "$shared" --exclude=technical-data/owner-access.json -czf "$backup/technical-data.tar.gz" technical-data
+    tar -tzf "$backup/uploads.tar.gz" >/dev/null
+    tar -tzf "$backup/technical-data.tar.gz" >/dev/null
+    echo "Verified private database and file backups: $backup"
+
+    reset_psql > "$backup/identity-directories.txt" <<'SQL'
+SELECT id FROM "User" WHERE role <> 'ADMIN'
+UNION SELECT id FROM "DriverProfile"
+UNION SELECT directory FROM "AccountDeletionFileJob";
+SQL
+    reset_psql > "$backup/private-files.txt" <<'SQL'
+SELECT path FROM "TechFile"
+WHERE "userId" IN (SELECT id FROM "User" WHERE role <> 'ADMIN')
+   OR "objectId" IN (SELECT id FROM "DriverProfile")
+   OR "objectId" IN (SELECT directory FROM "AccountDeletionFileJob");
+SQL
+    reset_psql < "$sql" > "$backup/result.json"
+    cat "$backup/result.json"
+    rm -f -- "$sql"
+
+    # Use the backend image and its normal mount ownership for private data.
+    compose run --rm -T --no-deps --entrypoint /bin/sh backend -eu -c '
+      uploads=${UPLOAD_DIR:-/app/uploads}
+      private=${TECH_STORAGE_DIR:-/app/technical-data}
+      test "$uploads" = /app/uploads
+      test "$private" = /app/technical-data
+      test -d "$uploads"
+      find "$uploads" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+      while IFS= read -r record; do
+        case "$record" in
+          directory:*)
+            id=${record#directory:}
+            if printf "%s\n" "$id" | grep -Eq "^[a-fA-F0-9-]{36}$"; then
+              rm -rf -- "$private/identity/$id"
+              test ! -e "$private/identity/$id"
+            fi
+            ;;
+          file:*)
+            name=${record#file:}
+            if printf "%s\n" "$name" | grep -Eq "^[a-f0-9]{32}\.bin$"; then
+              rm -f -- "$private/$name"
+              test ! -e "$private/$name"
+            fi
+            ;;
+        esac
+      done
+      test -z "$(find "$uploads" -mindepth 1 -maxdepth 1 -print -quit)"
+    ' < <(sed 's/^/directory:/' "$backup/identity-directories.txt"; sed 's/^/file:/' "$backup/private-files.txt")
+
+    resume_backend
+    trap - EXIT
+    for attempt in {1..30}; do
+      if curl -fsS https://api.intercity.89-207-255-27.sslip.io/health; then exit 0; fi
+      sleep 2
+    done
+    echo 'API did not become healthy after customer reset' >&2
+    exit 1
+    ;;
   enable-kz-tax-accounting)
     [[ "$TARGET" =~ ^[0-9a-f]{40}$ ]] || { echo 'Expected deployed commit SHA is required' >&2; exit 1; }
     test "$(cat "$APP_ROOT/current_commit")" = "$TARGET"

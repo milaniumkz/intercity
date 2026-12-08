@@ -2,6 +2,12 @@ import { IsString, IsNumber, IsOptional, IsBoolean, IsInt, Min, Max, IsISO8601, 
 import { ApiProperty, ApiPropertyOptional, PickType } from '@nestjs/swagger';
 
 export class CreateDriverProfileDto {
+    @ApiPropertyOptional()
+    @IsOptional()
+    @IsString()
+    fullName?: string;
+
+
     @IsOptional()
     @IsIn(['KZ', 'RU'])
     taxCountry?: string;
