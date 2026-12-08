@@ -498,6 +498,7 @@ class _OrderScreenState extends State<OrderScreen> {
   int _orderStep = 0; // 0 mode, 1 route, 2 options, 3 confirm
   String _paymentMethod = paymentMethodCash;
   bool _savedCardReady = false;
+  bool _showOnlineCards = true;
   String? _savedCardLast4;
   String _vehicleClass = vehicleClassEconomy;
   bool _intercityWholeCabin = false;
@@ -799,6 +800,12 @@ class _OrderScreenState extends State<OrderScreen> {
           .whereType<Map>()
           .where((c) => c['isDefault'] == true);
       setState(() {
+        _showOnlineCards = data['onlineCardPaymentsEnabled'] != false;
+        if (!_showOnlineCards && _paymentMethod == paymentMethodCard) {
+          _paymentMethod = paymentMethodCash;
+          _boardPrice = null;
+          _boardRequestId++;
+        }
         _savedCardReady = data['configured'] == true && cards.isNotEmpty;
         _savedCardLast4 = cards.isEmpty ? null : '${cards.first['last4']}';
       });
@@ -3306,6 +3313,7 @@ class _OrderScreenState extends State<OrderScreen> {
         unawaited(_saveBoardDraft());
         _scheduleAutoBoard();
       },
+      showOnlineCards: _showOnlineCards,
       cardAvailable: _savedCardReady || (_rideCurrency == 'RUB' && _vtbTripAvailable),
       currency: _rideCurrency,
       price: _cityModeIndex == 1
@@ -3337,7 +3345,7 @@ class _OrderScreenState extends State<OrderScreen> {
       commentExpanded: _cityCommentExpanded,
       onCommentToggle: () =>
           setState(() => _cityCommentExpanded = !_cityCommentExpanded),
-      cardPanel: _cityCardsExpanded
+      cardPanel: _showOnlineCards && _cityCardsExpanded
           ? SavedPaymentCards(
               apiClient: _api,
               onReadyChanged: (ready, last4) {
@@ -4018,7 +4026,7 @@ class _OrderScreenState extends State<OrderScreen> {
                   onTap: () => _selectPaymentAndContinue(paymentMethodCash),
                 ),
                 const SizedBox(height: 14),
-                if (_rideCurrency == 'KZT') ...[
+                if (_showOnlineCards && _rideCurrency == 'KZT') ...[
                   SavedPaymentCards(
                       apiClient: _api,
                       onReadyChanged: (ready, last4) {
@@ -4041,7 +4049,7 @@ class _OrderScreenState extends State<OrderScreen> {
                           _selectPaymentAndContinue(paymentMethodCard)),
                   const SizedBox(height: 12),
                 ],
-                if (_rideCurrency == 'RUB') ...[
+                if (_showOnlineCards && _rideCurrency == 'RUB') ...[
                   _boardPaymentRow(
                     title: 'Банковская карта · ВТБ',
                     subtitle: 'Тестовая оплата · 1 ₽ = 7 ₸',
@@ -10725,6 +10733,8 @@ class _OrderScreenState extends State<OrderScreen> {
   }
 
   Future<void> _showPaymentMethodSheet() async {
+    await _loadSavedCardAvailability();
+    if (!mounted) return;
     final methods = paymentMethodsForRequestType(_requestType())
         .where(_paymentMethodEnabled)
         .toList();
@@ -10860,8 +10870,8 @@ class _OrderScreenState extends State<OrderScreen> {
   bool _paymentMethodEnabled(String method) =>
       paymentMethodsForRequestType(_requestType()).contains(method) &&
       (method != paymentMethodCard ||
-          ((_rideCurrency == 'KZT' && _savedCardReady) ||
-              (_rideCurrency == 'RUB' && _vtbTripAvailable)));
+          (_showOnlineCards && ((_rideCurrency == 'KZT' && _savedCardReady) ||
+              (_rideCurrency == 'RUB' && _vtbTripAvailable))));
 
   String _nextPaymentMethod(String current) {
     final methods = paymentMethodsForRequestType(_requestType())

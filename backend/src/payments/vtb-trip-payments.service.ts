@@ -1,3 +1,4 @@
+import { requireOnlineCards } from '../common/payment-modes';
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
 import { PrismaService } from '../prisma.service';
@@ -194,6 +195,7 @@ export class VtbTripPaymentsService implements OnModuleInit, OnModuleDestroy {
             sourceId: trip.id, gross: p.amount, currency: 'RUB', occurredAt: trip.completedAt || new Date() });
     }
     async checkout(userId: string, kind: string, tripId: string) {
+        await requireOnlineCards(this.prisma);
         if (!['CITY','INTERCITY'].includes(kind)) throw new BadRequestException('Некорректный тип поездки');
         const trip: any = kind === 'CITY' ? await this.prisma.order.findUnique({ where: { id: tripId } }) : await this.prisma.intercityRequest.findUnique({ where: { id: tripId } });
         if (!trip || trip.passengerId !== userId) throw new NotFoundException('Поездка не найдена');

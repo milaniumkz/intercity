@@ -1,3 +1,4 @@
+import { PushService } from '../notifications/push.service';
 import { DRIVER_TAX_PAUSED_KEY, offlineUnverifiedTaxDrivers } from '../tax/driver-tax-mode';
 import { lockIncomeAccounting } from '../tax/tax-ledger';
 import { dashboardStatistics } from './dashboard-statistics';
@@ -97,6 +98,7 @@ export class AdminService {
         private prisma: PrismaService,
         private readonly realtimeService: RealtimeService,
         private readonly notificationDispatchService: NotificationDispatchService,
+        private readonly push?: PushService,
     ) { }
 
     private async existingOptionalTables(tableNames: string[]) {
@@ -716,7 +718,7 @@ export class AdminService {
             });
         }
         if (key === 'iosDistributionMode' && !['web','testflight','appstore'].includes(value)) throw new BadRequestException('Выберите web, testflight или appstore');
-        if (key === 'kassa24SavedCardsEnabled' && !['true','false'].includes(value)) throw new BadRequestException('Укажите true или false');
+        if (['kassa24SavedCardsEnabled', 'onlineCardPaymentsEnabled', 'legacyPayoutEnabled', 'manualKaspiPayoutEnabled'].includes(key) && !['true','false'].includes(value)) throw new BadRequestException('Укажите true или false');
         if (key === 'kassa24AcquiringId' && (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)) || Number(value) <= 0)) throw new BadRequestException('Укажите числовой acquiringId терминала Kassa24');
         if (['driverDailyBonusKZT', 'driverDailyBonusRUB'].includes(key)) {
             try { parseDailyBonus(value); } catch (error: any) { throw new BadRequestException(error.message); }
@@ -824,9 +826,10 @@ export class AdminService {
     }
 
     // Payouts
-    async getPayouts() {
+    async getPayouts(kaspi = false) {
         return this.prisma.payoutRequest.findMany({
-            orderBy: { createdAt: 'desc' },
+            where: { kaspiPhone: kaspi ? { not: null } : null },
+            orderBy: [{ status: 'asc' }, { createdAt: 'desc' }],
             select: {
                 id: true,
                 walletId: true,
@@ -834,6 +837,7 @@ export class AdminService {
                 currency: true,
                 status: true,
                 adminId: true,
+                ...(kaspi ? { kaspiPhone: true, recipientName: true, source: true } : {}),
                 createdAt: true,
                 updatedAt: true,
                 wallet: {
@@ -927,7 +931,7 @@ export class AdminService {
         return lines.join('\n');
     }
 
-    async approvePayout(id: string) {
+    async approvePayout(id: string, adminId?: string) {
         const payout = await this.prisma.payoutRequest.findUnique({
             where: { id },
             select: {
@@ -936,6 +940,9 @@ export class AdminService {
                 amount: true,
                 currency: true,
                 status: true,
+                kaspiPhone: true,
+                wallet: { select: { userId: true, user: { select: { role: true } } } },
+                source: true,
             },
         });
         if (!payout) throw new NotFoundException('Payout not found');
@@ -943,9 +950,16 @@ export class AdminService {
             throw new BadRequestException(`Payout already ${payout.status.toLowerCase()}`);
         }
         if (await this.resolvePayoutRefundSource(this.prisma, id) === 'BONUS') throw new BadRequestException('Бонусы не выводятся. Отклоните заявку, чтобы вернуть бонусы.');
-        const updated = await this.prisma.payoutRequest.update({
-            where: { id },
-            data: { status: 'APPROVED' },
+        const updated = await this.prisma.$transaction(async tx => {
+            const claimed = await tx.payoutRequest.updateMany({
+                where: { id, status: 'PENDING' },
+                data: { status: 'APPROVED', adminId },
+            });
+            if (claimed.count !== 1) throw new BadRequestException('Заявка уже обработана');
+            return tx.payoutRequest.findUniqueOrThrow({
+                where: { id },
+                select: { id: true, amount: true, walletId: true, status: true },
+            });
         });
         this.realtimeService.publish({
             type: 'finance.payout.approved',
@@ -954,10 +968,11 @@ export class AdminService {
             at: new Date().toISOString(),
             payload: { amount: updated.amount, walletId: updated.walletId },
         });
+        if (payout.kaspiPhone) this.notifyKaspiPayout(payout, true);
         return updated;
     }
 
-    async rejectPayout(id: string) {
+    async rejectPayout(id: string, adminId?: string) {
         const payout = await this.prisma.payoutRequest.findUnique({
             where: { id },
             select: {
@@ -966,6 +981,9 @@ export class AdminService {
                 amount: true,
                 currency: true,
                 status: true,
+                kaspiPhone: true,
+                wallet: { select: { userId: true, user: { select: { role: true } } } },
+                source: true,
             },
         });
         if (!payout) throw new NotFoundException('Payout not found');
@@ -989,7 +1007,7 @@ export class AdminService {
             payoutSource = await this.resolvePayoutRefundSource(tx, id);
             const refundToBonus = payoutSource === 'BONUS';
             const claimed = await tx.payoutRequest.updateMany({
-                where: { id, status: 'PENDING' }, data: { status: 'REJECTED' },
+                where: { id, status: 'PENDING' }, data: { status: 'REJECTED', adminId },
             });
             if (claimed.count !== 1) throw new BadRequestException('Payout already processed');
             await tx.wallet.update({
@@ -1007,9 +1025,10 @@ export class AdminService {
                     amount: payout.amount,
                     currency: payout.currency,
                     payoutRequestId: payout.id,
-                    note: 'Admin rejected payout, funds returned',
+                    note: payout.kaspiPhone ? 'Резерв вывода Kaspi возвращён' : 'Admin rejected payout, funds returned',
+                    actorUserId: adminId,
                 },
-            }).catch(() => null);
+            });
         });
         this.realtimeService.publish({
             type: 'finance.payout.rejected',
@@ -1018,7 +1037,22 @@ export class AdminService {
             at: new Date().toISOString(),
             payload: { amount: payout.amount, currency: payout.currency, walletId: payout.walletId, source: payoutSource },
         });
+        if (payout.kaspiPhone) this.notifyKaspiPayout(payout, false);
         return { success: true };
+    }
+
+    private notifyKaspiPayout(payout: {
+        id: string; amount: number; source: string;
+        wallet: { userId: string; user: { role: string } };
+    }, paid: boolean) {
+        const amount = new Intl.NumberFormat('ru-KZ', { maximumFractionDigits: 2 }).format(payout.amount);
+        const route = payout.source === 'REFERRAL' ? '/referral-account'
+            : payout.wallet.user.role === 'DRIVER' ? '/driver/wallet' : '/profile';
+        void this.push?.sendToUser(payout.wallet.userId, {
+            title: paid ? 'Вывод через Kaspi выполнен' : 'Вывод через Kaspi отменён',
+            body: paid ? `${amount} ₸ переведено на ваш Kaspi.` : `${amount} ₸ вернулось на доступный баланс.`,
+            data: { type: 'wallet_payout', messageId: payout.id, status: paid ? 'APPROVED' : 'REJECTED', route },
+        }).catch(() => this.logger.warn('Не удалось отправить уведомление о выплате Kaspi'));
     }
 
     private async resolvePayoutRefundSource(

@@ -684,6 +684,12 @@ export class AdminController {
         return this.adminService.getPayouts();
     }
 
+    @Get('kaspi-payouts')
+    async getKaspiPayouts(@Request() req) {
+        await this.ensurePermission(req, 'finance.view');
+        return this.adminService.getPayouts(true);
+    }
+
     @Get('wallet-transactions')
     @ApiOperation({ summary: 'Get wallet transactions for finance audit' })
     async getWalletTransactions(
@@ -754,7 +760,7 @@ export class AdminController {
             'payout.approve',
             `PayoutRequest:${id}`,
             { reason },
-            () => this.adminService.approvePayout(id),
+            () => this.adminService.approvePayout(id, req.user.sub),
         );
     }
 
@@ -768,7 +774,7 @@ export class AdminController {
             'payout.reject',
             `PayoutRequest:${id}`,
             { reason },
-            () => this.adminService.rejectPayout(id),
+            () => this.adminService.rejectPayout(id, req.user.sub),
         );
     }
 

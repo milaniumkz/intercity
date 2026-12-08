@@ -136,6 +136,7 @@ class _IntercityAdminAppState extends State<IntercityAdminApp> {
         '/whatsapp': (context) => const WhatsappPage(),
         '/settings': (context) => const AdminSettingsPage(),
         '/topups': (context) => const AdminTopupsPage(),
+        '/kaspi-payouts': (context) => const AdminPayoutsPage(kaspi: true),
         '/payouts': (context) => const AdminPayoutsPage(),
         '/identity-history': (context) => const AdminIdentityHistoryPage(),
         '/identity-reviews': (context) => const AdminPeoplePage(drivers: true),

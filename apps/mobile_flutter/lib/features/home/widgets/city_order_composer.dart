@@ -24,6 +24,7 @@ class CityOrderComposer extends StatelessWidget {
       required this.paymentMethod,
       required this.onPaymentSelected,
       required this.cardAvailable,
+      this.showOnlineCards = true,
       required this.currency,
       required this.price,
       required this.routeMeta,
@@ -50,6 +51,7 @@ class CityOrderComposer extends StatelessWidget {
       canOrder,
       cardAvailable,
       commentExpanded;
+  final bool showOnlineCards;
   final VoidCallback onCommentToggle;
   final void Function(bool) onFieldSelected;
   final void Function(String, bool) onAddressChanged;
@@ -257,7 +259,7 @@ class CityOrderComposer extends StatelessWidget {
                           Row(children: [
                             for (final value in [
                               paymentMethodCash,
-                              if (currency == 'KZT' || currency == 'RUB')
+                              if (showOnlineCards && (currency == 'KZT' || currency == 'RUB'))
                                 paymentMethodCard,
                               paymentMethodBonus
                             ])

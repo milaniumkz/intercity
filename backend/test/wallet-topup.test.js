@@ -4,7 +4,7 @@ test('topup readiness blocks demo and unconfigured payment links before contacti
  const saved={...process.env};try{
   process.env.KASSA24_DEMO='true';process.env.KASSA24_LOGIN='qa-merchant';process.env.KASSA24_PASSWORD='qa-only';
   const row={id:'qa-topup',provider:'ONLINE',amount:1000,currency:'KZT',status:'PENDING'};let creates=0;
-  const db={appSettings:{findUnique:async()=>null},driverProfile:{findUnique:async()=>null},wallet:{findUnique:async()=>({id:'wallet',user:{phone:'+77000000000'}})},topupRequest:{create:async()=>{creates++;return row},update:async({data})=>({...row,...data})}};
+  const db={appSettings:{findUnique:async()=>null,findMany:async()=>[]},driverProfile:{findUnique:async()=>null},wallet:{findUnique:async()=>({id:'wallet',user:{phone:'+77000000000'}})},topupRequest:{create:async()=>{creates++;return row},update:async({data})=>({...row,...data})}};
   const demo=new WalletService(db,{});demo.gateway.create=async()=>{throw Error('Demo must never open payment')};assert.equal((await demo.createTopupRequest('user',{amount:1000},'DRIVER')).paymentUrl,null);
   process.env.KASSA24_DEMO='false';process.env.KASSA24_PASSWORD='';const missing=new WalletService(db,{});assert.equal((await missing.createTopupRequest('user',{amount:1000},'DRIVER')).provider,'MANUAL');
   for(const amount of[0,-1,NaN,Infinity,1000.001,10000001])await assert.rejects(missing.createTopupRequest('user',{amount},'DRIVER'));assert.equal(creates,2);

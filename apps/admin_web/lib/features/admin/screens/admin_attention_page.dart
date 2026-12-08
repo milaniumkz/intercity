@@ -16,6 +16,7 @@ const attentionCategories = {
   'driver': 'Документы водителей',
   'topup': 'Пополнения',
   'payout': 'Выплаты',
+  'kaspi-payout': 'Kaspi выводы',
   'complaint': 'Обращения',
   'technical': 'Технические проблемы'
 };

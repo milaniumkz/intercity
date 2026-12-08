@@ -1,3 +1,4 @@
+import { paymentModes } from '../common/payment-modes';
 import { driverTaxIntegrationPaused, offlineUnverifiedTaxDrivers } from './driver-tax-mode';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from 'crypto';
@@ -48,7 +49,7 @@ export class TaxService {
             const config = await taxSettings(tx);
             const income = await tx.taxIncomeEntry.findMany({ where: { ownerKey: userId }, orderBy: { occurredAt: 'desc' }, take: 100 });
             const pending = await tx.taxIncomeEntry.aggregate({ where: { ownerKey: userId, sourceKind: 'REFERRAL', status: 'REVIEW', currency: 'KZT' }, _sum: { gross: true } });
-            return { driverTaxIntegrationPaused: await driverTaxIntegrationPaused(tx), profile: this.publicProfile(profile), isDriver: !!driver, enabled: config.enabled, consentVersion: TAX_CONSENT_VERSION,
+            return { paymentModes: await paymentModes(tx), driverTaxIntegrationPaused: await driverTaxIntegrationPaused(tx), profile: this.publicProfile(profile), isDriver: !!driver, enabled: config.enabled, consentVersion: TAX_CONSENT_VERSION,
                 referralBalance: wallet?.referralMoney ?? money(0), minPayout: config.minPayout,
                 pendingReferral: pending._sum.gross ?? money(0), income,
                 period: kazakhstanPeriod(new Date()) };

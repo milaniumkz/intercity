@@ -1,3 +1,4 @@
+import { paymentModes, requireOnlineCards, cardPaymentsPausedMessage } from '../common/payment-modes';
 import { VtbTripPaymentsService } from './vtb-trip-payments.service';
 import { lockIncomeAccounting, recordTaxIncome } from '../tax/tax-ledger';
 import { Injectable, BadRequestException, NotFoundException, OnModuleInit, OnModuleDestroy, Logger, Optional } from '@nestjs/common';
@@ -62,12 +63,16 @@ export class CardPaymentsService implements OnModuleInit, OnModuleDestroy {
     }
     private publicCard(card:any) { return {id:card.id,last4:card.last4,isDefault:card.isDefault}; }
     async listCards(userId:string) {
+        if (!(await paymentModes(this.prisma)).onlineCardPaymentsEnabled) {
+            return {configured:false, onlineCardPaymentsEnabled:false, currencies:[], message:cardPaymentsPausedMessage, cards:[]};
+        }
         if (this.vtb && await this.vtb.isRussian(userId)) return this.vtb.cards(userId);
         const config=await this.configuration();
         const cards=await this.prisma.savedPaymentCard.findMany({where:{userId,active:true,demo:this.demo},orderBy:{createdAt:'desc'}});
         return {configured:config.configured,currencies:config.currencies,message:config.message,cards:cards.map(c=>this.publicCard(c))};
     }
     async bind(userId:string) {
+        await requireOnlineCards(this.prisma);
         if (this.vtb && await this.vtb.isRussian(userId)) return this.vtb.bind(userId);
         const config=await this.configuration();
         if (!config.configured) throw new BadRequestException(config.message);
@@ -149,6 +154,7 @@ export class CardPaymentsService implements OnModuleInit, OnModuleDestroy {
         return this.listCards(userId);
     }
     async cardForOrder(userId:string,currency:string) {
+        await requireOnlineCards(this.prisma);
         if (currency==='RUB' && this.vtb) return this.vtb.cardForOrder(userId);
         const config=await this.configuration();
         if (!config.configured || currency!=='KZT') throw new BadRequestException(currency==='RUB'?'Автосписание в рублях пока недоступно. Выберите наличные или перевод.':'Оплата картой пока недоступна');
