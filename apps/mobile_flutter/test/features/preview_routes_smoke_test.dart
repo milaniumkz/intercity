@@ -549,7 +549,8 @@ void main() {
     expect(find.textContaining('1 бонус = 1 ₸'), findsOneWidget);
     await tester.drag(find.byType(Scrollable).first, const Offset(0, -360));
     await tester.pump();
-    expect(find.text('Создать заявку на вывод'), findsWidgets);
+    expect(find.text('Вывести на карту'), findsNothing);
+    expect(find.text('Вывести через Kaspi'), findsNothing);
     expect(find.textContaining('Выплаты'), findsNothing);
     expect(find.textContaining('Выплата'), findsNothing);
 

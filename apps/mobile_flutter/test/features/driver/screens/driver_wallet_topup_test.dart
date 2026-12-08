@@ -7,6 +7,7 @@ import 'package:intercity_mobile/features/driver/screens/driver_wallet_page.dart
 
 class _Api extends ApiClient {
   Map? created;
+  Map<String, dynamic>? paymentModes;
   Map<String, dynamic>? kaspiInstructions;
   bool pending = false;
   bool approved = true;
@@ -32,6 +33,7 @@ class _Api extends ApiClient {
                   }
               : {
                   'money': money,
+                  if (paymentModes != null) 'paymentModes': paymentModes,
                   'bonus': 0,
                   'withdrawable': money,
                   'transactions': [],
@@ -103,6 +105,31 @@ void main() {
     await tester.pumpWidget(MaterialApp.router(routerConfig: router));
     await tester.pumpAndSettle();
   }
+
+  testWidgets('server hides online top-ups and legacy payout in Kaspi mode',
+      (tester) async {
+    final api = _Api()
+      ..money = 5100
+      ..paymentModes = {
+        'onlineCardPaymentsEnabled': false,
+        'legacyPayoutEnabled': false,
+        'manualKaspiPayoutEnabled': true,
+      };
+    await open(tester, api);
+    await tester.tap(find.text('Пополнить'));
+    await tester.pumpAndSettle();
+    expect(find.text('Kaspi'), findsOneWidget);
+    expect(find.text('Онлайн картой'), findsNothing);
+    await tester.tap(find.text('Отмена'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('Вывести через Kaspi'), 260);
+    expect(find.text('Вывести на карту'), findsNothing);
+    await tester.tap(find.text('Вывести через Kaspi'));
+    await tester.pumpAndSettle();
+    expect(find.text('Номер телефона Kaspi'), findsOneWidget);
+    expect(find.textContaining('минимум 100 ₸'), findsOneWidget);
+    expect(find.text('Номер карты'), findsNothing);
+  });
 
   testWidgets(
       'Kaspi shows account without making a card payment or claiming credit',
