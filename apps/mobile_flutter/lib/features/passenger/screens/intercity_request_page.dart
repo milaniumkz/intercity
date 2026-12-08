@@ -1358,7 +1358,8 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
             child: child);
   }
 
-  Widget _intercityOfferTile(Map<String, dynamic> offer) {
+  Widget _intercityOfferTile(Map<String, dynamic> offer,
+      {required bool timed}) {
     final user = offer['driver'] is Map
         ? Map<String, dynamic>.from(offer['driver'] as Map)
         : <String, dynamic>{};
@@ -1425,18 +1426,20 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
                             fontWeight: FontWeight.w900)))),
           ]),
           const SizedBox(height: 8),
-          Row(children: [
-            const Icon(Icons.timer_outlined, size: 15, color: Colors.white70),
-            const SizedBox(width: 6),
-            Text('Ответьте за ${_intercityOfferSeconds(offer)} сек.',
-                style: const TextStyle(color: Colors.white70, fontSize: 12)),
-          ]),
-          const SizedBox(height: 6),
-          LinearProgressIndicator(
-              value: _intercityOfferSeconds(offer) / 30,
-              minHeight: 3,
-              color: AppTheme.primaryColor,
-              backgroundColor: Colors.white12),
+          if (timed) ...[
+            Row(children: [
+              const Icon(Icons.timer_outlined, size: 15, color: Colors.white70),
+              const SizedBox(width: 6),
+              Text('Ответьте за ${_intercityOfferSeconds(offer)} сек.',
+                  style: const TextStyle(color: Colors.white70, fontSize: 12)),
+            ]),
+            const SizedBox(height: 6),
+            LinearProgressIndicator(
+                value: _intercityOfferSeconds(offer) / 30,
+                minHeight: 3,
+                color: AppTheme.primaryColor,
+                backgroundColor: Colors.white12),
+          ],
           const SizedBox(height: 8),
           Row(
             children: [
@@ -2014,14 +2017,16 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
         (hasUnconfirmedLocation(request, isFrom: true) ||
             hasUnconfirmedLocation(request, isFrom: false));
     final normalizedStatus = status.toUpperCase();
-    final topOffers = requestType == 'INTERCITY' && normalizedStatus == 'OPEN'
+    final timedOffers = requestType == 'INTERCITY';
+    final useTopOffers = (timedOffers || requestType.startsWith('DELIVERY')) &&
+        normalizedStatus == 'OPEN';
+    final topOffers = useTopOffers
         ? offers
-            .where((o) =>
-                o['status'] == 'PENDING' && _intercityOfferSeconds(o) > 0)
+            .where((offer) =>
+                offer['status'] == 'PENDING' &&
+                (!timedOffers || _intercityOfferSeconds(offer) > 0))
             .toList()
         : <Map<String, dynamic>>[];
-    final useTopOffers =
-        requestType == 'INTERCITY' && normalizedStatus == 'OPEN';
 
     if (request != null &&
         const {
@@ -2038,7 +2043,11 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
     return Scaffold(
       backgroundColor: isDark ? AppTheme.darkBackground : AppTheme.lightSurface,
       bottomNavigationBar: Column(mainAxisSize: MainAxisSize.min, children: [
-        VtbTripPaymentPanel(api: _api, kind: 'INTERCITY', tripId: widget.requestId, trip: _request),
+        VtbTripPaymentPanel(
+            api: _api,
+            kind: 'INTERCITY',
+            tripId: widget.requestId,
+            trip: _request),
         const PassengerBottomNav(currentIndex: 1),
       ]),
       body: SafeArea(
@@ -2304,8 +2313,9 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
                       panelKey:
                           const ValueKey('passenger-top-intercity-offers'),
                       offerCount: topOffers.length,
-                      itemBuilder: (_, index) =>
-                          _intercityOfferTile(topOffers[index]))),
+                      itemBuilder: (_, index) => _intercityOfferTile(
+                          topOffers[index],
+                          timed: timedOffers))),
           ],
         ),
       ),
@@ -2390,7 +2400,11 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
     return Scaffold(
       backgroundColor: isDark ? AppTheme.darkBackground : AppTheme.lightSurface,
       bottomNavigationBar: Column(mainAxisSize: MainAxisSize.min, children: [
-        VtbTripPaymentPanel(api: _api, kind: 'INTERCITY', tripId: widget.requestId, trip: _request),
+        VtbTripPaymentPanel(
+            api: _api,
+            kind: 'INTERCITY',
+            tripId: widget.requestId,
+            trip: _request),
         const PassengerBottomNav(currentIndex: 1),
       ]),
       body: SafeArea(

@@ -141,6 +141,10 @@ export class PushService {
                 this.accessToken = { value: result.access_token, expires: Date.now() + (result.expires_in - 60) * 1000 };
             }
             const offer = payload.data?.type === 'driver_offer';
+            const tripStatus = ['order_status', 'passenger_leaving'].includes(String(payload.data?.type ?? ''));
+            const sound = offer ? 'intercity_order' : tripStatus ? 'intercity_status' : 'default';
+            const channelId = offer ? 'intercity_driver_offers_v2'
+                : tripStatus ? 'intercity_trip_status_v1' : 'intercity_default_channel';
             const expiresAt = Date.parse(String(payload.data?.expiresAt ?? ''));
             const ttl = offer && Number.isFinite(expiresAt)
                 ? Math.max(0, Math.min(120, Math.floor((expiresAt - Date.now()) / 1000)))
@@ -153,8 +157,8 @@ export class PushService {
                     token,
                     notification: { title: payload.title, body: payload.body },
                     data: this.stringifyData(payload.data ?? {}),
-                    android: { priority: 'high', ttl: `${ttl}s`, notification: { channel_id: offer ? 'intercity_driver_offers_v2' : 'intercity_default_channel', sound: offer ? 'intercity_order' : 'default' } },
-                    apns: { payload: { aps: { sound: offer ? 'intercity_order.wav' : 'default', ...(offer ? { 'interruption-level': 'time-sensitive' } : {}) } } },
+                    android: { priority: 'high', ttl: `${ttl}s`, notification: { channel_id: channelId, sound } },
+                    apns: { payload: { aps: { sound: sound === 'default' ? sound : sound + '.wav', ...(offer ? { 'interruption-level': 'time-sensitive' } : {}) } } },
                     webpush: { headers: { Urgency: 'high', TTL: String(ttl) }, notification: { tag: webNotificationTag(payload), renotify: false, requireInteraction: offer } },
                 } }),
                 signal: AbortSignal.timeout(10000),

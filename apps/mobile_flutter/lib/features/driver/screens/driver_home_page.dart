@@ -110,6 +110,9 @@ class _DriverHomePageState extends State<DriverHomePage>
   Timer? _offerCountdownTimer;
   Timer? _auctionOfferWaitTimer;
   bool _loadingNearby = false;
+  bool _nearbyRefreshQueued = false;
+  bool _auctionBoardOpen = false;
+  final _homeControlsKey = GlobalKey();
   bool _showHomeWithActiveTrip = false;
   final Set<String> _notifiedDeliveryIds = {};
   bool _updatingLocation = false;
@@ -198,7 +201,7 @@ class _DriverHomePageState extends State<DriverHomePage>
       final orderId = (payload['orderId'] ?? '').toString();
       if (orderId.isEmpty) return;
       _pendingOfferOrderId = orderId;
-      await _loadNearby(silent: true);
+      await _loadNearby(silent: true, urgent: true);
       await _showPendingOfferDialogIfNeeded();
     });
   }
@@ -653,14 +656,17 @@ class _DriverHomePageState extends State<DriverHomePage>
     _applyDriverPosition(pos);
   }
 
-  Future<void> _loadNearby({bool silent = false}) async {
+  Future<void> _loadNearby({bool silent = false, bool urgent = false}) async {
     if (_isWaitingAuctionDecision) {
       if (mounted && !silent) {
         setState(() => _message = 'Ждём ответ пассажира по вашей цене.');
       }
       return;
     }
-    if (_loadingNearby) return;
+    if (_loadingNearby) {
+      _nearbyRefreshQueued = _nearbyRefreshQueued || urgent;
+      return;
+    }
     _loadingNearby = true;
     try {
       final oldIds = _nearby
@@ -703,6 +709,10 @@ class _DriverHomePageState extends State<DriverHomePage>
       await _showTopupRequiredDialogIfNeeded(message);
     } finally {
       _loadingNearby = false;
+      if (_nearbyRefreshQueued) {
+        _nearbyRefreshQueued = false;
+        if (mounted && _isOnline) unawaited(_loadNearby(silent: true));
+      }
     }
   }
 
@@ -861,7 +871,7 @@ class _DriverHomePageState extends State<DriverHomePage>
         )
         .catchError((Object _) {}));
     if (_appLifecycleState == AppLifecycleState.resumed) {
-      if (_offerDialogOpen) {
+      if (_offerDialogOpen || _auctionBoardOpen) {
         _pendingOfferOrderId = firstId;
       } else {
         unawaited(_showOfferAcceptDialog(first));
@@ -873,7 +883,11 @@ class _DriverHomePageState extends State<DriverHomePage>
   }
 
   Future<void> _showPendingOfferDialogIfNeeded() async {
-    if (!mounted || _offerDialogOpen || _activeOrder != null || !_isOnline) {
+    if (!mounted ||
+        _offerDialogOpen ||
+        _auctionBoardOpen ||
+        _activeOrder != null ||
+        !_isOnline) {
       return;
     }
     final pendingId = _pendingOfferOrderId;
@@ -2668,6 +2682,10 @@ class _DriverHomePageState extends State<DriverHomePage>
           return;
         }
       }
+      if (type == 'order.dispatch.offered' && _isOnline) {
+        await _loadNearby(silent: true, urgent: true);
+        return;
+      }
       final now = DateTime.now();
       final last = _lastRealtimeRefreshAt;
       if (last != null && now.difference(last).inMilliseconds < 800) return;
@@ -3055,7 +3073,7 @@ class _DriverHomePageState extends State<DriverHomePage>
   int get _auctionWaitSecondsLeft {
     final until = _waitingAuctionUntil;
     if (until == null) return 0;
-    return until.difference(DateTime.now()).inSeconds.clamp(0, 30);
+    return until.difference(DateTime.now()).inSeconds.clamp(0, 60);
   }
 
   void _startAuctionOfferWait(String orderId,
@@ -3068,7 +3086,7 @@ class _DriverHomePageState extends State<DriverHomePage>
       _waitingAuctionOrderId = orderId;
       _waitingAuctionOfferId = offerId;
       _waitingAuctionUntil =
-          expiresAt ?? DateTime.now().add(const Duration(seconds: 30));
+          expiresAt ?? DateTime.now().add(const Duration(seconds: 60));
       _nearby = const [];
     });
     _auctionOfferWaitTimer = Timer.periodic(
@@ -3774,7 +3792,7 @@ class _DriverHomePageState extends State<DriverHomePage>
                   borderRadius: BorderRadius.circular(999),
                   child: LinearProgressIndicator(
                     minHeight: 8,
-                    value: _auctionWaitSecondsLeft / 30,
+                    value: _auctionWaitSecondsLeft / 60,
                     backgroundColor: Colors.white.withValues(alpha: 0.10),
                     valueColor: const AlwaysStoppedAnimation<Color>(
                       AppTheme.secondaryColor,
@@ -3783,7 +3801,7 @@ class _DriverHomePageState extends State<DriverHomePage>
                 ),
                 const SizedBox(height: 14),
                 const Text(
-                  'Пока пассажир выбирает предложение, новые заказы вам не приходят. Если пассажир не ответит за 30 секунд, вы автоматически вернётесь на линию.',
+                  'Пока пассажир выбирает предложение, новые заказы вам не приходят. Если пассажир не ответит за 60 секунд, вы автоматически вернётесь на линию.',
                   style: TextStyle(color: Colors.white70, height: 1.35),
                 ),
                 const SizedBox(height: 14),
@@ -4359,8 +4377,102 @@ class _DriverHomePageState extends State<DriverHomePage>
     );
   }
 
+  Future<List<Map<String, dynamic>>> _loadOpenAuctions() async {
+    final response = await _api.get('/driver/orders/auction');
+    return (response.data as List)
+        .cast<Map>()
+        .map((order) => Map<String, dynamic>.from(order))
+        .toList();
+  }
+
+  Future<void> _showAuctionBoard() async {
+    if (_auctionBoardOpen) return;
+    _auctionBoardOpen = true;
+    Future<List<Map<String, dynamic>>>? orders =
+        _isOnline ? _loadOpenAuctions() : null;
+    try {
+      final order = await showDialog<Map<String, dynamic>>(
+        context: context,
+        builder: (dialog) => StatefulBuilder(
+          builder: (context, update) => AlertDialog(
+            title: const Text('Аукционные заказы'),
+            content: SizedBox(
+              width: 430,
+              child: orders == null
+                  ? const Text(
+                      'Выйдите на линию, чтобы увидеть доступные заказы.')
+                  : FutureBuilder<List<Map<String, dynamic>>>(
+                      future: orders,
+                      builder: (_, snapshot) {
+                        if (snapshot.connectionState != ConnectionState.done) {
+                          return const Center(
+                              child: CircularProgressIndicator());
+                        }
+                        if (snapshot.hasError) {
+                          return Text(errorMessageRu(snapshot.error!));
+                        }
+                        final available = snapshot.data ?? [];
+                        if (available.isEmpty) {
+                          return const Text(
+                              'Пока нет открытых аукционов рядом.');
+                        }
+                        return SingleChildScrollView(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              for (final item in available)
+                                ListTile(
+                                  title: Text(
+                                      '${item['fromAddress']} → ${item['toAddress']}'),
+                                  subtitle: Text(
+                                      '${item['price']} ${rideCurrencySymbol(item)}'),
+                                  trailing: const Icon(Icons.chevron_right),
+                                  onTap: () => Navigator.pop(dialog, item),
+                                ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+            ),
+            actions: [
+              if (orders != null)
+                TextButton(
+                  onPressed: () => update(() => orders = _loadOpenAuctions()),
+                  child: const Text('Обновить'),
+                ),
+              TextButton(
+                onPressed: () => Navigator.pop(dialog),
+                child: const Text('Закрыть'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (!mounted || order == null) return;
+      final price = await showDialog<double>(
+        context: context,
+        builder: (dialog) => TaxiPriceOfferDialog(
+          order: order,
+          secondsLeft: 0,
+          fromAuctionList: true,
+          onReject: () => Navigator.pop(dialog),
+          onSubmit: (value) => Navigator.pop(dialog, value),
+        ),
+      );
+      if (mounted && price != null) {
+        _stopOfferAlarmIfMatches('${order['id']}');
+        await _sendAuctionOffer('${order['id']}', price.toString());
+      }
+    } finally {
+      _auctionBoardOpen = false;
+      if (mounted) unawaited(_showPendingOfferDialogIfNeeded());
+    }
+  }
+
   Future<void> _showDashboardPopover(BuildContext anchorContext) async {
-    final box = anchorContext.findRenderObject() as RenderBox;
+    final box = (_homeControlsKey.currentContext?.findRenderObject() ??
+        anchorContext.findRenderObject()) as RenderBox;
     final top = box.localToGlobal(Offset.zero).dy + box.size.height + 8;
     unawaited(_loadDriverProfileState(metricsOnly: true));
     unawaited(_loadDriverWallet());
@@ -4453,7 +4565,7 @@ class _DriverHomePageState extends State<DriverHomePage>
             child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Row(children: [
+            Row(key: _homeControlsKey, children: [
               Expanded(
                   child: Material(
                 color: displayOnline
@@ -4516,6 +4628,19 @@ class _DriverHomePageState extends State<DriverHomePage>
                         icon: const Icon(Icons.dashboard_outlined),
                         onPressed: () => _showDashboardPopover(anchorContext))),
               ),
+              const SizedBox(width: 8),
+              Material(
+                color: theme.colorScheme.surface,
+                shape: const CircleBorder(),
+                elevation: 4,
+                child: IconButton(
+                  key: const ValueKey('driver-auction-board-button'),
+                  tooltip: 'Аукционные заказы',
+                  padding: const EdgeInsets.all(14),
+                  icon: const Icon(Icons.list_alt_rounded),
+                  onPressed: _showAuctionBoard,
+                ),
+              ),
             ]),
             if (_showHomeWithActiveTrip && _activeOrder != null)
               Card(
@@ -4545,7 +4670,7 @@ class _DriverHomePageState extends State<DriverHomePage>
                     Text('$_auctionWaitSecondsLeft с'),
                   ]),
                   const SizedBox(height: 10),
-                  LinearProgressIndicator(value: _auctionWaitSecondsLeft / 30),
+                  LinearProgressIndicator(value: _auctionWaitSecondsLeft / 60),
                 ]),
               ),
             ],

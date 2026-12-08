@@ -14,6 +14,32 @@ class DriverOfferSound {
     } catch (_) {}
   }
 
+  static Future<void> prepareStatus() => prepare();
+
+  static Future<void> playStatus() async {
+    try {
+      await prepareStatus().timeout(const Duration(seconds: 1));
+      final context = _context;
+      if (context == null || context.state != 'running') return;
+      final start = context.currentTime;
+      final tone = context.createOscillator();
+      final gain = context.createGain();
+      tone.frequency.value = 880;
+      gain.gain.setValueAtTime(0, start);
+      gain.gain.linearRampToValueAtTime(0.44, start + 0.012);
+      gain.gain.setValueAtTime(0.44, start + 0.17);
+      gain.gain.linearRampToValueAtTime(0, start + 0.28);
+      tone.connect(gain);
+      gain.connect(context.destination);
+      tone.onended = ((web.Event _) {
+        tone.disconnect();
+        gain.disconnect();
+      }).toJS;
+      tone.start(start);
+      tone.stop(start + 0.28);
+    } catch (_) {}
+  }
+
   static Future<void> stop() async {
     _generation++;
     _clearTones();

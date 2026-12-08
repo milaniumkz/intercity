@@ -37,6 +37,29 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
   }
+  testWidgets('delivery offers appear at the top without a countdown',
+      (tester) async {
+    tester.view.physicalSize = const Size(392, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final api = OfferApi(expired: true, requestType: 'DELIVERY_CITY');
+    await tester.pumpWidget(MaterialApp(
+        home: IntercityRequestPage(
+            requestId: 'trip', apiClient: api, enableLiveMap: false)));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+
+    final panel = find.byKey(const ValueKey('passenger-top-intercity-offers'));
+    expect(panel, findsOneWidget);
+    expect(tester.getTopLeft(panel).dy, lessThan(150));
+    expect(find.textContaining('Ответьте за'), findsNothing);
+    await tester
+        .tap(find.descendant(of: panel, matching: find.text('Принять')));
+    await tester.pumpAndSettle();
+    expect(api.actions, ['/intercity/offers/offer/accept']);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('expired intercity offers are not actionable', (tester) async {
     final api = OfferApi(expired: true);
     await tester.pumpWidget(MaterialApp(
@@ -51,8 +74,9 @@ void main() {
 }
 
 class OfferApi extends ApiClient {
-  OfferApi({this.expired = false});
+  OfferApi({this.expired = false, this.requestType = 'INTERCITY'});
   final bool expired;
+  final String requestType;
   final actions = <String>[];
   String status = 'OPEN';
   bool pending = true;
@@ -61,7 +85,7 @@ class OfferApi extends ApiClient {
           {Map<String, dynamic>? queryParameters, Options? options}) async =>
       Response(requestOptions: RequestOptions(path: path), data: {
         'id': 'trip',
-        'requestType': 'INTERCITY',
+        'requestType': requestType,
         'status': status,
         'fromCity': 'Усть-Каменогорск',
         'toCity': 'Семей',

@@ -27,6 +27,17 @@ void onDidReceiveBackgroundNotificationResponse(NotificationResponse response) {
 }
 
 class PushNotificationsService {
+  static const _tripStatusForegroundDetails = NotificationDetails(
+    iOS: DarwinNotificationDetails(presentSound: false),
+    android: AndroidNotificationDetails(
+      'intercity_trip_status_foreground',
+      'Статусы поездки в приложении',
+      importance: Importance.high,
+      priority: Priority.high,
+      playSound: false,
+    ),
+  );
+
   final Set<String> _shownTripNotices = {};
   bool _firstTripNotice(String id, String title) {
     if (!_shownTripNotices.add('$id:$title')) return false;
@@ -143,6 +154,16 @@ class PushNotificationsService {
     await _localNotifications
         .resolvePlatformSpecificImplementation<
             AndroidFlutterLocalNotificationsPlugin>()
+        ?.createNotificationChannel(const AndroidNotificationChannel(
+          'intercity_trip_status_v1',
+          'Статусы поездки',
+          importance: Importance.high,
+          sound: RawResourceAndroidNotificationSound('intercity_status'),
+        ));
+
+    await _localNotifications
+        .resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin>()
         ?.createNotificationChannel(driverChannel);
 
     await _localNotifications
@@ -158,17 +179,19 @@ class PushNotificationsService {
       return;
     }
     final tripId = message.data['orderId']?.toString();
+    final tripStatus =
+        ['order_status', 'passenger_leaving'].contains(message.data['type']);
     final status = message.data['type'] == 'passenger_leaving'
         ? 'passenger_leaving'
         : message.data['status']?.toString();
-    if (tripId != null && status != null) {
+    if (tripStatus && tripId != null && status != null) {
       unawaited(TripStatusSound.playOnce(tripId, status));
     }
     _payloadStreamController.add(Map<String, dynamic>.from(message.data));
     final notification = message.notification;
     if (notification == null) return;
     if (tripId != null &&
-        ['order_status', 'passenger_leaving'].contains(message.data['type']) &&
+        tripStatus &&
         !_firstTripNotice(tripId, notification.title ?? 'INTERCITY')) {
       return;
     }
@@ -176,16 +199,18 @@ class PushNotificationsService {
       notification.hashCode,
       notification.title ?? 'INTERCITY',
       notification.body ?? '',
-      const NotificationDetails(
-        iOS: DarwinNotificationDetails(presentSound: true),
-        android: AndroidNotificationDetails(
-          'intercity_default_channel',
-          'INTERCITY уведомления',
-          channelDescription: 'Заказы, статусы, сообщения сервиса',
-          importance: Importance.max,
-          priority: Priority.high,
-        ),
-      ),
+      tripStatus
+          ? _tripStatusForegroundDetails
+          : const NotificationDetails(
+              iOS: DarwinNotificationDetails(presentSound: true),
+              android: AndroidNotificationDetails(
+                'intercity_default_channel',
+                'INTERCITY уведомления',
+                channelDescription: 'Заказы, статусы, сообщения сервиса',
+                importance: Importance.max,
+                priority: Priority.high,
+              ),
+            ),
       payload: encodePushPayload(Map<String, dynamic>.from(message.data)),
     );
   }
@@ -254,20 +279,19 @@ class PushNotificationsService {
       notificationId ?? Object.hash(orderId, title),
       title,
       body,
-      NotificationDetails(
-        iOS: DarwinNotificationDetails(
-            presentSound: data?['type'] != 'chat_message'),
-        android: AndroidNotificationDetails(
-          data?['type'] == 'chat_message'
-              ? 'intercity_chat_foreground'
-              : 'intercity_default_channel',
-          'INTERCITY уведомления',
-          channelDescription: 'Заказы, статусы, сообщения сервиса',
-          importance: Importance.max,
-          priority: Priority.high,
-          playSound: data?['type'] != 'chat_message',
-        ),
-      ),
+      data?['type'] == 'chat_message'
+          ? const NotificationDetails(
+              iOS: DarwinNotificationDetails(presentSound: false),
+              android: AndroidNotificationDetails(
+                'intercity_chat_foreground',
+                'INTERCITY уведомления',
+                channelDescription: 'Заказы, статусы, сообщения сервиса',
+                importance: Importance.max,
+                priority: Priority.high,
+                playSound: false,
+              ),
+            )
+          : _tripStatusForegroundDetails,
       payload: encodePushPayload({
         'type': 'order_status',
         'orderId': orderId,

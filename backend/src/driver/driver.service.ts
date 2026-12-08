@@ -423,7 +423,7 @@ export class DriverService {
         return order;
     }
 
-    async getNearbyOrders(driverUserId: string) {
+    async getNearbyOrders(driverUserId: string, auctionBoard = false) {
         const profile = await this.prisma.driverProfile.findUnique({
             where: { userId: driverUserId },
             include: {
@@ -462,8 +462,29 @@ export class DriverService {
             return [];
         }
 
+        if (auctionBoard && (!['ACTIVE', 'APPROVED'].includes(profile.status) || !profile.acceptCityAuction || !profile.online.cityId ||
+            profile.online.lastLat == null || profile.online.lastLng == null)) return [];
+        if (auctionBoard) {
+            const [activeCity, activeIntercity] = await Promise.all([
+                this.prisma.order.count({ where: {
+                    driverId: profile.id,
+                    status: { in: ['DRIVER_ASSIGNED', 'DRIVER_EN_ROUTE', 'DRIVER_ARRIVED', 'IN_PROGRESS'] },
+                }}),
+                this.prisma.intercityRequest.count({ where: {
+                    selectedDriverId: driverUserId,
+                    status: { in: ['ACCEPTED', 'DRIVER_ASSIGNED', 'DRIVER_EN_ROUTE', 'DRIVER_ARRIVED', 'IN_PROGRESS'] },
+                }}),
+            ]);
+            if (activeCity || activeIntercity) return [];
+        }
+
         const settings = await this.prisma.appSettings.findMany();
         const searchRadiusKm = parseFloat(settings.find(s => s.key === 'searchRadiusKm')?.value || '5');
+        if (auctionBoard) {
+            const freshnessSec = Number(settings.find(s => s.key === 'minDriverLocationFreshSec')?.value || '60');
+            if (!profile.online.lastLocationAt ||
+                profile.online.lastLocationAt.getTime() < Date.now() - freshnessSec * 1000) return [];
+        }
 
         const offerAcceptSec = await this.getOfferAcceptWindowSec();
         const nowMs = Date.now();
@@ -477,7 +498,18 @@ export class DriverService {
         if (profile.acceptCargo) orderModeFilters.push({ mode: 'CARGO' });
         if (profile.acceptDelivery) orderModeFilters.push({ mode: 'DELIVERY' });
 
-        const cityWhere: any = {
+        const cityWhere: any = auctionBoard ? {
+            status: 'SEARCHING_DRIVER',
+            mode: 'CITY',
+            requestType: 'CITY_AUCTION',
+            cityId: profile.online.cityId,
+            driverId: null,
+            passengerId: { not: driverUserId },
+            auctionInvitations: { none: {
+                driverId: profile.id, status: { in: ['DECLINED', 'PRICE_SENT'] },
+            }},
+            AND: [],
+        } : {
             status: 'SEARCHING_DRIVER',
             OR: orderModeFilters,
             AND: [{ OR: [
@@ -546,6 +578,17 @@ export class DriverService {
             .filter((order) => order.requestType !== 'CITY_AUCTION' || order.hasUnconfirmedLocation || order.distanceKm <= searchRadiusKm)
             .sort((a, b) => b.rankScore - a.rankScore);
 
+        if (auctionBoard) return nearbyOrders.map(order => ({
+            id: order.id,
+            requestType: order.requestType,
+            price: order.price,
+            currency: order.currency,
+            paymentMethod: order.paymentMethod,
+            vehicleClass: order.vehicleClass,
+            fromAddress: order.fromAddress,
+            toAddress: order.toAddress,
+            distanceKm: order.distanceKm,
+        }));
         const intercityRequests = profile.acceptIntercity
             ? await this.getNearbyIntercityRequestsForDriver(profile.id, driverLat, driverLng, searchRadiusKm, offerAcceptSec, nowMs, driverUserId)
             : [];

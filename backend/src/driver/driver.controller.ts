@@ -78,6 +78,12 @@ export class DriverController {
         return this.driverService.getNearbyOrders(req.user.sub);
     }
 
+    @Get('orders/auction')
+    @ApiOperation({ summary: 'List available city auctions for the online driver' })
+    auctionOrders(@Request() req) {
+        return this.driverService.getNearbyOrders(req.user.sub, true);
+    }
+
     @Get('intercity/matching')
     @ApiOperation({ summary: 'Get open passenger requests matching registered driver routes' })
     async getMatchingIntercityRequests(@Request() req) {
