@@ -1,0 +1,97 @@
+name: Reset production customer data
+on:
+  push:
+    branches: [reset-production-customer-data]
+    paths: ['.github/workflows/reset_production_customer_data.yml']
+permissions:
+  contents: read
+concurrency:
+  group: intercity-production-vps
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure SSH
+        env:
+          VPS_SSH_PRIVATE_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+          eval "$(ssh-agent -s)"
+          ssh-add - <<< "$VPS_SSH_PRIVATE_KEY"
+          echo "SSH_AUTH_SOCK=$SSH_AUTH_SOCK" >> "$GITHUB_ENV"
+      - name: Backup, reset and verify
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          expected='1333ce47a22def0931ad6b28802efee1a81b9de0'
+          grep -q disableKaspiCertificationAccountProvisioning backend/scripts/provision-kaspi-test.cjs
+          remote="$VPS_USER@$VPS_HOST"
+          stage="/tmp/intercity-reset-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          ssh "$remote" "umask 077 && mkdir '$stage'"
+          trap 'ssh "$remote" "rm -rf -- '\''$stage'\''"' EXIT
+          scp scripts/maintenance/reset-customer-data.sql scripts/maintenance/reset-customer-files.py "$remote:$stage/"
+          ssh "$remote" bash -s -- "$expected" "$stage" "$GITHUB_RUN_ID" <<'REMOTE'
+          set -euo pipefail
+          expected="$1"
+          stage="$2"
+          run_id="$3"
+          [[ "$run_id" =~ ^[0-9]+$ ]]
+          app_root=/opt/intercity
+          shared="$app_root/shared"
+          test "$(cat "$app_root/current_commit")" = "$expected"
+          test "$(readlink -f "$app_root/current")" = "$app_root/releases/$expected"
+          test "$(docker inspect --format '{{.State.Running}}' intercity-backend)" = true
+          umask 077
+          backup="$app_root/backups/customer-reset-$run_id"
+          mkdir -p -m 700 "$backup"
+          test ! -L "$backup"
+          docker stop intercity-backend >/dev/null
+          resume() { docker start intercity-backend >/dev/null; }
+          trap resume EXIT
+          pg() {
+            docker exec -i intercity-postgres sh -c 'exec psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" "$@"' reset "$@"
+          }
+          if [[ ! -f "$backup/verified" ]]; then
+            pg -At -c "SELECT id FROM \"User\" WHERE role = 'ADMIN' ORDER BY id" > "$backup/admin-ids"
+            pg -At -c "SELECT path FROM \"TechFile\" WHERE \"userId\" NOT IN (SELECT id FROM \"User\" WHERE role = 'ADMIN')" > "$backup/user-file-paths"
+            python3 "$stage/reset-customer-files.py" "$shared" "$backup" verify
+            docker exec intercity-postgres sh -c 'exec pg_dump -Fc -U "$POSTGRES_USER" -d "$POSTGRES_DB"' > "$backup/database.dump"
+            docker exec -i intercity-postgres pg_restore --list < "$backup/database.dump" > "$backup/database.contents"
+            test -s "$backup/database.contents"
+            tar -C "$shared" --exclude=technical-data/owner-access.json -czf "$backup/files.tar.gz" uploads technical-data
+            tar -tzf "$backup/files.tar.gz" > "$backup/files.contents"
+            test -s "$backup/files.contents"
+            touch "$backup/verified"
+          fi
+          echo "Verified database and file backups: $backup"
+          test "$(cat "$app_root/current_commit")" = "$expected"
+          pg < "$stage/reset-customer-data.sql"
+          python3 "$stage/reset-customer-files.py" "$shared" "$backup" remove
+          resume
+          trap - EXIT
+          for attempt in $(seq 1 30); do
+            if docker exec intercity-backend node -e 'fetch("http://127.0.0.1:3000/api/geo/cities").then(r=>{if(!r.ok)throw Error();return r.json()}).then(body=>{if(!Array.isArray(body))process.exit(1)}).catch(()=>process.exit(1))' >/dev/null 2>&1; then
+              break
+            fi
+            if [[ "$attempt" == 30 ]]; then echo 'Backend health check failed'; exit 1; fi
+            sleep 2
+          done
+          pg -c "SELECT (SELECT count(*) FROM \"User\" WHERE role = 'ADMIN') AS administrators,
+                        (SELECT count(*) FROM \"User\" WHERE role <> 'ADMIN') AS other_users,
+                        (SELECT count(*) FROM \"DriverProfile\") AS drivers,
+                        (SELECT count(*) FROM \"Order\") AS orders,
+                        (SELECT count(*) FROM \"IntercityRequest\") AS intercity_orders,
+                        (SELECT count(*) FROM \"RideSharingTrip\") AS shared_trips,
+                        (SELECT count(*) FROM \"Wallet\") AS wallets"
+          test "$(pg -At -c "SELECT count(*) FROM \"User\" WHERE role <> 'ADMIN'")" = 0
+          echo CUSTOMER_RESET_CONFIRMED
+          REMOTE
