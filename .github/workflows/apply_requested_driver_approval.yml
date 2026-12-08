@@ -1,0 +1,84 @@
+name: Apply requested driver approval
+on:
+  push:
+    branches: [apply-requested-driver-approval]
+    paths: ['.github/workflows/apply_requested_driver_approval.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    environment: production
+    steps:
+      - name: Configure SSH
+        env:
+          VPS_SSH_PRIVATE_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+          eval "$(ssh-agent -s)"
+          ssh-add - <<< "$VPS_SSH_PRIVATE_KEY"
+          echo "SSH_AUTH_SOCK=$SSH_AUTH_SOCK" >> "$GITHUB_ENV"
+      - name: Wait for the release and apply the requested approval
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          expected='1333ce47a22def0931ad6b28802efee1a81b9de0'
+          for attempt in $(seq 1 72); do
+            actual="$(ssh -o ConnectTimeout=10 "$VPS_USER@$VPS_HOST" cat /opt/intercity/current_commit)" || actual=''
+            if [[ "$actual" == "$expected" ]]; then break; fi
+            sleep 30
+          done
+          test "$actual" = "$expected"
+          ssh "$VPS_USER@$VPS_HOST" bash -s -- "$expected" <<'REMOTE'
+          set -eu
+          expected='1333ce47a22def0931ad6b28802efee1a81b9de0'
+          app_root=/opt/intercity
+          test "$(cat "$app_root/current_commit")" = "$expected"
+          test "$(basename "$(readlink -f "$app_root/current")")" = "$expected"
+          umask 077
+          backup=$(mktemp -d "$app_root/backups/manual-driver-approval.XXXXXX")
+          docker exec intercity-postgres sh -c 'exec pg_dump -Fc -U "$POSTGRES_USER" -d "$POSTGRES_DB"' > "$backup/database.dump"
+          docker exec -i intercity-postgres pg_restore --list < "$backup/database.dump" > "$backup/contents.txt"
+          test -s "$backup/contents.txt"
+          test "$(cat "$app_root/current_commit")" = "$expected"
+          echo 'Verified pre-operation database backup'
+          docker exec -i intercity-backend node <<'JS'
+          const { PrismaClient } = require('@prisma/client');
+          const { createHash } = require('node:crypto');
+          const { IdentityService } = require('./dist/src/identity/identity.service');
+          const { AdminService } = require('./dist/src/admin/admin.service');
+          const db = new PrismaClient();
+          (async () => {
+            const accountHash = '010976e515b5e8a13664e1d96b561c6e22c6b1037a6ad654a423b581cc4e7a7f';
+            const users = await db.user.findMany({
+              where: { blockedAt: null, driverProfile: { isNot: null } },
+              select: { id: true, phone: true, driverProfile: { select: { id: true, status: true, manuallyApprovedAt: true } } },
+            });
+            const matches = users.filter(user => createHash('sha256')
+              .update('kaspi-certification-20261127:' + user.phone.replace(/\D/g, '')).digest('hex') === accountHash);
+            if (matches.length !== 1) throw new Error('Driver lookup did not return one account');
+            const user = matches[0];
+            if (user.driverProfile.status !== 'ACTIVE' || !user.driverProfile.manuallyApprovedAt) {
+              await new AdminService(db).approveDriver(user.driverProfile.id);
+            }
+            const profile = await db.driverProfile.findUniqueOrThrow({
+              where: { userId: user.id },
+              select: { status: true, manuallyApprovedAt: true, rejectionReason: true },
+            });
+            const documentsRequired = await new IdentityService(db).driverDocumentsRequired(user.id);
+            if (profile.status !== 'ACTIVE' || !profile.manuallyApprovedAt || profile.rejectionReason || documentsRequired) {
+              throw new Error('Manual approval was not effective');
+            }
+            console.log('MANUAL_DRIVER_APPROVAL_CONFIRMED');
+          })().catch(error => {
+            console.error('Driver approval failed:', error.message);
+            process.exitCode = 1;
+          }).finally(() => db.$disconnect());
+          JS
+          REMOTE
