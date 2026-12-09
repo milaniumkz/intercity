@@ -23,7 +23,7 @@ export class RecoveryRevocationService implements OnModuleInit, OnModuleDestroy 
                 const expired = await tx.recoveryProof.findMany({where: {expiresAt: {lt: now}}, take: 20});
                 for (const proof of expired) {
                     if (proof.providerTokenCiphertext && proof.verifiedSubject) {
-                        const identity = await tx.recoveryIdentity.findUnique({where: {provider_subject: {provider: proof.provider, subject: proof.verifiedSubject}}});
+                        const identity = await tx.recoveryIdentity.findFirst({where: {provider: proof.provider, subject: proof.verifiedSubject}});
                         if (!identity) await queueProviderRevocation(tx, proof.provider, proof.providerTokenCiphertext);
                     }
                     await tx.recoveryProof.deleteMany({where: {id: proof.id, expiresAt: {lt: now}}});

@@ -9,12 +9,14 @@ import '../../../core/services/push_notifications_service.dart';
 import '../../../core/theme/theme_controller.dart';
 import '../../../core/utils/app_mode_manager.dart';
 import '../../../core/utils/error_message_ru.dart';
+import '../../../core/utils/driver_entry.dart';
 import '../../../core/utils/phone_input_formatter.dart';
 import '../../../core/widgets/ic_premium.dart';
 
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key, this.apiClient});
+  const LoginScreen({super.key, this.apiClient, this.driverEnrollment = false});
   final ApiClient? apiClient;
+  final bool driverEnrollment;
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -60,8 +62,10 @@ class _LoginScreenState extends State<LoginScreen> {
       }
       await PushNotificationsService.instance.syncTokenIfAuthorized();
       final role = (response.data['user']?['role'] ?? '').toString();
-      final route = await AppModeManager.resolveHomeRoute(apiClient,
-          role: role, userId: response.data['user']?['id']?.toString());
+      final route = widget.driverEnrollment && role != 'ADMIN'
+          ? await driverEntryRedirect(apiClient) ?? '/driver/home'
+          : await AppModeManager.resolveHomeRoute(apiClient,
+              role: role, userId: response.data['user']?['id']?.toString());
       if (!mounted) return;
       context.go(route);
     } catch (e) {

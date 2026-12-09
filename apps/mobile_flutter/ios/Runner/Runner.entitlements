@@ -5,6 +5,7 @@
 	<key>com.apple.developer.associated-domains</key>
 	<array>
 		<string>applinks:inter-city-pkzpps.firebaseapp.com</string>
+		<string>applinks:intercity.89-207-255-27.sslip.io</string>
 	</array>
 	<key>aps-environment</key>
 	<string>$(INTERCITY_APNS_ENVIRONMENT)</string>

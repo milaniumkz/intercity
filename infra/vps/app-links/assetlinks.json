@@ -1,0 +1,14 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.milanium.intercity",
+      "sha256_cert_fingerprints": [
+        "EE:7A:24:EF:0B:51:95:A2:F8:E2:DB:87:74:01:47:51:30:3A:87:E5:E7:E4:FC:38:1B:95:E3:09:A9:8E:8A:7D",
+        "41:2F:1D:C0:76:26:40:9D:79:F2:25:13:96:D2:E4:21:33:AC:4D:BB:73:EE:A3:0D:11:61:C0:3C:BA:17:63:F0",
+        "C4:E8:EB:26:3B:06:92:BF:59:6B:B2:DF:FE:CB:A2:62:FC:0B:D0:3C:FB:C4:B9:F0:98:3C:05:C8:B1:10:FC:34"
+      ]
+    }
+  }
+]

@@ -150,6 +150,11 @@ class _DriverVerificationPageState extends State<DriverVerificationPage>
       if (!mounted) return;
       setState(() {
         _profileLoaded = true;
+        if ((data['status'] ?? '').toString().toUpperCase() == 'PENDING' &&
+            ['passportUrl', 'driverLicenseUrl', 'techPassportFrontUrl']
+                .every((field) => (data[field] ?? '').toString().isNotEmpty)) {
+          _message = 'Анкета водителя на проверке.';
+        }
         _needsDriverFio = accountName != null && !hasFullDriverFio(accountName);
         if (_needsDriverFio && _driverFioCtrl.text.isEmpty) {
           _driverFioCtrl.text = accountName!;

@@ -98,13 +98,17 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
 
   Future<void> recoverLinked(String provider) async {
     if (_sending) return;
+    final phone = normalizeKzLocalPhone(_phoneController.text);
+    if (provider == 'APPLE' && !(kIsWeb || _formKey.currentState!.validate())) {
+      return;
+    }
     setState(() {
       _sending = true;
       notice = '';
     });
     try {
-      final verified =
-          await providerSignIn(api, provider, active: () => mounted);
+      final verified = await providerSignIn(api, provider,
+          active: () => mounted, phone: provider == 'APPLE' ? phone : null);
       if (mounted) setState(() => grant = verified['grant'] as String);
     } catch (e) {
       if (mounted) setState(() => notice = providerSignInError(e));
