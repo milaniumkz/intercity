@@ -47,8 +47,13 @@ class _IntercityAdminAppState extends State<IntercityAdminApp> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _redirectScheduled = false;
       if (!mounted) return;
-      _navigatorKey.currentState
-          ?.pushNamedAndRemoveUntil('/login', (_) => false);
+      final destination = adminPanelDestination(Uri.base.fragment);
+      if (Uri.base.fragment == '/login') return;
+      _navigatorKey.currentState?.pushNamedAndRemoveUntil(
+        '/login',
+        (_) => false,
+        arguments: destination,
+      );
     });
     WidgetsBinding.instance.scheduleFrame();
   }
@@ -117,6 +122,8 @@ class _IntercityAdminAppState extends State<IntercityAdminApp> {
             '/drivers' => const AdminPeoplePage(drivers: true),
             '/trip-register' => const AdminTripRegisterPage(),
             '/identity-history' => const AdminIdentityHistoryPage(),
+            '/attention' => AdminAttentionPage(
+                initialCategory: uri.queryParameters['category']),
             _ => page
           };
         }
@@ -129,7 +136,8 @@ class _IntercityAdminAppState extends State<IntercityAdminApp> {
             builder: (_) => page!);
       },
       routes: {
-        '/login': (context) => const AdminLoginPage(),
+        '/login': (context) => AdminLoginPage(
+            destination: ModalRoute.of(context)?.settings.arguments as String?),
         '/dashboard': (context) => const AdminDashboardPage(),
         '/users': (context) => const AdminPeoplePage(),
         '/person': (context) => ModalRoute.of(context)?.settings.arguments

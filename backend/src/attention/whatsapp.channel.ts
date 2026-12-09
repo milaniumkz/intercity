@@ -37,7 +37,7 @@ export async function monitorWhatsapp(db: PrismaService) {
             await tx.adminAttention.create({data:{eventKey:'whatsapp:'+randomUUID(),category:'whatsapp-channel',severity:'WARNING',
                 title:needsQr?'WhatsApp требует подключения':'Канал WhatsApp недоступен',
                 body:needsQr?'Откройте канал в админке и проверьте, нужен ли новый QR-код.':'Проверьте состояние серверного канала.',
-                permission:'settings.manage',adminRoute:'/whatsapp',technicalRoute:'attention',sourceId:'default'}});
+                permission:'settings.manage',adminRoute:'/whatsapp',technicalRoute:'attention?category=whatsapp-channel',sourceId:'default'}});
         }
         if (previous?.value !== state) await tx.appSettings.upsert({where:{key:'whatsapp.channel.state'},create:{key:'whatsapp.channel.state',value:state},update:{value:state}});
     });
@@ -50,7 +50,7 @@ export async function sendRecoveryCode(db: PrismaService, digits: string, code: 
         await db.adminAttention.upsert({where:{eventKey:'whatsapp-send:'+attemptId},update:{},create:{
             eventKey:'whatsapp-send:'+attemptId,category:'whatsapp-send',severity:'WARNING',sourceId:attemptId,
             title:'Не отправлен код восстановления',body:'WhatsApp не подтвердил отправку кода. Проверьте канал в админке.',
-            permission:'settings.manage',adminRoute:'/whatsapp',technicalRoute:'attention'}});
+            permission:'settings.manage',adminRoute:'/whatsapp',technicalRoute:'attention?category=whatsapp-send'}});
         throw new ServiceUnavailableException('Не удалось отправить код. Попробуйте позже или обратитесь к администратору');
     }
 }

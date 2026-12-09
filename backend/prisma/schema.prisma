@@ -73,6 +73,7 @@ model User {
   authVersion        Int            @default(0)
   blockedAt          DateTime?
   mustChangePassword Boolean        @default(false)
+  temporaryPasswordExpiresAt DateTime?
   name               String
   role               Role           @default(PASSENGER)
   refCode            String         @unique
@@ -1060,7 +1061,10 @@ model IntercityRoutePriorityWindow {
 model TechAccount {
   id String @id @default(uuid())
   login String @unique
+  loginPhone String? @unique
   passwordHash String
+  mustChangePassword Boolean @default(false)
+  temporaryPasswordExpiresAt DateTime?
   permissions String[]
   disabled Boolean @default(false)
   createdAt DateTime @default(now())

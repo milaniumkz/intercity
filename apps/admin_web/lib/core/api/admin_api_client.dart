@@ -92,6 +92,12 @@ class AdminApiClient implements AdminApi {
     DioException error,
     ErrorInterceptorHandler handler,
   ) async {
+    if (error.response?.statusCode == 403 &&
+        _extractServerMessage(error.response?.data) == 'MUST_CHANGE_PASSWORD') {
+      sessionExpired.value++;
+      handler.next(error);
+      return;
+    }
     if (error.response?.statusCode == 401 &&
         error.requestOptions.extra[_retriedRequestKey] == true) {
       await logout();

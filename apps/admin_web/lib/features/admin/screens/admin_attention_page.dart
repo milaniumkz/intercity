@@ -76,7 +76,8 @@ class _AdminAttentionBellState extends State<AdminAttentionBell> {
 }
 
 class AdminAttentionPage extends StatefulWidget {
-  const AdminAttentionPage({super.key});
+  const AdminAttentionPage({super.key, this.initialCategory});
+  final String? initialCategory;
   @override
   State<AdminAttentionPage> createState() => _AdminAttentionPageState();
 }
@@ -92,6 +93,9 @@ class _AdminAttentionPageState extends State<AdminAttentionPage> {
   @override
   void initState() {
     super.initState();
+    if (attentionCategories.containsKey(widget.initialCategory)) {
+      _category = widget.initialCategory!;
+    }
     _load();
     _timer = Timer.periodic(const Duration(seconds: 5), (_) => _load());
   }

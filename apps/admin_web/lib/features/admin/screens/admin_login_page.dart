@@ -3,8 +3,34 @@ import 'package:flutter/material.dart';
 import '../../../core/api/admin_api_client.dart';
 import '../../../core/services/admin_push_registration.dart';
 
+String? adminPanelDestination(String path) {
+  final uri = Uri.tryParse(path);
+  if (uri == null || uri.hasAuthority || uri.hasScheme) return null;
+  const sections = {
+    '/attention',
+    '/drivers',
+    '/finance-audit',
+    '/identity-reviews',
+    '/kaspi-payouts',
+    '/payouts',
+    '/topups',
+    '/trip-reviews',
+    '/whatsapp',
+    '/whatsapp-dialogs',
+  };
+  if (sections.contains(uri.path) ||
+      (uri.pathSegments.length == 2 &&
+          uri.pathSegments.first == 'person' &&
+          RegExp(r'^[A-Za-z0-9-]+$').hasMatch(uri.pathSegments.last))) {
+    return path;
+  }
+  return null;
+}
+
 class AdminLoginPage extends StatefulWidget {
-  const AdminLoginPage({super.key, this.reviewAfterLogin = false});
+  const AdminLoginPage(
+      {super.key, this.reviewAfterLogin = false, this.destination});
+  final String? destination;
   final bool reviewAfterLogin;
 
   @override
@@ -14,24 +40,34 @@ class AdminLoginPage extends StatefulWidget {
 class _AdminLoginPageState extends State<AdminLoginPage> {
   final _phoneCtrl = TextEditingController(text: '+70000000000');
   final _passwordCtrl = TextEditingController();
+  final _newPasswordCtrl = TextEditingController();
+  final _confirmCtrl = TextEditingController();
+  bool _mustChangePassword = false;
   bool _loading = false;
   String _message = '';
   bool get _reviewLink =>
       widget.reviewAfterLogin ||
       Uri.base.fragment.split('?').first == '/identity-reviews';
+  String get _destination =>
+      adminPanelDestination(widget.destination ?? Uri.base.fragment) ??
+      (_reviewLink ? '/identity-reviews' : '/dashboard');
   @override
   void initState() {
     super.initState();
-    if (_reviewLink) unawaited(_resumeReview());
+    if (_destination != '/dashboard') unawaited(_resumeDestination());
   }
 
-  Future<void> _resumeReview() async {
+  Future<void> _resumeDestination() async {
     final client = AdminApiClient.instance;
     if (client is! AdminApiClient || !await client.hasSavedSession()) return;
     try {
       final user = await client.get('/auth/me');
       if (mounted && user.data is Map && user.data['role'] == 'ADMIN') {
-        Navigator.pushReplacementNamed(context, '/identity-reviews');
+        if (user.data['mustChangePassword'] == true) {
+          await client.logout();
+          return;
+        }
+        Navigator.pushReplacementNamed(context, _destination);
       }
     } catch (_) {/* Keep login available when the saved session expired. */}
   }
@@ -40,10 +76,13 @@ class _AdminLoginPageState extends State<AdminLoginPage> {
   void dispose() {
     _phoneCtrl.dispose();
     _passwordCtrl.dispose();
+    _newPasswordCtrl.dispose();
+    _confirmCtrl.dispose();
     super.dispose();
   }
 
   Future<void> _login() async {
+    if (_mustChangePassword) return _changePassword();
     final pushPermission = AdminPushRegistration.requestPermissionOnSignIn();
     setState(() => _loading = true);
     try {
@@ -57,13 +96,54 @@ class _AdminLoginPageState extends State<AdminLoginPage> {
         setState(() => _message = 'У пользователя нет прав администратора');
         return;
       }
-      unawaited(pushPermission.then((_) => AdminPushRegistration.restore()));
       if (!mounted) return;
-      Navigator.pushReplacementNamed(
-          context, _reviewLink ? '/identity-reviews' : '/dashboard');
+      if (user['mustChangePassword'] == true) {
+        setState(() {
+          _mustChangePassword = true;
+          _message = 'Установите новый пароль для входа в админку.';
+        });
+        return;
+      }
+      unawaited(pushPermission.then((_) => AdminPushRegistration.restore()));
+      Navigator.pushReplacementNamed(context, _destination);
     } catch (e) {
       if (!mounted) return;
       setState(() => _message = _loginErrorMessage(e));
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _changePassword() async {
+    final next = _newPasswordCtrl.text;
+    if (next.length < 6 ||
+        next != _confirmCtrl.text ||
+        next == _passwordCtrl.text) {
+      setState(() => _message =
+          'Введите новый пароль от 6 символов и повторите его. Он должен отличаться от временного.');
+      return;
+    }
+    setState(() => _loading = true);
+    final api = AdminApiClient.instance;
+    try {
+      await api.post('/auth/change-password', data: {
+        'currentPassword': _passwordCtrl.text,
+        'newPassword': next,
+      });
+      await api.logout();
+      if (!mounted) return;
+      _passwordCtrl.clear();
+      _newPasswordCtrl.clear();
+      _confirmCtrl.clear();
+      setState(() {
+        _mustChangePassword = false;
+        _message = 'Пароль изменён. Войдите с новым паролем.';
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(() => _message =
+            'Не удалось сменить пароль. Проверьте временный пароль и попробуйте ещё раз.');
+      }
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -132,20 +212,42 @@ class _AdminLoginPageState extends State<AdminLoginPage> {
                               const Text(
                                   'Используйте учётную запись администратора для входа в панель.'),
                               const SizedBox(height: 24),
-                              TextField(
-                                controller: _phoneCtrl,
-                                decoration: const InputDecoration(
-                                    labelText: 'Телефон (+7XXXXXXXXXX)'),
-                                onSubmitted: (_) => _loading ? null : _login(),
-                              ),
+                              if (!_mustChangePassword)
+                                TextField(
+                                  controller: _phoneCtrl,
+                                  decoration: const InputDecoration(
+                                      labelText: 'Телефон (+7XXXXXXXXXX)'),
+                                  onSubmitted: (_) =>
+                                      _loading ? null : _login(),
+                                ),
                               const SizedBox(height: 12),
                               TextField(
                                 controller: _passwordCtrl,
                                 obscureText: true,
-                                decoration:
-                                    const InputDecoration(labelText: 'Пароль'),
+                                decoration: InputDecoration(
+                                    labelText: _mustChangePassword
+                                        ? 'Временный пароль'
+                                        : 'Пароль'),
                                 onSubmitted: (_) => _loading ? null : _login(),
                               ),
+                              if (_mustChangePassword) ...[
+                                const SizedBox(height: 12),
+                                TextField(
+                                  controller: _newPasswordCtrl,
+                                  obscureText: true,
+                                  decoration: const InputDecoration(
+                                      labelText: 'Новый пароль'),
+                                ),
+                                const SizedBox(height: 12),
+                                TextField(
+                                  controller: _confirmCtrl,
+                                  obscureText: true,
+                                  decoration: const InputDecoration(
+                                      labelText: 'Повторите новый пароль'),
+                                  onSubmitted: (_) =>
+                                      _loading ? null : _login(),
+                                ),
+                              ],
                               const SizedBox(height: 20),
                               if (_loading) const LinearProgressIndicator(),
                               const SizedBox(height: 12),
@@ -153,9 +255,11 @@ class _AdminLoginPageState extends State<AdminLoginPage> {
                                 width: double.infinity,
                                 child: FilledButton(
                                   onPressed: _loading ? null : _login,
-                                  child: Text(_loading
-                                      ? 'Выполняется вход...'
-                                      : 'Войти'),
+                                  child: Text(_mustChangePassword
+                                      ? 'Сохранить новый пароль'
+                                      : _loading
+                                          ? 'Выполняется вход...'
+                                          : 'Войти'),
                                 ),
                               ),
                               if (_message.isNotEmpty) ...[

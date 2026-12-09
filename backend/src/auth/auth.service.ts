@@ -146,6 +146,9 @@ export class AuthService {
 
         if (user.blockedAt || user.phone.startsWith('erased:')) throw new UnauthorizedException('Account unavailable');
 
+        if (user.mustChangePassword && user.temporaryPasswordExpiresAt && user.temporaryPasswordExpiresAt <= new Date()) {
+            throw new UnauthorizedException('Срок временного пароля истёк');
+        }
         const isPasswordValid = await bcrypt.compare(dto.password, user.password);
         if (!isPasswordValid) {
             throw new UnauthorizedException('Invalid credentials');
@@ -498,7 +501,7 @@ export class AuthService {
         if (!user || !await bcrypt.compare(current, user.password)) throw new UnauthorizedException('Неверный текущий пароль');
         if (next === current) throw new ForbiddenException('Новый пароль должен отличаться');
         await this.prisma.$transaction([
-            this.prisma.user.update({where:{id:userId},data:{password:await bcrypt.hash(next,12),mustChangePassword:false,authVersion:{increment:1}}}),
+            this.prisma.user.update({where:{id:userId},data:{password:await bcrypt.hash(next,12),mustChangePassword:false,temporaryPasswordExpiresAt:null,authVersion:{increment:1}}}),
             this.prisma.refreshToken.deleteMany({where:{userId}}),
         ]);
         return this.generateTokens(user.id,user.phone,user.role);

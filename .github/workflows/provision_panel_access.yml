@@ -1,0 +1,112 @@
+name: Set temporary access for both InterCity panels
+on:
+  workflow_dispatch:
+    inputs:
+      expected_release:
+        description: Exact production release commit
+        required: true
+      phone:
+        description: Verified phone with +7 country code
+        required: true
+      password_hash_b64:
+        description: Base64url bcrypt cost-12 hash
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: intercity-production-vps
+  cancel-in-progress: false
+jobs:
+  provision:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: production
+    steps:
+      - name: Configure SSH
+        env:
+          VPS_SSH_PRIVATE_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+          eval "$(ssh-agent -s)"
+          ssh-add - <<< "$VPS_SSH_PRIVATE_KEY"
+          echo "SSH_AUTH_SOCK=$SSH_AUTH_SOCK" >> "$GITHUB_ENV"
+      - name: Back up database and set temporary access
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          RELEASE: ${{ inputs.expected_release }}
+          PANEL_PHONE: ${{ inputs.phone }}
+          PASSWORD_HASH_B64: ${{ inputs.password_hash_b64 }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$PANEL_PHONE" =~ ^\+7[0-9]{10}$ ]]
+          [[ "$PASSWORD_HASH_B64" =~ ^[A-Za-z0-9_-]{80}$ ]]
+          echo "::add-mask::$PASSWORD_HASH_B64"
+          echo "::add-mask::$PANEL_PHONE"
+          ssh "$VPS_USER@$VPS_HOST" "bash -s -- '$RELEASE' '$PANEL_PHONE' '$PASSWORD_HASH_B64'" <<'REMOTE'
+          set -euo pipefail
+          test "$(cat /opt/intercity/current_commit)" = "$1"
+          umask 077
+          backup="/opt/intercity/backups/$(date -u +%Y%m%d-%H%M%S)-panel-access"
+          mkdir -p "$backup"
+          docker exec intercity-postgres sh -c 'exec pg_dump -Fc -U "$POSTGRES_USER" -d "$POSTGRES_DB"' > "$backup/database.dump"
+          test -s "$backup/database.dump"
+          docker exec -i intercity-postgres pg_restore --list < "$backup/database.dump" > "$backup/contents.txt"
+          test -s "$backup/contents.txt"
+          docker exec -i -e PANEL_PHONE="$2" -e PASSWORD_HASH_B64="$3" intercity-backend node <<'JS'
+          const { PrismaClient } = require('@prisma/client');
+          const { TechnicalService } = require('./dist/src/technical/technical.service');
+          const fs = require('node:fs/promises');
+          const path = require('node:path');
+          const db = new PrismaClient();
+          const tech = new TechnicalService(db);
+
+          async function provision() {
+            const phone = process.env.PANEL_PHONE;
+            const hash = Buffer.from(process.env.PASSWORD_HASH_B64, 'base64url').toString('utf8');
+            if (!/^\+7\d{10}$/.test(phone) || !/^\$2[aby]\$12\$[./A-Za-z0-9]{53}$/.test(hash)) throw Error('INVALID_INPUT');
+            const deadline = new Date(Date.now() + 30 * 60 * 1000);
+            const account = await db.user.findUnique({ where: { phone } });
+            const admins = await db.user.findMany({ where: { role: 'ADMIN', blockedAt: null }, take: 2 });
+            const admin = account ?? (admins.length === 1 ? admins[0] : null);
+            if (admin?.role !== 'ADMIN' || admin.blockedAt) throw Error('ADMIN_PHONE_CONFLICT_OR_AMBIGUOUS');
+            const [owner, sameLogin] = await Promise.all([
+              db.techAccount.findUnique({ where: { login: 'owner' } }),
+              db.techAccount.findUnique({ where: { loginPhone: phone } }),
+            ]);
+            const technical = owner ?? sameLogin;
+            if (!technical || technical.disabled || !technical.permissions.includes('settings') ||
+                (sameLogin && sameLogin.id !== technical.id)) throw Error('TECH_OWNER_CONFLICT');
+            await tech.onModuleInit();
+            await tech.audit('server-operator', 'account.owner.password.reset.requested', technical.id, { reason: 'Explicit owner request' });
+            await db.$transaction(async tx => {
+              await tx.user.update({ where: { id: admin.id }, data: {
+                phone, password: hash, mustChangePassword: true,
+                temporaryPasswordExpiresAt: deadline, authVersion: { increment: 1 },
+              } });
+              await tx.refreshToken.deleteMany({ where: { userId: admin.id } });
+              await tx.adminAuditLog.create({ data: {
+                adminId: admin.id, action: 'account.temporary-password.issued',
+                targetId: admin.id, targetType: 'User',
+              } });
+              await tx.techAccount.update({ where: { id: technical.id }, data: {
+                loginPhone: phone, passwordHash: hash, mustChangePassword: true, temporaryPasswordExpiresAt: deadline,
+              } });
+              await tx.techSession.updateMany({ where: { accountId: technical.id, revokedAt: null }, data: { revokedAt: new Date() } });
+            });
+            await tech.audit('server-operator', 'account.owner.password.reset.completed', technical.id, { requiresPasswordChange: true });
+            await fs.unlink(path.join(tech.storage, 'owner-access.json')).catch(error => { if (error.code !== 'ENOENT') throw error; });
+            console.log('PANEL_ACCESS_UPDATED', deadline.toISOString());
+          }
+
+          provision().catch(error => {
+            console.error('PANEL_ACCESS_BLOCKED', ['INVALID_INPUT', 'ADMIN_PHONE_CONFLICT_OR_AMBIGUOUS', 'TECH_OWNER_CONFLICT'].includes(error.message) ? error.message : 'check operational audit');
+            process.exitCode = 1;
+          }).finally(async () => { tech.onModuleDestroy(); await db.$disconnect(); });
+          JS
+          REMOTE

@@ -196,6 +196,13 @@ function renderPager(q,total,route,parent){
  for(const [label,next,disabled]of [['← Назад',page-1,page<=1],['Далее →',page+1,page*size>=total]]){const btn=button(label,()=>{if(offsetBased)q.set('skip',String((next-1)*size));else q.set('page',String(next));location.hash=route+'?'+q;});btn.disabled=disabled;p.append(btn);}p.append(el('span',`Страница ${page} · записей ${total}`));parent.append(p);
 }
 
+function requestPushPermission() {
+    if (!('Notification' in window) || Notification.permission !== 'default') {
+        return Promise.resolve();
+    }
+    return Notification.requestPermission().catch(() => {});
+}
+
 function login() {
     account = null;
     nav.replaceChildren();
@@ -221,10 +228,12 @@ function login() {
     f.addEventListener('submit', async (e) => {
         e.preventDefault();
         submit.disabled = true;
+        const permission = requestPushPermission();
         try {
             await api('login', { login: user.value, password: password.value });
             password.value = '';
             await start();
+            void permission.then(restorePush);
         } catch (e) {
             message(e.message);
         } finally {
@@ -239,6 +248,11 @@ async function start() {
     document.querySelector('#identity').textContent = account.login;
     document.querySelector('#logout').hidden = false;
     nav.replaceChildren();
+    if (account.mustChangePassword) {
+        requireNewPassword();
+        return;
+    }
+    void restorePush();
     const advanced=el('details');advanced.className='advanced-navigation';advanced.append(el('summary','Для специалиста'));
     for (const [id, title] of sections) {
         if (
@@ -252,6 +266,36 @@ async function start() {
     nav.append(advanced);
     await render();
 }
+function requireNewPassword() {
+    root.replaceChildren();
+    const form = el('form', null, 'login');
+    form.append(el('h1', 'Смените временный пароль'));
+    const current = field(form, 'Временный пароль', 'password');
+    const next = field(form, 'Новый пароль (минимум 6 символов)', 'password');
+    const confirm = field(form, 'Повторите новый пароль', 'password');
+    const submit = el('button', 'Сохранить пароль');
+    submit.type = 'submit';
+    form.append(submit);
+    form.addEventListener('submit', async event => {
+        event.preventDefault();
+        if (next.value !== confirm.value) {
+            message('Пароли не совпадают.');
+            return;
+        }
+        submit.disabled = true;
+        try {
+            await api('me/password', { currentPassword: current.value, newPassword: next.value });
+            login();
+            message('Пароль изменён. Войдите с новым паролем.');
+        } catch (error) {
+            message(error.message);
+        } finally {
+            submit.disabled = false;
+        }
+    });
+    root.append(form);
+}
+
 function eventColumns() {
     return [
         ['Когда', (e) => date(e.at)],
@@ -278,7 +322,7 @@ function eventColumns() {
     ];
 }
 async function render() {
-    if (!account) return;
+    if (!account || account.mustChangePassword) return;
     message('');
     const root=el('div');document.querySelector('#main').replaceChildren(root);
     const filters=(q,keys,route)=>renderFilters(q,keys,route,root);
@@ -838,9 +882,6 @@ async function render() {
             filters(q,[],'notifications');
             const d = await api('notifications?' + q);
             root.append(
-                button('Включить браузерные уведомления', () =>
-                    enablePush(d.vapidPublicKey),
-                ),
                 el(
                     'p',
                     'При разрешении браузера Service Worker принимает push и после закрытия вкладки. Работа зависит от браузера, ОС и сети; внутренний центр сохраняет уведомления независимо от push.',
@@ -1050,12 +1091,21 @@ async function showOriginal(id, path) {
     });
     modal.showModal();
 }
+let pushRegistration;
+function restorePush() {
+    if (!account || account.mustChangePassword || !has('events') ||
+        !('Notification' in window) || Notification.permission !== 'granted') return;
+    pushRegistration ??= api('push-key')
+        .then(({ publicKey }) => enablePush(publicKey))
+        .catch(() => {})
+        .finally(() => { pushRegistration = null; });
+    return pushRegistration;
+}
+
 async function enablePush(key) {
     if (!key) throw new Error('Серверные VAPID-ключи не настроены');
     if (!('serviceWorker' in navigator) || !('PushManager' in window))
         throw new Error('Браузер не поддерживает Web Push');
-    if ((await Notification.requestPermission()) !== 'granted')
-        throw new Error('Разрешение на уведомления не предоставлено');
     const reg = await navigator.serviceWorker.register(
         '/api/technical/panel/sw.js',
         { scope: '/api/technical/' },
@@ -1072,7 +1122,6 @@ async function enablePush(key) {
             applicationServerKey: bytes,
         }));
     await api('push', sub.toJSON());
-    message('Подписка на браузерные уведомления сохранена.');
 }
 document.querySelector('#logout').addEventListener('click', async () => {
     try {
@@ -1086,6 +1135,7 @@ document
     .querySelector('#close-modal')
     .addEventListener('click', () => document.querySelector('#modal').close());
 window.addEventListener('hashchange', () => void render());
+window.addEventListener('focus', () => void restorePush());
 setInterval(() => {
     if (
         account &&

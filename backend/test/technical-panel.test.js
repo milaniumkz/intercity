@@ -995,6 +995,26 @@ test(
                         assert.ok(!stored.includes(secret));
                 },
             );
+            await t.test('temporary technical login only permits password change', async () => {
+                const phone = '+7' + String(randomBytes(4).readUInt32BE()).padStart(10, '0');
+                await p.techAccount.update({ where: { id: owner.id }, data: {
+                    loginPhone: phone,
+                    mustChangePassword: true,
+                    temporaryPasswordExpiresAt: new Date(Date.now() + 60000),
+                } });
+                const auth = await request('technical/login', { login: phone, password }, { 'X-Tech-Request': '1' });
+                assert.equal(auth.status, 201);
+                const headers = { 'X-Tech-Request': '1', Cookie: auth.headers.get('set-cookie').split(';')[0] };
+                const me = await request('technical/me', undefined, headers);
+                assert.equal(me.data.mustChangePassword, true);
+                assert.equal((await request('technical/overview', undefined, headers)).status, 403);
+                const next = randomBytes(20).toString('hex');
+                assert.equal((await request('technical/me/password', { currentPassword: password, newPassword: next }, headers)).status, 201);
+                assert.equal((await request('technical/me', undefined, headers)).status, 401);
+                assert.equal((await request('technical/login', { login: phone, password }, { 'X-Tech-Request': '1' })).status, 401);
+                const updated = await request('technical/login', { login: phone, password: next }, { 'X-Tech-Request': '1' });
+                assert.equal(updated.data.mustChangePassword, false);
+            });
         } finally {
             if (child) {
                 child.kill('SIGTERM');
