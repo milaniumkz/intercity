@@ -106,7 +106,7 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('server hides online top-ups and the commission wallet has no withdrawal form',
+  testWidgets('server hides online top-ups and offers Kaspi for the driver balance',
       (tester) async {
     final api = _Api()
       ..money = 5100
@@ -123,7 +123,12 @@ void main() {
     await tester.tap(find.text('Отмена'));
     await tester.pumpAndSettle();
     expect(find.text('Вывести на карту'), findsNothing);
-    expect(find.text('Вывести через Kaspi'), findsNothing);
+    final withdraw = find.text('Вывести через Kaspi');
+    await tester.scrollUntilVisible(withdraw, 140);
+    await tester.tap(withdraw);
+    await tester.pumpAndSettle();
+    expect(find.text('Номер телефона Kaspi'), findsOneWidget);
+    expect(find.textContaining('минимум 100 ₸'), findsOneWidget);
   });
 
   testWidgets(

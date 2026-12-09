@@ -1,3 +1,4 @@
+import '../../wallet/widgets/payout_dialog.dart';
 import '../../../core/services/vtb_sandbox_checkout.dart';
 import 'dart:async';
 import 'package:go_router/go_router.dart';
@@ -656,6 +657,32 @@ class _DriverWalletPageState extends State<DriverWalletPage>
     );
   }
 
+  bool get _kaspiWithdrawalEnabled => _currency == 'KZT' &&
+      _paymentModes?['manualKaspiPayoutEnabled'] == true;
+
+  Widget _driverKaspiWithdrawal() => _card(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _sectionTitle(
+              icon: Icons.outbox_rounded,
+              title: 'Вывод с баланса',
+              subtitle: 'Собственные средства • $kaspiPayoutHours',
+            ),
+            const SizedBox(height: 8),
+            ICGradientButton(
+              label: 'Вывести через Kaspi',
+              icon: Icons.account_balance_wallet_outlined,
+              onPressed: () async {
+                final updated = await showPayoutDialog(context,
+                    api: _api, kaspi: true, source: 'MONEY');
+                if (updated && mounted) await _load();
+              },
+            ),
+          ],
+        ),
+      );
+
   Widget _driverBonusCard() {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
@@ -1002,6 +1029,10 @@ class _DriverWalletPageState extends State<DriverWalletPage>
               const SizedBox(height: 8),
               _driverWalletHero(money: money),
               const SizedBox(height: 12),
+              if (_kaspiWithdrawalEnabled) ...[
+                _driverKaspiWithdrawal(),
+                const SizedBox(height: 12),
+              ],
               _driverBonusCard(),
               const SizedBox(height: 12),
               _card(
@@ -1178,6 +1209,10 @@ class _DriverWalletPageState extends State<DriverWalletPage>
                 ],
               ),
               const SizedBox(height: 10),
+              if (_kaspiWithdrawalEnabled) ...[
+                _driverKaspiWithdrawal(),
+                const SizedBox(height: 12),
+              ],
               _driverBonusCard(),
               const SizedBox(height: 10),
               if (_loading) ...[

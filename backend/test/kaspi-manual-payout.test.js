@@ -96,6 +96,15 @@ test('manual Kaspi holds funds, keeps 100 ₸, and settles exactly once', { skip
 
             await tx.appSettings.create({ data: { key: 'referralPayoutOnly', value: 'true' } });
             await assert.rejects(wallet.createPayoutRequest(passenger.id, request), /только для реферального дохода/);
+            await tx.driverProfile.create({ data: { userId: driver.id, status: 'ACTIVE' } });
+            await tx.wallet.update({ where: { id: driver.wallet.id }, data: { money: 5200, lockedBonus: 100 } });
+            await assert.rejects(wallet.createPayoutRequest(driver.id, { ...request, amount: 5100 }), /минимум 100/);
+            const fromDriverBalance = await wallet.createPayoutRequest(driver.id, request);
+            const heldWallet = await wallet.getWallet(driver.id);
+            assert.equal(heldWallet.money, 200);
+            assert.equal(heldWallet.withdrawable, 100);
+            await backoffice.rejectPayout(fromDriverBalance.id, admin.id);
+            assert.equal((await wallet.getWallet(driver.id)).money, 5200);
             await backoffice.setSetting('manualKaspiPayoutEnabled', 'false');
             await assert.rejects(wallet.createPayoutRequest(passenger.id, { ...request, source: 'REFERRAL' }), /временно недоступен/);
             assert.equal((await wallet.getWallet(passenger.id)).paymentModes.manualKaspiPayoutEnabled, false);
