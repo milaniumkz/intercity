@@ -57,6 +57,8 @@ class _PayoutDialogState extends State<_PayoutDialog> {
   String? _message;
   bool _done = false;
 
+  bool get _useProfileName => widget.kaspi && widget.source == 'MONEY';
+
   @override
   void dispose() {
     _amount.dispose();
@@ -78,7 +80,7 @@ class _PayoutDialogState extends State<_PayoutDialog> {
         'source': widget.source,
         if (widget.kaspi) ...{
           'kaspiPhone': _number.text.trim(),
-          'recipientName': _name.text.trim(),
+          if (!_useProfileName) 'recipientName': _name.text.trim(),
         } else
           'cardNumber': _number.text.trim(),
       });
@@ -152,7 +154,9 @@ class _PayoutDialogState extends State<_PayoutDialog> {
                             return valid ? null : 'Проверьте номер';
                           },
                         ),
-                        if (widget.kaspi)
+                        if (_useProfileName)
+                          const Text('ФИО получателя берётся из профиля.'),
+                        if (widget.kaspi && !_useProfileName)
                           TextFormField(
                             controller: _name,
                             enabled: !_busy,

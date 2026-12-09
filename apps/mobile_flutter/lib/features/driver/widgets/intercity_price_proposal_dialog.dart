@@ -15,9 +15,16 @@ class IntercityPriceProposalDialog extends StatefulWidget {
 
 class _IntercityPriceProposalDialogState
     extends State<IntercityPriceProposalDialog> {
-  late final _price = TextEditingController(
-      text:
-          '${(widget.request['myOffer'] as Map?)?['price'] ?? widget.request['price'] ?? ''}');
+  late final _price = TextEditingController(text: _initialPrice());
+
+  String _initialPrice() {
+    final value = (widget.request['myOffer'] as Map?)?['price'] ??
+        widget.request['price'];
+    final text = value?.toString().trim() ?? '';
+    final amount = double.tryParse(text.replaceAll(',', '.'));
+    return amount != null && amount.isFinite && amount > 0 ? text : '';
+  }
+
   bool _saving = false;
   String _error = '';
   @override

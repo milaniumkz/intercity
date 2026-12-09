@@ -32,6 +32,7 @@ Future<bool> openInterCityAccountFlow({required bool link}) => launchUrl(
 Future<Map> providerSignIn(ApiClient api, String provider,
     {bool link = false,
     required bool Function() active,
+    String? phone,
     Future<bool> Function(Uri)? openProvider,
     Future<void> Function(Duration)? wait,
     DateTime Function()? clock}) async {
@@ -77,6 +78,7 @@ Future<Map> providerSignIn(ApiClient api, String provider,
         'provider': provider,
         'nonce': start.data['nonce'],
         'ticket': start.data['ticket'],
+        if (phone != null) 'phone': phone,
       });
     } on DioException catch (e) {
       if ([

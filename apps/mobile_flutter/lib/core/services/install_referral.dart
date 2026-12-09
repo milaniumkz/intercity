@@ -54,7 +54,7 @@ class InstallReferral {
     }
     final base = AppConstants.publicWebUrl.replaceAll(RegExp(r'/+$'), '');
     await Clipboard.setData(
-        ClipboardData(text: '$base/#/ref/${code.toUpperCase()}'));
+        ClipboardData(text: '$base/ref/${code.toUpperCase()}'));
     await openStore();
   }
 

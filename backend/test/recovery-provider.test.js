@@ -94,7 +94,7 @@ test('provider linking, cancellation, password recovery, unlink and account dele
    const other=await p.user.create({data:{phone:'qa-recovery:'+randomUUID(),name:'Other fixture',password:await bcrypt.hash('OtherFixturePass22!',4),refCode:randomUUID(),refLink:''}});users.push(other.id);
    const start=await auth.startProvider('GOOGLE',other.id);mockProvider('GOOGLE',start.nonce);await auth.providerCallback(start.nonce,'other-code');
    await assert.rejects(auth.finishProvider('GOOGLE',start.nonce,start.ticket,other.id),e=>e.getStatus()===409);
-   assert.equal((await p.recoveryIdentity.findUnique({where:{provider_subject:{provider:'GOOGLE',subject:'isolated-subject'}}})).userId,user.id);
+   assert.equal((await p.recoveryIdentity.findFirst({where:{provider:'GOOGLE',subject:'isolated-subject'}})).userId,user.id);
   });
   await t.test('Apple link stores an encrypted token and unlink retries provider revocation',async()=>{
    const start=await auth.startProvider('APPLE',user.id);assert.equal(new URL(start.url).searchParams.has('scope'),false);mockProvider('APPLE',start.nonce);await auth.providerCallback(start.nonce,'apple-code');await auth.finishProvider('APPLE',start.nonce,start.ticket,user.id);
@@ -106,6 +106,28 @@ test('provider linking, cancellation, password recovery, unlink and account dele
    await p.recoveryRevocation.update({where:{id:job.id},data:{nextAttemptAt:new Date(0)}});
    let calls=0;global.fetch=async(url,options)=>{assert.equal(url,'https://appleid.apple.com/auth/revoke');assert.equal(options.body.get('token'),'isolated-apple-refresh-token');calls++;return{ok:true}};
    await worker.process();assert.equal(calls,1);assert.equal(await p.recoveryRevocation.findUnique({where:{id:job.id}}),null);
+  });
+  await t.test('Apple ID links separately and password recovery requires the chosen phone', async () => {
+   const other=await p.user.create({data:{phone:'+77009990001',name:'Other Apple fixture',password:await bcrypt.hash('Other!22',4),refCode:randomUUID(),refLink:''}});
+   users.push(other.id);
+   for(const account of [user, other]) {
+    const link=await auth.startProvider('APPLE',account.id);mockProvider('APPLE',link.nonce);
+    await auth.providerCallback(link.nonce,'apple-code');
+    assert.deepEqual(await auth.finishProvider('APPLE',link.nonce,link.ticket,account.id),{linked:true});
+    assert.deepEqual(await auth.finishProvider('APPLE',link.nonce,link.ticket,account.id),{linked:true});
+   }
+   const start=await auth.startProvider('APPLE');mockProvider('APPLE',start.nonce);
+   await auth.providerCallback(start.nonce,'apple-recovery');
+   await assert.rejects(auth.finishProvider('APPLE',start.nonce,start.ticket),/укажите номер/);
+   await assert.rejects(auth.finishProvider('APPLE',start.nonce,start.ticket,undefined,'+77009990002'),/недоступен/);
+   const {grant}=await auth.finishProvider('APPLE',start.nonce,start.ticket,undefined,'77009990001');
+   const changed=await auth.completeRecovery(grant,'Other!24');
+   assert.equal(changed.user.id,other.id);
+   assert.equal((await auth.login({phone:user.phone,password:'New!22'})).user.id,user.id);
+   const link=await p.recoveryIdentity.findUnique({where:{userId_provider:{userId:other.id,provider:'APPLE'}}});
+   await auth.unlinkProvider(other.id,'APPLE','Other!24');
+   assert.equal(await p.recoveryRevocation.count({where:{tokenCiphertext:link.providerTokenCiphertext}}),0);
+   assert.equal(await p.recoveryIdentity.count({where:{userId:user.id,provider:'APPLE'}}),1);
   });
   await t.test('account deletion removes recovery identities, pending proofs and queues Apple revocation',async()=>{
    const start=await auth.startProvider('APPLE',user.id);mockProvider('APPLE',start.nonce);await auth.providerCallback(start.nonce,'apple-delete-code');await auth.finishProvider('APPLE',start.nonce,start.ticket,user.id);

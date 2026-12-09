@@ -77,7 +77,7 @@ export class AuthController {
     startRecovery(@Body('provider') provider:string) { return this.authService.startProvider(provider); }
 
     @Post('recovery/provider/verify')
-    verifyRecovery(@Body() b:any) { return this.authService.finishProvider(b.provider,b.nonce,b.ticket); }
+    verifyRecovery(@Body() b:any) { return this.authService.finishProvider(b.provider,b.nonce,b.ticket,undefined,b.phone); }
 
     @UseGuards(JwtAuthGuard)
     @Post('recovery/link/start')

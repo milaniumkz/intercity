@@ -223,8 +223,23 @@ void main() {
         tester.getRect(find.byKey(const ValueKey('city-order-submit'))).bottom,
         lessThanOrEqualTo(544));
     expect(tester.takeException(), isNull);
-    expect(find.byKey(const ValueKey('city-payment-CASH')).hitTestable(),
-        findsOneWidget);
+    final cash = find.byKey(const ValueKey('city-payment-CASH')).hitTestable();
+    final kaspi =
+        find.byKey(const ValueKey('city-payment-KASPI_TRANSFER')).hitTestable();
+    final halyk =
+        find.byKey(const ValueKey('city-payment-HALYK_TRANSFER')).hitTestable();
+    for (final option in [cash, kaspi, halyk]) {
+      expect(option, findsOneWidget);
+      expect(tester.getCenter(option).dy, tester.getCenter(cash).dy);
+    }
+    for (final (option, asset) in [
+      (kaspi, 'kaspi.png'),
+      (halyk, 'halyk.png')
+    ]) {
+      final logo = tester.widget<Image>(
+          find.descendant(of: option, matching: find.byType(Image)));
+      expect((logo.image as AssetImage).assetName, 'assets/branding/$asset');
+    }
     expect(find.byKey(const ValueKey('city-order-submit')).hitTestable(),
         findsOneWidget);
     expect(tester.getRect(find.byKey(const ValueKey('city-address-from'))).top,

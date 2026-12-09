@@ -126,6 +126,9 @@ void main() {
     final api = _LateRouteApi()..hasSavedRoute = true;
     await tester.pumpWidget(
         MaterialApp(home: DriverTripCreatePage(apiClient: api)));
+    await tester.tap(find.text('Мои маршруты (0)'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
     await tester.tap(find.text('Откуда'));
     await tester.pump(const Duration(milliseconds: 300));
     api.initialRoutes.complete();
@@ -160,6 +163,8 @@ void main() {
                                 DriverTripCreatePage(apiClient: api))),
                     child: const Text('Открыть межгород'))))));
     await tester.tap(find.text('Открыть межгород'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Мои маршруты (0)'));
     await tester.pumpAndSettle();
     for (var attempt = 0; attempt < 20; attempt++) {
       for (final label in ['Откуда', 'Куда']) {

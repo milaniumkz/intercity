@@ -31,6 +31,15 @@
   <title>InterCity</title>
   <link rel="manifest" href="manifest.json">
   <link rel="stylesheet" href="pwa-install.css">
+  <script>
+    // Previously shared hash links are invisible to the server.
+    function openReferralInstall() {
+      const invitation = /^#\/ref\/([A-Za-z0-9]{1,64})\/?$/.exec(location.hash);
+      if (invitation) location.replace('/ref/' + invitation[1]);
+    }
+    openReferralInstall();
+    addEventListener('hashchange', openReferralInstall);
+  </script>
   <script src="pwa-install.js" defer></script>
   
   

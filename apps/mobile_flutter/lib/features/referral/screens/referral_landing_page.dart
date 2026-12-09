@@ -179,7 +179,7 @@ class _ReferralLandingPageState extends State<ReferralLandingPage> {
     return raw.replaceAll(RegExp(r'[^A-Za-z0-9]'), '').toUpperCase();
   }
 
-  String get _referralLink => '${AppConstants.publicWebUrl}/#/ref/$_code';
+  String get _referralLink => '${AppConstants.publicWebUrl}/ref/$_code';
 
   Future<void> _installWithInvitation() async {
     if (_installing || _appStoreUrl == null) return;

@@ -229,22 +229,13 @@ void main() {
     await tester.pumpWidget(MaterialApp.router(routerConfig: router));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull, reason: 'route step');
-    expect(
-        tester
-            .widget<RouteDepartureField>(
-                find.byKey(const ValueKey('cargo-departure')))
-            .value,
-        isNull);
-    expect(find.text('Выбрать дату и время'), findsOneWidget);
-    expect(api.created, isNull);
-    await tester.ensureVisible(find.text('Далее'));
-    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('cargo-departure')), findsNothing);
     await tester.tap(find.text('Далее'));
     await tester.pumpAndSettle();
-    expect(find.text('Параметры груза'), findsNothing);
+    expect(find.text('Подача и груз'), findsOneWidget);
+    final schedule = find.text('Выбрать дату и время');
+    expect(schedule.hitTestable(), findsOneWidget);
     expect(api.created, isNull);
-    await tester.ensureVisible(find.text('Выбрать дату и время'));
-    await tester.pumpAndSettle();
     await tester.tap(find.text('Выбрать дату и время'));
     await tester.pumpAndSettle();
     await tester.tap(find.descendant(
@@ -267,13 +258,11 @@ void main() {
         .onChanged(selected);
     await tester.pumpAndSettle();
 
-    for (var step = 0; step < 2; step++) {
-      final next = find.text('Далее');
-      await tester.ensureVisible(next);
-      await tester.tap(next);
-      await tester.pumpAndSettle();
-      expect(tester.takeException(), isNull, reason: 'step $step');
-    }
+    final next = find.text('Далее');
+    await tester.ensureVisible(next);
+    await tester.tap(next);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull, reason: 'confirmation step');
     expect(find.text('Класс'), findsNothing);
     expect(find.text('25'), findsOneWidget);
     expect(find.text('Шкаф'), findsOneWidget);

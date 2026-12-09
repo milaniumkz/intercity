@@ -1,4 +1,6 @@
 import 'core/api/review_demo.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/foundation.dart' show kIsWeb, defaultTargetPlatform;
 import 'core/utils/driver_entry.dart';
 import 'core/services/auth_return.dart';
 import 'features/auth/screens/linked_accounts_page.dart';
@@ -60,7 +62,8 @@ GoRouter createRouter({
         final token = await tokenStore.read(AppConstants.accessTokenKey);
         final hasToken = (token ?? '').isNotEmpty;
         if (hasToken &&
-            (state.uri.path == '/driver/home' ||
+            (state.uri.path == '/driver/profile' ||
+                state.uri.path == '/driver/home' ||
                 state.uri.path.startsWith('/driver/home/'))) {
           try {
             final destination = await driverEntryRedirect(ApiClient());
@@ -79,7 +82,10 @@ GoRouter createRouter({
         GoRoute(
             path: '/startup',
             builder: (context, state) => const StartupScreen()),
-        GoRoute(path: '/login', builder: (context, state) => const LoginPage()),
+        GoRoute(
+            path: '/login',
+            builder: (context, state) => LoginPage(
+                driverEnrollment: state.uri.queryParameters['driver'] == '1')),
         GoRoute(
           path: '/admin/login',
           builder: (context, state) => const AdminLoginPage(),
@@ -298,6 +304,7 @@ class _IntercityAppState extends ConsumerState<IntercityApp> {
   @override
   void initState() {
     super.initState();
+    unawaited(_bindNativeReferrals());
     unawaited(_authReturn.start((mode) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
@@ -308,9 +315,42 @@ class _IntercityAppState extends ConsumerState<IntercityApp> {
     }));
   }
 
+  static const _referralLinks = MethodChannel('intercity/referral_links');
+
+  void _openNativeReferral(String? code) {
+    if (code == null || !RegExp(r'^[A-Za-z0-9]{1,64}$').hasMatch(code)) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _router.go('/ref/$code');
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  bool get _hasNativeReferralLinks =>
+      !kIsWeb &&
+      [TargetPlatform.android, TargetPlatform.iOS]
+          .contains(defaultTargetPlatform);
+
+  Future<void> _bindNativeReferrals() async {
+    if (!_hasNativeReferralLinks) return;
+    _referralLinks.setMethodCallHandler((call) async {
+      if (call.method == 'onReferral') {
+        _openNativeReferral(call.arguments as String?);
+      }
+    });
+    try {
+      _openNativeReferral(
+          await _referralLinks.invokeMethod<String>('initialReferral'));
+    } on MissingPluginException {
+      // Still support referral restoration from Google Play.
+    }
+  }
+
   @override
   void dispose() {
     _authReturn.dispose();
+    if (_hasNativeReferralLinks) {
+      _referralLinks.setMethodCallHandler(null);
+    }
     super.dispose();
   }
 

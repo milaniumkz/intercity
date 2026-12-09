@@ -57,6 +57,21 @@ void main() {
         findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+  testWidgets('an unset intercity fare leaves the price field empty',
+      (tester) async {
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: IntercityPriceProposalDialog(request: const {
+      'requestType': 'INTERCITY',
+      'fromCity': 'Астана',
+      'toCity': 'Караганда',
+      'price': 0
+    }, onSubmit: (_) async {}))));
+    final field = find.byType(TextField);
+    expect(tester.widget<TextField>(field).controller!.text, isEmpty);
+    await tester.enterText(field, '5000');
+    expect(tester.widget<TextField>(field).controller!.text, '5000');
+  });
   testWidgets('delivery price dialog keeps the exact passenger addresses',
       (tester) async {
     await tester.pumpWidget(MaterialApp(

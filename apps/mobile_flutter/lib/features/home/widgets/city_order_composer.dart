@@ -258,84 +258,21 @@ class CityOrderComposer extends StatelessWidget {
                                     style: TextStyle(fontSize: 11)))
                           ]),
                           const SizedBox(height: 4),
-                          Row(children: [
-                            for (final value in [
-                              paymentMethodCash,
-                              if (showOnlineCards &&
-                                  (currency == 'KZT' || currency == 'RUB'))
-                                paymentMethodCard,
-                              if (allowFullBonus) paymentMethodBonus,
-                              if (!allowFullBonus && allowBonus)
-                                paymentMethodCashBonus,
-                            ])
-                              Expanded(
-                                  child: Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 2),
-                                      child: _option(context,
-                                          key: ValueKey('city-payment-$value'),
-                                          label: switch (value) {
-                                            paymentMethodCash => 'Наличные',
-                                            paymentMethodCard => 'Карта',
-                                            paymentMethodCardTransfer =>
-                                              'Перевод',
-                                            paymentMethodCashBonus =>
-                                              'Бонусы + наличные',
-                                            _ => 'Бонусы'
-                                          },
-                                          icon: switch (value) {
-                                            paymentMethodCash =>
-                                              Icons.payments_outlined,
-                                            paymentMethodCard => cardAvailable
-                                                ? Icons.credit_card
-                                                : Icons.lock_outline,
-                                            paymentMethodCardTransfer =>
-                                              Icons.swap_horiz_rounded,
-                                            _ => Icons.stars_outlined
-                                          },
-                                          selected: paymentMethod == value,
-                                          onTap: busy
-                                              ? null
-                                              : () =>
-                                                  onPaymentSelected(value))))
+                          _paymentRow(context, [
+                            paymentMethodCash,
+                            if (currency == 'KZT') ...[
+                              paymentMethodKaspi,
+                              paymentMethodHalyk,
+                            ],
                           ]),
-                          if (currency == 'KZT' ||
-                              (allowBonus && allowFullBonus))
+                          if (showOnlineCards || allowBonus || allowFullBonus)
                             Padding(
-                              padding: const EdgeInsets.only(top: 3),
-                              child: Wrap(
-                                spacing: 5,
-                                children: [
-                                  for (final (value, label) in [
-                                    if (currency == 'KZT') ...[
-                                      (paymentMethodKaspi, 'Kaspi'),
-                                      (paymentMethodHalyk, 'Halyk'),
-                                    ],
-                                    if (allowBonus && allowFullBonus)
-                                      (
-                                        paymentMethodCashBonus,
-                                        'Бонусы + наличные'
-                                      ),
-                                  ])
-                                    SizedBox(
-                                      width: value == paymentMethodCashBonus
-                                          ? 122
-                                          : 70,
-                                      child: _option(
-                                        context,
-                                        key: ValueKey('city-payment-$value'),
-                                        label: label,
-                                        icon: value == paymentMethodCashBonus
-                                            ? Icons.stars_outlined
-                                            : Icons.swap_horiz_rounded,
-                                        selected: paymentMethod == value,
-                                        onTap: busy
-                                            ? null
-                                            : () => onPaymentSelected(value),
-                                      ),
-                                    ),
-                                ],
-                              ),
+                              padding: const EdgeInsets.only(top: 4),
+                              child: _paymentRow(context, [
+                                if (showOnlineCards) paymentMethodCard,
+                                if (allowFullBonus) paymentMethodBonus,
+                                if (allowBonus) paymentMethodCashBonus,
+                              ]),
                             ),
                           if (commentExpanded)
                             Padding(
@@ -476,10 +413,47 @@ class CityOrderComposer extends StatelessWidget {
                     color: AppTheme.primaryColor, width: 1.5))));
   }
 
+  Widget _paymentRow(BuildContext context, List<String> methods) => Row(
+        children: [
+          for (final method in methods)
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 2),
+                child: _option(
+                  context,
+                  key: ValueKey('city-payment-$method'),
+                  label: switch (method) {
+                    paymentMethodCash => 'Наличные',
+                    paymentMethodKaspi => 'Kaspi',
+                    paymentMethodHalyk => 'Halyk',
+                    paymentMethodCard => 'Карта',
+                    paymentMethodCashBonus => 'Бонусы + наличные',
+                    _ => 'Бонусы',
+                  },
+                  icon: switch (method) {
+                    paymentMethodCash => Icons.payments_outlined,
+                    paymentMethodCard =>
+                      cardAvailable ? Icons.credit_card : Icons.lock_outline,
+                    _ => Icons.stars_outlined,
+                  },
+                  iconAsset: switch (method) {
+                    paymentMethodKaspi => 'assets/branding/kaspi.png',
+                    paymentMethodHalyk => 'assets/branding/halyk.png',
+                    _ => null,
+                  },
+                  selected: paymentMethod == method,
+                  onTap: busy ? null : () => onPaymentSelected(method),
+                ),
+              ),
+            ),
+        ],
+      );
+
   Widget _option(BuildContext context,
           {required Key key,
           required String label,
           required IconData icon,
+          String? iconAsset,
           required bool selected,
           VoidCallback? onTap}) =>
       Material(
@@ -502,13 +476,17 @@ class CityOrderComposer extends StatelessWidget {
                   child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Icon(icon,
-                            size: 17,
-                            color: selected
-                                ? AppTheme.primaryColor
-                                : Theme.of(context)
-                                    .colorScheme
-                                    .onSurfaceVariant),
+                        if (iconAsset != null)
+                          Image.asset(iconAsset,
+                              width: 19, height: 19, excludeFromSemantics: true)
+                        else
+                          Icon(icon,
+                              size: 17,
+                              color: selected
+                                  ? AppTheme.primaryColor
+                                  : Theme.of(context)
+                                      .colorScheme
+                                      .onSurfaceVariant),
                         const SizedBox(height: 2),
                         Text(label,
                             maxLines: 1,

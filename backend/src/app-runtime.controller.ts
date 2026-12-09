@@ -1,5 +1,7 @@
-import { Controller, Get } from '@nestjs/common';
+import { Controller, Get, NotFoundException, Param, Req, Res } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import type { Request, Response } from 'express';
+import { referralInstallPage } from './referral-install';
 import { PrismaService } from './prisma.service';
 
 @ApiTags('app')
@@ -15,6 +17,23 @@ export class AppRuntimeController {
     private testFlightUrl(value?: string) {
         const url = this.storeUrl(value, 'testflight.apple.com');
         return url && /^\/join\/[A-Za-z0-9]+\/?$/.test(new URL(url).pathname) ? url : null;
+    }
+
+    @Get('referral-install/:code')
+    async referralInstall(@Param('code') raw: string, @Req() req: Request, @Res() res: Response) {
+        if (!/^[A-Za-z0-9]{1,64}$/.test(raw)) throw new NotFoundException('Приглашение не найдено');
+        const code = raw.toUpperCase();
+        const settings = await this.getRuntimeSettings();
+        const play = settings.googlePlayUrl && settings.androidInstallReferrerEnabled
+            ? new URL(settings.googlePlayUrl) : null;
+        play?.searchParams.set('referrer', new URLSearchParams({ ref: code }).toString());
+        res.set('Cache-Control', 'no-store');
+        if (play && /Android/i.test(req.get('user-agent') ?? '')) {
+            return res.redirect(302, play.toString());
+        }
+        const iosUrl = settings.iosDeferredReferralEnabled && settings.iosDistributionMode === 'appstore'
+            ? settings.appStoreUrl : null;
+        return res.type('html').send(referralInstallPage(code, play?.toString() ?? null, iosUrl));
     }
 
     @Get('runtime-settings')

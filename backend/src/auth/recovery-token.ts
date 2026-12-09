@@ -31,3 +31,14 @@ export async function queueProviderRevocation(tx: any, provider: string, tokenCi
     const id = createHash('sha256').update(provider + ':' + tokenCiphertext).digest('hex');
     await tx.recoveryRevocation.upsert({where: {id}, create: {id, provider, tokenCiphertext}, update: {}});
 }
+
+export async function lockProviderIdentity(tx: any, provider: string, subject: string) {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${provider + ':' + subject}, 0))`;
+}
+
+export async function queueUnlinkedProviderRevocation(tx: any, provider: string, subject?: string | null, token?: string | null) {
+    if (provider !== 'APPLE' || !subject || !token) return;
+    if (!await tx.recoveryIdentity.findFirst({where:{provider,subject},select:{userId:true}})) {
+        await queueProviderRevocation(tx, provider, token);
+    }
+}

@@ -637,7 +637,7 @@ class _OrderScreenState extends State<OrderScreen> {
     if (_loading) return false;
     // Let final cargo submission report validation errors on the form.
     if (_mode() == 'CARGO' && _orderStep >= 3) return true;
-    if (_mode() == 'CARGO' && _orderStep > 0 && !_cargoDepartureReady) {
+    if (_mode() == 'CARGO' && _orderStep == 2 && !_cargoDepartureReady) {
       return false;
     }
     if (_mode() == 'DELIVERY' &&
@@ -685,7 +685,7 @@ class _OrderScreenState extends State<OrderScreen> {
             !_intercityTripDate.isAfter(DateTime.now()))) {
       return 'Выберите будущую дату и время забора доставки';
     }
-    if (_mode() == 'CARGO' && !_cargoDepartureReady) {
+    if (_mode() == 'CARGO' && _orderStep >= 2 && !_cargoDepartureReady) {
       return 'Выберите будущую дату и время подачи грузового транспорта';
     }
     switch (_orderStep) {
@@ -1764,6 +1764,10 @@ class _OrderScreenState extends State<OrderScreen> {
               ),
             Expanded(
               child: ListView(
+                key: _mode() == 'CARGO'
+                    ? ValueKey('cargo-step-$_orderStep')
+                    : null,
+                primary: _mode() == 'CARGO' ? false : null,
                 padding: EdgeInsets.fromLTRB(
                   16,
                   _orderStep == 0 ? 8 : 0,
@@ -7790,11 +7794,19 @@ class _OrderScreenState extends State<OrderScreen> {
 
   Widget _stepHeader() {
     final theme = Theme.of(context);
-    const titles = ['Режим', 'Маршрут', 'Тариф и оплата', 'Подтверждение'];
-    const subtitles = [
+    final cargo = _mode() == 'CARGO';
+    final titles = [
+      'Режим',
+      'Маршрут',
+      cargo ? 'Подача и груз' : 'Тариф и оплата',
+      'Подтверждение'
+    ];
+    final subtitles = [
       'Выберите тип поездки',
       'Укажите откуда и куда',
-      'Настройте условия заказа',
+      cargo
+          ? 'Выберите время подачи, укажите груз и оплату'
+          : 'Настройте условия заказа',
       'Проверьте детали перед отправкой',
     ];
     return _surfaceCard(
@@ -7879,8 +7891,7 @@ class _OrderScreenState extends State<OrderScreen> {
             trailing: const Icon(Icons.search),
             onTap: () =>
                 _openIntercityCitySearch(isFrom: true, forCityRide: true)),
-        _cargoDepartureField(),
-        const SizedBox(height: 12)
+        const SizedBox(height: 8),
       ],
       if (_requestType() == requestTypeIntercity) ...[
         _intercityCitySelectorCard(),
@@ -8825,9 +8836,12 @@ class _OrderScreenState extends State<OrderScreen> {
 
   List<Widget> _confirmStepContent() {
     return [
+      if (_mode() == 'CARGO' && !_cargoDepartureReady) ...[
+        _cargoDepartureField(),
+        const SizedBox(height: 12),
+      ],
       _confirmOrderCard(),
       if (_mode() == 'DELIVERY') _scheduleCard(),
-      if (_mode() == 'CARGO') _cargoDepartureField(),
       const SizedBox(height: 12),
       _commentCard(),
       if (_statusText.isNotEmpty) ...[

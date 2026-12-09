@@ -550,7 +550,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage>
       return existingLink;
     }
     if (code.isEmpty) return '';
-    return '${AppConstants.publicWebUrl}/#/ref/$code';
+    return '${AppConstants.publicWebUrl}/ref/$code';
   }
 
   // ignore: unused_element
@@ -654,11 +654,17 @@ class _ProfilePageState extends ConsumerState<ProfilePage>
   }
 
   Future<void> _switchToDriverMode() async {
+    if (_driverSwitchLoading) return;
     setState(() => _driverSwitchLoading = true);
     try {
       final res = await _api.get('/driver/profile');
       final profile =
           res.data is Map ? Map<String, dynamic>.from(res.data as Map) : null;
+      if (!mounted) return;
+      if (profile?['id'] == null) {
+        await _openAndRefresh('/driver/verification/personal');
+        return;
+      }
       final status = profile?['status']?.toString();
       final rejectionReason = profile?['rejectionReason']?.toString();
       if (isApprovedDriverStatus(status)) {
@@ -684,15 +690,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage>
           content: Text(message),
           duration: const Duration(seconds: 3),
         ));
-      if ((status ?? '').toUpperCase() == 'REJECTED') {
-        await Future<void>.delayed(const Duration(milliseconds: 900));
-        if (!mounted) return;
-        await _openAndRefresh('/driver/verification');
-      } else {
-        await Future<void>.delayed(const Duration(milliseconds: 900));
-        if (!mounted) return;
-        context.go('/order');
-      }
+      await _openAndRefresh('/driver/verification/docs');
     } catch (e) {
       if (!mounted) return;
       if (e is DioException && e.response?.statusCode == 404) {
@@ -1126,7 +1124,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage>
                     value: '',
                     onTap: () => context.go('/profile/payments'),
                   ),
-                                    _boardSettingsRow(
+                  _boardSettingsRow(
                     icon: Icons.notifications_none_rounded,
                     title: 'Уведомления',
                     value: '',
@@ -1449,7 +1447,13 @@ class _ProfilePageState extends ConsumerState<ProfilePage>
 
         return Scaffold(
           backgroundColor: theme.scaffoldBackgroundColor,
-          bottomNavigationBar: const Column(mainAxisSize: MainAxisSize.min, children: [LinkedAccountsEntry(), LegalDocuments(), PassengerBottomNav(currentIndex: 3)]),
+          bottomNavigationBar: const Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                LinkedAccountsEntry(),
+                LegalDocuments(),
+                PassengerBottomNav(currentIndex: 3)
+              ]),
           body: RefreshIndicator(
             onRefresh: _loadMe,
             color: colorScheme.primary,
@@ -1979,7 +1983,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage>
                       'Стать водителем',
                       'Жүргізуші болу',
                     ),
-                    onTap: () => _openAndRefresh('/driver/profile'),
+                    onTap: _openDriverModeEntry,
                     primary: true,
                   ),
                 if (hasDriverProfile && !canOpenDriverMode)
@@ -1989,7 +1993,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage>
                       'Открыть профиль водителя',
                       'Жүргізуші профилін ашу',
                     ),
-                    onTap: () => _openAndRefresh('/driver/profile'),
+                    onTap: _openDriverModeEntry,
                     primary: true,
                   ),
                 if (canOpenDriverMode)
@@ -2184,7 +2188,13 @@ class _ProfilePageState extends ConsumerState<ProfilePage>
     final displayName = name.isEmpty ? 'Пассажир' : name;
     final displayPhone = phone.isEmpty ? 'Телефон не указан' : phone;
     return Scaffold(
-      bottomNavigationBar: const Column(mainAxisSize: MainAxisSize.min, children: [LinkedAccountsEntry(), LegalDocuments(), PassengerBottomNav(currentIndex: 3)]),
+      bottomNavigationBar: const Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            LinkedAccountsEntry(),
+            LegalDocuments(),
+            PassengerBottomNav(currentIndex: 3)
+          ]),
       backgroundColor: isDark ? AppTheme.darkBackground : AppTheme.lightSurface,
       body: SafeArea(
         child: Padding(
@@ -2271,11 +2281,13 @@ class _ProfilePageState extends ConsumerState<ProfilePage>
                 value: 'Открыть',
                 onTap: () => context.go('/profile/payments'),
               ),
-                            _boardProfileRow(
+              _boardProfileRow(
                 icon: Icons.drive_eta_rounded,
                 title: _driverSwitchLoading
-                    ? 'Открываем режим водителя...'
-                    : 'Режим водителя',
+                    ? 'Открываем профиль водителя...'
+                    : _driverProfile == null
+                        ? 'Стать водителем'
+                        : 'Режим водителя',
                 value: driverModeValue,
                 onTap: _driverSwitchLoading ? null : _openDriverModeEntry,
               ),

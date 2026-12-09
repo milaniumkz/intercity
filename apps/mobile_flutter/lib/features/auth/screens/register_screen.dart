@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'linked_accounts_page.dart';
 import '../../../core/services/pwa_support.dart';
 import '../../../core/utils/referral_code.dart';
@@ -247,7 +248,30 @@ class _RegisterScreenState extends State<RegisterScreen> {
         }
       }
     } catch (e) {
-      if (mounted) {
+      if (mounted &&
+          _isDriver &&
+          e is DioException &&
+          e.response?.statusCode == 409 &&
+          e.response?.data is Map &&
+          e.response?.data['message'] == 'Phone already registered') {
+        final signIn = await showDialog<bool>(
+          context: context,
+          builder: (dialog) => AlertDialog(
+            title: const Text('Номер уже зарегистрирован'),
+            content: const Text(
+                'Войдите с прежним паролем, чтобы заполнить анкету водителя на существующем аккаунте.'),
+            actions: [
+              TextButton(
+                  onPressed: () => Navigator.pop(dialog, false),
+                  child: const Text('Назад')),
+              FilledButton(
+                  onPressed: () => Navigator.pop(dialog, true),
+                  child: const Text('Войти')),
+            ],
+          ),
+        );
+        if (mounted && signIn == true) context.go('/login?driver=1');
+      } else if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(errorMessageRu(e))),
         );
@@ -506,7 +530,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
                                 ]),
                               ],
                               if (!kIsWeb &&
-                                  defaultTargetPlatform == TargetPlatform.iOS &&
+                                  [TargetPlatform.iOS, TargetPlatform.android]
+                                      .contains(defaultTargetPlatform) &&
                                   (_referralCode ?? '').isEmpty) ...[
                                 const Text(
                                     'Установили InterCity по приглашению? Вставьте ссылку перед регистрацией.'),

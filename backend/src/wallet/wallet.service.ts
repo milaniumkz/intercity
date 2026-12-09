@@ -306,15 +306,27 @@ export class WalletService {
         const referral = dto.source === 'REFERRAL';
         const manual = dto.kaspiPhone !== undefined || dto.recipientName !== undefined;
         const modes = await paymentModes(this.prisma);
-        if (!referral && modes.referralPayoutOnly) throw new BadRequestException('Вывод доступен только для реферального дохода');
+        const driver = manual && !referral
+            ? await this.prisma.user.findFirst({
+                where: { id: userId, role: 'DRIVER', blockedAt: null, driverProfile: { isNot: null } },
+                select: { name: true },
+            })
+            : null;
+        if (!referral && modes.referralPayoutOnly && !driver) {
+            throw new BadRequestException('Вывод доступен только для реферального дохода');
+        }
         let recipient: { kaspiPhone: string; recipientName: string } | undefined;
         if (manual) {
             if (!modes.manualKaspiPayoutEnabled || currency !== 'KZT') throw new BadRequestException('Ручной вывод через Kaspi временно недоступен');
             const digits = (dto.kaspiPhone || '').replace(/[+()\s-]/g, '');
             const kaspiPhone = digits.length === 10 ? '7' + digits : digits.replace(/^8(?=\d{10}$)/, '7');
             if (!/^7\d{10}$/.test(kaspiPhone)) throw new BadRequestException('Укажите номер телефона, привязанный к Kaspi');
-            const recipientName = normalizeDriverFio(dto.recipientName);
-            if (!recipientName) throw new BadRequestException('Укажите фамилию, имя и отчество получателя Kaspi');
+            const recipientName = normalizeDriverFio(driver ? driver.name : dto.recipientName);
+            if (!recipientName) {
+                throw new BadRequestException(driver
+                    ? 'В профиле водителя должно быть полное ФИО. Обратитесь в поддержку, чтобы обновить профиль.'
+                    : 'Укажите фамилию, имя и отчество получателя Kaspi');
+            }
             recipient = { kaspiPhone: '+' + kaspiPhone, recipientName };
         } else if (!modes.legacyPayoutEnabled) {
             throw new BadRequestException('Вывод на карту временно отключён. Выберите вывод через Kaspi.');

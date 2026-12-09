@@ -12,6 +12,12 @@ import android.content.Intent
 
 class MainActivity : FlutterActivity() {
     private var authenticationChannel: MethodChannel? = null
+    private var referralChannel: MethodChannel? = null
+    private fun referralCode(intent: Intent?): String? {
+        val uri = intent?.data ?: return null
+        if (uri.scheme != "https" || uri.host != "intercity.89-207-255-27.sslip.io") return null
+        return Regex("^/ref/([A-Za-z0-9]{1,64})/?$").matchEntire(uri.path.orEmpty())?.groupValues?.get(1)
+    }
     private fun recoveryMode(intent: Intent?): String? {
         val uri = intent?.data ?: return null
         if (!((uri.scheme == "https" && uri.host == "inter-city-pkzpps.firebaseapp.com" && uri.path == "/recovery/complete") ||
@@ -26,10 +32,20 @@ class MainActivity : FlutterActivity() {
             recoveryMode(intent)?.let { authenticationChannel?.invokeMethod("onReturn", it) }
             return // Resume the existing account screen; never route OAuth credentials.
         }
+        referralCode(intent)?.let { code ->
+            setIntent(intent)
+            referralChannel?.invokeMethod("onReferral", code)
+            return
+        }
         super.onNewIntent(intent)
     }
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        referralChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "intercity/referral_links")
+        referralChannel?.setMethodCallHandler { call, result ->
+            if (call.method == "initialReferral") result.success(referralCode(intent))
+            else result.notImplemented()
+        }
         authenticationChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "intercity/auth_session")
         authenticationChannel?.setMethodCallHandler { call, result ->
             if (call.method == "getInitialReturn") result.success(recoveryMode(intent))

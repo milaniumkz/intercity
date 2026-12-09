@@ -44,7 +44,7 @@ class _ReferralProfileCardState extends State<ReferralProfileCard> {
         (_summary?['refCode'] ?? widget.user?['refCode'] ?? '').toString();
     if (code.isEmpty) return const SizedBox.shrink();
     final link = (_summary?['refLink'] ??
-            '${AppConstants.publicWebUrl}/#/ref/${Uri.encodeComponent(code)}')
+            '${AppConstants.publicWebUrl}/ref/${Uri.encodeComponent(code)}')
         .toString();
     final earned =
         _summary?['earned'] is Map ? _summary!['earned'] as Map : null;
