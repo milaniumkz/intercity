@@ -12,10 +12,14 @@ on:
       key_id:
         description: Workflow run ID that generated the one-time key
         type: string
+      apk_run:
+        description: Verified APK build run ID
+        type: string
       encrypted_access:
-        description: Base64url RSA-OAEP encrypted phone and bcrypt hash
+        description: Base64url RSA-OAEP encrypted phone, bcrypt hash and download token
         type: string
 permissions:
+  actions: read
   contents: read
 concurrency:
   group: ${{ inputs.prepare_key && 'intercity-panel-access-key' || 'intercity-production-vps' }}
@@ -54,6 +58,14 @@ jobs:
           openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "$keys/$1.pem" 2>/dev/null
           openssl pkey -in "$keys/$1.pem" -pubout
           REMOTE
+      - name: Retrieve the two verified APKs
+        if: '!inputs.prepare_key'
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.apk_run }}
+          name: intercity-panel-apks
+          path: ${{ runner.temp }}/panel-apks
       - name: Back up database and set temporary access
         if: '!inputs.prepare_key'
         env:
@@ -67,17 +79,32 @@ jobs:
           [[ "$RELEASE" =~ ^[0-9a-f]{40}$ ]]
           [[ "$KEY_ID" =~ ^[0-9]+$ ]]
           [[ "$ENCRYPTED_ACCESS" =~ ^[A-Za-z0-9_-]{512}$ ]]
-          ssh "$VPS_USER@$VPS_HOST" "bash -s -- '$RELEASE' '$KEY_ID' '$ENCRYPTED_ACCESS'" <<'REMOTE'
+          ssh "$VPS_USER@$VPS_HOST" "umask 077 && mkdir -p /tmp/intercity-panel-apks-$GITHUB_RUN_ID"
+          for name in admin technical; do
+            scp -q "$RUNNER_TEMP/panel-apks/intercity-$name.apk" \
+              "$VPS_USER@$VPS_HOST:/tmp/intercity-panel-apks-$GITHUB_RUN_ID/"
+          done
+          ssh "$VPS_USER@$VPS_HOST" "bash -s -- '$RELEASE' '$KEY_ID' '$ENCRYPTED_ACCESS' '$GITHUB_RUN_ID'" <<'REMOTE'
           set -euo pipefail
           test "$(cat /opt/intercity/current_commit)" = "$1"
           key="/opt/intercity/panel-access-keys/$2.pem"
           test -n "$(find "$key" -type f -mmin -60 -print)"
-          read -r phone hash < <(
+          read -r phone hash download_token < <(
             printf '%s' "$3" | tr '_-' '/+' | openssl base64 -d -A |
               openssl pkeyutl -decrypt -inkey "$key" -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256
           )
           [[ "$phone" =~ ^\+7[0-9]{10}$ ]]
           [[ "$hash" =~ ^[A-Za-z0-9_-]{80}$ ]]
+          [[ "$download_token" =~ ^[a-f0-9]{48}$ ]]
+          [[ "$4" =~ ^[0-9]+$ ]]
+          apk_stage="/tmp/intercity-panel-apks-$4"
+          trap 'rm -rf "$apk_stage"' EXIT
+          download_dir="/opt/intercity/current/infra/vps/web/admin/downloads/$download_token"
+          install -d -m 755 "$download_dir"
+          for name in admin technical; do
+            install -m 644 "$apk_stage/intercity-$name.apk" "$download_dir/"
+          done
+          echo 'PANEL_DOWNLOADS_READY'
           umask 077
           backup="/opt/intercity/backups/$(date -u +%Y%m%d-%H%M%S)-panel-access"
           mkdir -p "$backup"
