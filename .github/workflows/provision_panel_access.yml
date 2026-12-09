@@ -2,15 +2,19 @@ name: Set temporary access for both InterCity panels
 on:
   workflow_dispatch:
     inputs:
+      prepare_key:
+        description: Generate a one-time public key for the reset
+        type: boolean
+        default: false
       expected_release:
         description: Exact production release commit
-        required: true
-      phone:
-        description: Verified phone with +7 country code
-        required: true
-      password_hash_b64:
-        description: Base64url bcrypt cost-12 hash
-        required: true
+        type: string
+      key_id:
+        description: Workflow run ID that generated the one-time key
+        type: string
+      encrypted_access:
+        description: Base64url RSA-OAEP encrypted phone and bcrypt hash
+        type: string
 permissions:
   contents: read
 concurrency:
@@ -34,23 +38,46 @@ jobs:
           eval "$(ssh-agent -s)"
           ssh-add - <<< "$VPS_SSH_PRIVATE_KEY"
           echo "SSH_AUTH_SOCK=$SSH_AUTH_SOCK" >> "$GITHUB_ENV"
+      - name: Generate one-time public key
+        if: inputs.prepare_key
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          ssh "$VPS_USER@$VPS_HOST" "bash -s -- '$GITHUB_RUN_ID'" <<'REMOTE'
+          set -euo pipefail
+          [[ "$1" =~ ^[0-9]+$ ]]
+          umask 077
+          keys=/opt/intercity/panel-access-keys
+          mkdir -p "$keys"
+          find "$keys" -type f -name '*.pem' -mmin +60 -delete
+          openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "$keys/$1.pem" 2>/dev/null
+          openssl pkey -in "$keys/$1.pem" -pubout
+          REMOTE
       - name: Back up database and set temporary access
+        if: '!inputs.prepare_key'
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
           RELEASE: ${{ inputs.expected_release }}
-          PANEL_PHONE: ${{ inputs.phone }}
-          PASSWORD_HASH_B64: ${{ inputs.password_hash_b64 }}
+          KEY_ID: ${{ inputs.key_id }}
+          ENCRYPTED_ACCESS: ${{ inputs.encrypted_access }}
         run: |
           set -euo pipefail
           [[ "$RELEASE" =~ ^[0-9a-f]{40}$ ]]
-          [[ "$PANEL_PHONE" =~ ^\+7[0-9]{10}$ ]]
-          [[ "$PASSWORD_HASH_B64" =~ ^[A-Za-z0-9_-]{80}$ ]]
-          echo "::add-mask::$PASSWORD_HASH_B64"
-          echo "::add-mask::$PANEL_PHONE"
-          ssh "$VPS_USER@$VPS_HOST" "bash -s -- '$RELEASE' '$PANEL_PHONE' '$PASSWORD_HASH_B64'" <<'REMOTE'
+          [[ "$KEY_ID" =~ ^[0-9]+$ ]]
+          [[ "$ENCRYPTED_ACCESS" =~ ^[A-Za-z0-9_-]{512}$ ]]
+          ssh "$VPS_USER@$VPS_HOST" "bash -s -- '$RELEASE' '$KEY_ID' '$ENCRYPTED_ACCESS'" <<'REMOTE'
           set -euo pipefail
           test "$(cat /opt/intercity/current_commit)" = "$1"
+          key="/opt/intercity/panel-access-keys/$2.pem"
+          test -n "$(find "$key" -type f -mmin -60 -print)"
+          read -r phone hash < <(
+            printf '%s' "$3" | tr '_-' '/+' | openssl base64 -d -A |
+              openssl pkeyutl -decrypt -inkey "$key" -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256
+          )
+          [[ "$phone" =~ ^\+7[0-9]{10}$ ]]
+          [[ "$hash" =~ ^[A-Za-z0-9_-]{80}$ ]]
           umask 077
           backup="/opt/intercity/backups/$(date -u +%Y%m%d-%H%M%S)-panel-access"
           mkdir -p "$backup"
@@ -58,7 +85,7 @@ jobs:
           test -s "$backup/database.dump"
           docker exec -i intercity-postgres pg_restore --list < "$backup/database.dump" > "$backup/contents.txt"
           test -s "$backup/contents.txt"
-          docker exec -i -e PANEL_PHONE="$2" -e PASSWORD_HASH_B64="$3" intercity-backend node <<'JS'
+          docker exec -i -e PANEL_PHONE="$phone" -e PASSWORD_HASH_B64="$hash" intercity-backend node <<'JS'
           const { PrismaClient } = require('@prisma/client');
           const { TechnicalService } = require('./dist/src/technical/technical.service');
           const fs = require('node:fs/promises');
@@ -109,4 +136,5 @@ jobs:
             process.exitCode = 1;
           }).finally(async () => { tech.onModuleDestroy(); await db.$disconnect(); });
           JS
+          rm -f "$key"
           REMOTE
