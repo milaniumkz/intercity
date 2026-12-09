@@ -60,8 +60,9 @@ class _TechnicalAppState extends State<TechnicalApp> {
 
   Future<void> _registerPush({bool requestPermission = false}) async {
     if (_account == null || _account!['mustChangePassword'] == true) return;
-    if (!(_account!['permissions'] as List? ?? const []).contains('events'))
+    if (!(_account!['permissions'] as List? ?? const []).contains('events')) {
       return;
+    }
     try {
       await _push.register(
         (token) async {
@@ -82,7 +83,9 @@ class _TechnicalAppState extends State<TechnicalApp> {
         _account == null ||
         _account!['mustChangePassword'] == true ||
         context == null ||
-        path == null) return;
+        path == null) {
+      return;
+    }
     _push.opened.value = null;
     openTechnicalSection(context, _api, 'Уведомление', path);
   }

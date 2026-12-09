@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 
-import '../lib/core/services/panel_native_push.dart';
+import 'package:intercity_admin/core/services/panel_native_push.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();

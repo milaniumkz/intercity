@@ -70,7 +70,9 @@ class _IntercityAdminAppState extends State<IntercityAdminApp> {
         api is! AdminApiClient ||
         !await api.hasSavedSession() ||
         !mounted ||
-        _redirectScheduled) return;
+        _redirectScheduled) {
+      return;
+    }
     final navigator = _navigatorKey.currentState;
     if (navigator == null) return;
     _push.opened.value = null;

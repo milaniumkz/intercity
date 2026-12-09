@@ -94,7 +94,9 @@ String? technicalNotificationPath(String? path) {
   if (uri == null ||
       uri.hasAuthority ||
       uri.pathSegments.isEmpty ||
-      !supported.contains(uri.pathSegments.first)) return null;
+      !supported.contains(uri.pathSegments.first)) {
+    return null;
+  }
   final record = uri.queryParameters['record'];
   if (uri.path.startsWith('/data/') && record != null) {
     return '${uri.path}/${Uri.encodeComponent(record)}';
