@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../../../core/api/admin_api_client.dart';
 import '../../../core/services/admin_push_registration.dart';
@@ -54,13 +55,16 @@ class _AdminLoginPageState extends State<AdminLoginPage> {
   @override
   void initState() {
     super.initState();
-    if (_destination != '/dashboard') unawaited(_resumeDestination());
+    if (!kIsWeb || _destination != '/dashboard') {
+      unawaited(_resumeDestination());
+    }
   }
 
   Future<void> _resumeDestination() async {
     final client = AdminApiClient.instance;
-    if (client is! AdminApiClient || !await client.hasSavedSession()) return;
+    if (client is! AdminApiClient) return;
     try {
+      if (!await client.hasSavedSession()) return;
       final user = await client.get('/auth/me');
       if (mounted && user.data is Map && user.data['role'] == 'ADMIN') {
         if (user.data['mustChangePassword'] == true) {

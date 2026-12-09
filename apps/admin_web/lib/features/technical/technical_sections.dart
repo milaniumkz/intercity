@@ -98,6 +98,8 @@ class _SectionPage extends StatefulWidget {
 class _SectionPageState extends State<_SectionPage> {
   final _search = TextEditingController();
   late Future<dynamic> _pending;
+  int _page = 1;
+  static const _pageSize = 30;
 
   bool get _canSearch =>
       const {'/issues', '/users', '/events', '/activity'}.contains(widget.path);
@@ -116,8 +118,15 @@ class _SectionPageState extends State<_SectionPage> {
 
   Future<dynamic> _load() => widget.api.get(widget.path, query: {
         if (_search.text.trim().isNotEmpty) 'search': _search.text.trim(),
-        'take': 50,
+        'take': _pageSize,
+        'page': _page,
+        'skip': (_page - 1) * _pageSize,
       });
+
+  void _goToPage(int page) {
+    _page = page;
+    _reload();
+  }
 
   Future<void> _reload() async {
     final pending = _load();
@@ -230,6 +239,17 @@ class _SectionPageState extends State<_SectionPage> {
     }
   }
 
+  Future<void> _editIssue(Map issue) async {
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (_) => _IssueEditor(
+        issue: issue,
+        save: (data) => widget.api.post(widget.path, data),
+      ),
+    );
+    if (saved == true && mounted) await _reload();
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(
@@ -249,7 +269,7 @@ class _SectionPageState extends State<_SectionPage> {
                 child: TextField(
                   controller: _search,
                   textInputAction: TextInputAction.search,
-                  onSubmitted: (_) => _reload(),
+                  onSubmitted: (_) => _goToPage(1),
                   decoration: const InputDecoration(
                     labelText: 'Поиск',
                     prefixIcon: Icon(Icons.search),
@@ -282,16 +302,47 @@ class _SectionPageState extends State<_SectionPage> {
                       : data is Map && data['items'] is List
                           ? data['items'] as List
                           : null;
+                  final total = data is Map ? data['total'] as num? : null;
+                  final paged =
+                      rows != null && total != null && total > _pageSize;
                   return RefreshIndicator(
                     onRefresh: _reload,
                     child: ListView(
                       physics: const AlwaysScrollableScrollPhysics(),
                       padding: const EdgeInsets.all(16),
-                      children: rows != null
-                          ? _rows(rows).toList()
-                          : data is Map
-                              ? _fields(data).toList()
-                              : const [],
+                      children: [
+                        if (data is Map &&
+                            data['issue'] is Map &&
+                            widget.path.startsWith('/issues/'))
+                          OutlinedButton.icon(
+                            onPressed: () => _editIssue(data['issue'] as Map),
+                            icon: const Icon(Icons.edit_outlined),
+                            label: const Text('Изменить состояние'),
+                          ),
+                        if (rows != null) ..._rows(rows),
+                        if (rows == null && data is Map) ..._fields(data),
+                        if (paged)
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              IconButton(
+                                tooltip: 'Предыдущая страница',
+                                onPressed: _page <= 1
+                                    ? null
+                                    : () => _goToPage(_page - 1),
+                                icon: const Icon(Icons.chevron_left),
+                              ),
+                              Text('Страница $_page'),
+                              IconButton(
+                                tooltip: 'Следующая страница',
+                                onPressed: _page * _pageSize >= total
+                                    ? null
+                                    : () => _goToPage(_page + 1),
+                                icon: const Icon(Icons.chevron_right),
+                              ),
+                            ],
+                          ),
+                      ],
                     ),
                   );
                 },
@@ -299,6 +350,122 @@ class _SectionPageState extends State<_SectionPage> {
             ),
           ],
         ),
+      );
+}
+
+class _IssueEditor extends StatefulWidget {
+  const _IssueEditor({required this.issue, required this.save});
+
+  final Map issue;
+  final Future<dynamic> Function(Map<String, dynamic>) save;
+
+  @override
+  State<_IssueEditor> createState() => _IssueEditorState();
+}
+
+class _IssueEditorState extends State<_IssueEditor> {
+  static const _statuses = {
+    'NEW': 'Новая',
+    'IN_REVIEW': 'На проверке',
+    'CONFIRMED': 'Подтверждена',
+    'NOT_CONFIRMED': 'Не подтверждена',
+    'RESOLVED': 'Исправлена',
+  };
+  late String _status = _statuses.containsKey(widget.issue['status'])
+      ? widget.issue['status'] as String
+      : 'NEW';
+  final _comment = TextEditingController();
+  late final _verification =
+      TextEditingController(text: widget.issue['verification'] as String?);
+  late final _version =
+      TextEditingController(text: widget.issue['fixedVersion'] as String?);
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _comment.dispose();
+    _verification.dispose();
+    _version.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_status == 'RESOLVED' &&
+        (_verification.text.trim().isEmpty || _version.text.trim().isEmpty)) {
+      setState(
+          () => _error = 'Укажите результат проверки и версию исправления.');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await widget.save({
+        'status': _status,
+        if (_comment.text.trim().isNotEmpty) 'comment': _comment.text.trim(),
+        if (_status == 'RESOLVED') ...{
+          'verification': _verification.text.trim(),
+          'fixedVersion': _version.text.trim(),
+        },
+      });
+      if (mounted) Navigator.of(context).pop(true);
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = TechnicalApi.message(error);
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: const Text('Состояние проблемы'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              DropdownButtonFormField<String>(
+                initialValue: _status,
+                items: [
+                  for (final entry in _statuses.entries)
+                    DropdownMenuItem(
+                        value: entry.key, child: Text(entry.value)),
+                ],
+                onChanged:
+                    _busy ? null : (value) => setState(() => _status = value!),
+              ),
+              if (_status == 'RESOLVED') ...[
+                TextField(
+                  controller: _verification,
+                  decoration:
+                      const InputDecoration(labelText: 'Результат проверки'),
+                ),
+                TextField(
+                  controller: _version,
+                  decoration:
+                      const InputDecoration(labelText: 'Версия исправления'),
+                ),
+              ],
+              TextField(
+                controller: _comment,
+                decoration: const InputDecoration(labelText: 'Комментарий'),
+              ),
+              if (_error case final error?) Text(error),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+              onPressed: _busy ? null : () => Navigator.of(context).pop(),
+              child: const Text('Отмена')),
+          FilledButton(
+              onPressed: _busy ? null : _submit,
+              child: const Text('Сохранить')),
+        ],
       );
 }
 
