@@ -17,6 +17,12 @@ test('referral registration, real completed trips, review decisions and summary 
   await assert.rejects(auth.register({phone:driverPhone,name:'Иванов Иван',password:'New!22',driverRegistration:true}),/фамилию, имя и отчество/);
   const newDriver=await auth.register({phone:driverPhone,name:'  Иванов Иван  Иванович ',password:'New!22',driverRegistration:true});
   assert.equal(newDriver.user.name,'Иванов Иван Иванович');
+  const resumed=await auth.register({phone:driverPhone,name:'Иванов Иван Иванович',password:'New!22',driverRegistration:true,referralCode:'UNRELATED'});
+  assert.equal(resumed.user.id,newDriver.user.id);
+  assert.equal(await tx.user.count({where:{phone:driverPhone}}),1);
+  assert.equal((await tx.user.findUnique({where:{id:newDriver.user.id}})).referredBy,null);
+  await assert.rejects(auth.register({phone:driverPhone,name:'Иванов Иван Иванович',password:'Wrong!22',driverRegistration:true}),e=>e.getStatus()===409);
+
   const invalidPhone='+7702'+String(Date.now()+100).slice(-7);const ignoredInvitation=await auth.register({phone:invalidPhone,name:'Invalid invitation',password:'LocalFixture2026!',referralCode:'UNKNOWNREFERRALCODE'});assert.equal(await tx.user.count({where:{phone:invalidPhone}}),1);assert.equal((await tx.user.findUnique({where:{id:ignoredInvitation.user.id}})).referredBy,null);
   const profile=await tx.driverProfile.create({data:{userId:driver.id,status:'ACTIVE'}});await tx.wallet.update({where:{userId:driver.id},data:{money:10000,moneyRub:10000}});
   const orders=new OrdersService(db,{}, {},{publish(){}},{sendOrderStatusToPassenger:async()=>{}},{});

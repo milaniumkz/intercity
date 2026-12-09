@@ -1,5 +1,5 @@
 import { DriverPaymentDetailsDto } from './dto/driver.dto';
-import { ForbiddenException, Res } from '@nestjs/common';
+import { ForbiddenException, NotFoundException, Res } from '@nestjs/common';
 import { TechnicalService } from '../technical/technical.service';
 import { Controller, Post, Get, Body, Param, Query, UseGuards, Request, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
@@ -68,7 +68,9 @@ export class DriverController {
     @Get('profile')
     @ApiOperation({ summary: 'Get my driver profile' })
     async getMyProfile(@Request() req) {
-        return this.driverService.getMyProfile(req.user.sub);
+        const profile = await this.driverService.getMyProfile(req.user.sub);
+        if (!profile) throw new NotFoundException('Анкета водителя ещё не создана');
+        return profile;
     }
 
     @Get('runtime-settings')
