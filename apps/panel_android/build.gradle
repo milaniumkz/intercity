@@ -18,24 +18,27 @@ android {
         admin {
             dimension 'panel'
             applicationId 'kz.intercity.panel.admin'
-            panel(this, 'InterCity Админка', 'admin.intercity.89-207-255-27.sslip.io', '/')
+            configurePanel(delegate, 'InterCity Админка', 'admin.intercity.89-207-255-27.sslip.io', '/')
         }
         technical {
             dimension 'panel'
             applicationId 'kz.intercity.panel.technical'
-            panel(this, 'InterCity Техническая', 'api.intercity.89-207-255-27.sslip.io', '/api/technical/panel/')
+            configurePanel(delegate, 'InterCity Техническая', 'api.intercity.89-207-255-27.sslip.io', '/api/technical/panel/')
         }
     }
 
     sourceSets.main.res.srcDir layout.buildDirectory.dir('generated/panelRes')
 }
 
-def panel(flavor, label, host, path) {
+def configurePanel(flavor, label, host, path) {
     def site = "https://${host}"
     flavor.resValue 'string', 'panel_name', label
     flavor.resValue 'string', 'panel_url', "${site}${path}"
-    flavor.resValue 'string', 'asset_statements',
-        "[{\\"relation\\":[\\"delegate_permission/common.handle_all_urls\\"],\\"target\\":{\\"namespace\\":\\"web\\",\\"site\\":\\"${site}\\"}}]"
+    def statements = groovy.json.JsonOutput.toJson([[
+        relation: ['delegate_permission/common.handle_all_urls'],
+        target: [namespace: 'web', site: site],
+    ]])
+    flavor.resValue 'string', 'asset_statements', statements.replace('"', '\\"')
     flavor.manifestPlaceholders = [panelHost: host, panelPath: path]
 }
 

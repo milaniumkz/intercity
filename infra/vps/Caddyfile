@@ -72,7 +72,9 @@ admin.intercity.89-207-255-27.sslip.io {
 		Pragma "no-cache"
 		Expires "0"
 	}
-	root * /srv/intercity/admin
-	try_files {path} /index.html
-	file_server
+	handle {
+		root * /srv/intercity/admin
+		try_files {path} /index.html
+		file_server
+	}
 }
