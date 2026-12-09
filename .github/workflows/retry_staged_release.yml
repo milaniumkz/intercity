@@ -1,0 +1,75 @@
+name: Deploy an already verified VPS release bundle
+on:
+  workflow_dispatch:
+    inputs:
+      staged_sha:
+        description: SHA used for the existing archive name
+        required: true
+      source_sha:
+        description: SHA recorded in the archive source manifest
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: intercity-production-vps
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_sha }}
+          fetch-depth: 0
+      - name: Verify that the builds contain identical deployed sources
+        env:
+          STAGED_SHA: ${{ inputs.staged_sha }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$STAGED_SHA" =~ ^[a-f0-9]{40}$ && "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          git diff --exit-code "$STAGED_SHA" "$SOURCE_SHA" -- . ':(exclude).github/**'
+      - name: Apply the original source manifest using the correct release marker
+        env:
+          STAGED_SHA: ${{ inputs.staged_sha }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          VPS_SSH_PRIVATE_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+          eval "$(ssh-agent -s)"
+          ssh-add - <<< "$VPS_SSH_PRIVATE_KEY"
+          ssh "$VPS_USER@$VPS_HOST" "bash -s -- '$STAGED_SHA' '$SOURCE_SHA'" <<'REMOTE'
+          set -euo pipefail
+          [[ "$1" =~ ^[a-f0-9]{40}$ && "$2" =~ ^[a-f0-9]{40}$ ]]
+          archive="/tmp/intercity-vps-$1.tar.gz"
+          stage="$(mktemp -d /tmp/intercity-retry.XXXXXXXX)"
+          trap 'rm -rf "$stage"' EXIT
+          tar -xzf "$archive" -C "$stage"
+          python3 - "$stage/intercity" "$1" "$2" <<'PY'
+          import json, sys
+          from pathlib import Path
+          root, staged, source = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+          manifest = json.loads((root / '.release-manifest.json').read_text())
+          if manifest['releaseCommit'] != source:
+              raise SystemExit('Unexpected verified source revision in the staged manifest')
+          for app in ('admin', 'mobile'):
+              marker = root / 'infra/vps/web' / app / 'version.json'
+              data = json.loads(marker.read_text())
+              if data['commit'] != staged:
+                  raise SystemExit('Unexpected generated web marker')
+              data['commit'] = source
+              marker.write_text(json.dumps(data, separators=(',', ':')) + '\n')
+          PY
+          tar -C "$stage" -czf "$stage/corrected.tar.gz" intercity
+          bash "$stage/intercity/scripts/vps_deploy_release.sh" "$stage/corrected.tar.gz" "$2"
+          REMOTE

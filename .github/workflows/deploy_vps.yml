@@ -8,10 +8,6 @@ on:
       - ".github/**"
   workflow_dispatch:
     inputs:
-      ref:
-        description: Git ref to deploy
-        required: false
-        default: main
       require_browser_push:
         description: Require Web Push configuration (disable only for unrelated web updates)
         type: boolean
@@ -43,7 +39,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.ref || github.ref }}
+          ref: ${{ github.sha }}
 
       - name: Check browser push configuration
         env:
@@ -156,7 +152,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.ref || github.ref }}
+          ref: ${{ github.sha }}
 
       - uses: actions/download-artifact@v4
         with:
