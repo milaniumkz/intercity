@@ -18,7 +18,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: intercity-production-vps
+  group: ${{ inputs.prepare_key && 'intercity-panel-access-key' || 'intercity-production-vps' }}
   cancel-in-progress: false
 jobs:
   provision:
