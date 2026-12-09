@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'core/services/admin_push_registration.dart';
 import 'features/admin/screens/whatsapp_dialogs_page.dart';
 import 'features/admin/screens/whatsapp_page.dart';
 import 'features/admin/screens/admin_attention_page.dart';
@@ -26,11 +29,16 @@ class IntercityAdminApp extends StatefulWidget {
 class _IntercityAdminAppState extends State<IntercityAdminApp> {
   final _navigatorKey = GlobalKey<NavigatorState>();
   bool _redirectScheduled = false;
+  late final AppLifecycleListener _pushLifecycle;
 
   @override
   void initState() {
     super.initState();
     AdminApiClient.sessionExpired.addListener(_onSessionExpired);
+    _pushLifecycle = AppLifecycleListener(
+      onResume: () => unawaited(AdminPushRegistration.restore()),
+    );
+    unawaited(AdminPushRegistration.restore());
   }
 
   void _onSessionExpired() {
@@ -47,6 +55,7 @@ class _IntercityAdminAppState extends State<IntercityAdminApp> {
 
   @override
   void dispose() {
+    _pushLifecycle.dispose();
     AdminApiClient.sessionExpired.removeListener(_onSessionExpired);
     super.dispose();
   }

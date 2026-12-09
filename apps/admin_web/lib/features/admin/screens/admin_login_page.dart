@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../../core/api/admin_api_client.dart';
+import '../../../core/services/admin_push_registration.dart';
 
 class AdminLoginPage extends StatefulWidget {
   const AdminLoginPage({super.key, this.reviewAfterLogin = false});
@@ -43,6 +44,7 @@ class _AdminLoginPageState extends State<AdminLoginPage> {
   }
 
   Future<void> _login() async {
+    final pushPermission = AdminPushRegistration.requestPermissionOnSignIn();
     setState(() => _loading = true);
     try {
       final user = await AdminApiClient.instance.login(
@@ -55,6 +57,7 @@ class _AdminLoginPageState extends State<AdminLoginPage> {
         setState(() => _message = 'У пользователя нет прав администратора');
         return;
       }
+      unawaited(pushPermission.then((_) => AdminPushRegistration.restore()));
       if (!mounted) return;
       Navigator.pushReplacementNamed(
           context, _reviewLink ? '/identity-reviews' : '/dashboard');

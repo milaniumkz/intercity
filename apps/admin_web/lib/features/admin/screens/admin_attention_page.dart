@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'package:flutter/material.dart';
 import '../../../core/api/admin_api_client.dart';
 import '../../../core/services/identity_push.dart';
@@ -137,27 +136,6 @@ class _AdminAttentionPageState extends State<AdminAttentionPage> {
     }
   }
 
-  Future<void> _push() async {
-    try {
-      if (!await IdentityPush.permission()) throw Exception();
-      final key =
-          await AdminApiClient.instance.get('/admin/attention/push-key');
-      final raw = await IdentityPush.subscribe(key.data['publicKey']);
-      await AdminApiClient.instance
-          .post('/admin/attention/push-subscribe', data: jsonDecode(raw));
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Push-уведомления подключены')));
-      }
-    } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-            content: Text(
-                'Не удалось включить уведомления. Проверьте разрешение браузера.')));
-      }
-    }
-  }
-
   @override
   Widget build(BuildContext context) => AdminShell(
       title: 'Требуют внимания',
@@ -225,10 +203,8 @@ class _AdminAttentionPageState extends State<AdminAttentionPage> {
                   _load();
                 },
                 child: const Text('Убрать даты')),
-            FilledButton.icon(
-                onPressed: _push,
-                icon: const Icon(Icons.notifications_active),
-                label: const Text('Включить push-уведомления'))
+            const Text(
+                'Push-уведомления подключаются автоматически после разрешения в браузере.')
           ]),
           SwitchListTile(
               title: const Text('Только непрочитанные'),
