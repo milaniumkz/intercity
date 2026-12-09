@@ -52,7 +52,9 @@ jobs:
           set -euo pipefail
           docker exec -i intercity-backend node <<'JS'
           const { PrismaClient } = require('@prisma/client');
-          const { IdentityPushService } = require('./dist/identity/identity-push.service');
+          const { readFile } = require('node:fs/promises');
+          const { join } = require('node:path');
+          const webpush = require('web-push');
           const db = new PrismaClient();
 
           async function run() {
@@ -65,13 +67,15 @@ jobs:
               console.log(subscriptions.length ? 'TEST_MULTIPLE_SUBSCRIPTIONS' : 'TEST_NO_SUBSCRIPTIONS');
               return;
             }
-            const push = new IdentityPushService(db);
-            await push.onModuleInit();
-            const result = await push.sendAttention(subscriptions[0].subscription, {
+            const keys = JSON.parse(await readFile(join(process.env.TECH_STORAGE_DIR, 'admin-webpush.json'), 'utf8'));
+            const result = await webpush.sendNotification(subscriptions[0].subscription, JSON.stringify({
               title: 'InterCity — проверка push',
               body: 'Тестовое уведомление из админки.',
               url: '/#/attention',
               tag: 'admin-push-test',
+            }), {
+              vapidDetails: { subject: 'https://admin.intercity.89-207-255-27.sslip.io', ...keys },
+              TTL: 120, urgency: 'high', timeout: 10000,
             });
             console.log('TEST_ACCEPTED', result.statusCode);
           }
