@@ -1,0 +1,80 @@
+name: Configure native panel push with Firebase
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: intercity-firebase-panel-apps
+  cancel-in-progress: false
+jobs:
+  configure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    environment: production
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Register Android application identifiers and get client settings
+        env:
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+        run: |
+          node <<'JS'
+          const {createSign} = require('node:crypto');
+          const fs = require('node:fs');
+          const config = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT_JSON || '{}');
+          const encode = data => Buffer.from(JSON.stringify(data)).toString('base64url');
+          const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+          async function run() {
+            if (!config.client_email || !config.private_key || !config.project_id) throw Error('Firebase credentials unavailable');
+            const iat = Math.floor(Date.now() / 1000);
+            const issuer = encode({alg:'RS256',typ:'JWT'})+'.'+encode({
+              iss:config.client_email,scope:'https://www.googleapis.com/auth/cloud-platform',
+              aud:'https://oauth2.googleapis.com/token',iat,exp:iat+300,
+            });
+            const assertion = issuer+'.'+createSign('RSA-SHA256').update(issuer).sign(config.private_key,'base64url');
+            const auth = await fetch('https://oauth2.googleapis.com/token', {
+              method:'POST',body:new URLSearchParams({grant_type:'urn:ietf:params:oauth:grant-type:jwt-bearer',assertion}),
+            });
+            if (!auth.ok) throw Error('Google OAuth: '+auth.status);
+            const {access_token} = await auth.json();
+            const api = async (path, body) => {
+              const response = await fetch('https://firebase.googleapis.com/v1beta1/'+path, {
+                headers:{Authorization:'Bearer '+access_token,'Content-Type':'application/json'},
+                method:body ? 'POST' : 'GET', body:body && JSON.stringify(body),
+              });
+              if (!response.ok) throw Error('Firebase Android App API: '+response.status);
+              return response.json();
+            };
+            const endpoint='projects/'+config.project_id+'/androidApps';
+            const {apps=[]} = await api(endpoint+'?pageSize=100');
+            const clients={};
+            for(const [id, displayName] of [['admin','InterCity Admin'],['technical','InterCity Technical']]) {
+              const packageName='kz.intercity.panel.'+id;
+              let app=apps.find(app=>app.packageName===packageName);
+              if(!app) {
+                let operation=await api(endpoint,{packageName,displayName});
+                for(let i=0;i<20&&!operation.done;i++) {
+                  await delay(1500);
+                  operation=await api(operation.name);
+                }
+                if (!operation.done||!operation.response?.name) throw Error('Firebase Android app registration failed');
+                app=operation.response;
+              }
+              const {configFileContents}=await api(app.name+'/config');
+              const full=JSON.parse(Buffer.from(configFileContents,'base64').toString('utf8'));
+              const client=full.client.find(item=>item.client_info.android_client_info.package_name===packageName);
+              clients[id]={
+                apiKey:client.api_key[0].current_key, appId:client.client_info.mobilesdk_app_id,
+                projectId:full.project_info.project_id, messagingSenderId:full.project_info.project_number,
+              };
+            }
+            fs.writeFileSync(process.env.RUNNER_TEMP+'/panel-firebase.json',JSON.stringify(clients,null,2));
+          }
+          run().catch(error=>{console.error(error.message);process.exitCode=1;});
+          JS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: panel-firebase-client-settings
+          path: ${{ runner.temp }}/panel-firebase.json
+          if-no-files-found: error
