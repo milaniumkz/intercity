@@ -303,7 +303,7 @@ class _IntercityAppState extends ConsumerState<IntercityApp> {
   @override
   void initState() {
     super.initState();
-    unawaited(_bindAndroidReferrals());
+    unawaited(_bindNativeReferrals());
     unawaited(_authReturn.start((mode) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
@@ -324,8 +324,13 @@ class _IntercityAppState extends ConsumerState<IntercityApp> {
     WidgetsBinding.instance.ensureVisualUpdate();
   }
 
-  Future<void> _bindAndroidReferrals() async {
-    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+  bool get _hasNativeReferralLinks =>
+      !kIsWeb &&
+      [TargetPlatform.android, TargetPlatform.iOS]
+          .contains(defaultTargetPlatform);
+
+  Future<void> _bindNativeReferrals() async {
+    if (!_hasNativeReferralLinks) return;
     _referralLinks.setMethodCallHandler((call) async {
       if (call.method == 'onReferral') {
         _openNativeReferral(call.arguments as String?);
@@ -342,7 +347,7 @@ class _IntercityAppState extends ConsumerState<IntercityApp> {
   @override
   void dispose() {
     _authReturn.dispose();
-    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+    if (_hasNativeReferralLinks) {
       _referralLinks.setMethodCallHandler(null);
     }
     super.dispose();

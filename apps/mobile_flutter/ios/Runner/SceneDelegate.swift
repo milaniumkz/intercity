@@ -7,7 +7,10 @@ class SceneDelegate: FlutterSceneDelegate {
     super.scene(scene, willConnectTo: session, options: connectionOptions)
     let delegate = UIApplication.shared.delegate as? AppDelegate
     for activity in connectionOptions.userActivities {
-      if let url = activity.webpageURL { delegate?.captureRecoveryReturn(url) }
+      if let url = activity.webpageURL {
+        if isInterCityRecoveryURL(url) { delegate?.captureRecoveryReturn(url) }
+        else { delegate?.captureReferral(url) }
+      }
     }
     for item in connectionOptions.urlContexts { delegate?.captureRecoveryReturn(item.url) }
   }
@@ -22,9 +25,9 @@ class SceneDelegate: FlutterSceneDelegate {
     super.scene(scene, openURLContexts: forwarded)
   }
   override func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
-    if let url = userActivity.webpageURL, isInterCityRecoveryURL(url) {
-      (UIApplication.shared.delegate as? AppDelegate)?.captureRecoveryReturn(url)
-      return
+    if let url = userActivity.webpageURL, let delegate = UIApplication.shared.delegate as? AppDelegate {
+      if isInterCityRecoveryURL(url) { delegate.captureRecoveryReturn(url); return }
+      if delegate.captureReferral(url) { return }
     }
     super.scene(scene, continue: userActivity)
   }

@@ -12,6 +12,22 @@ func isInterCityRecoveryURL(_ url: URL) -> Bool {
   private var authenticationSession: ASWebAuthenticationSession?
   private var authenticationChannel: FlutterMethodChannel?
   private var pendingRecoveryMode: String?
+  private var referralChannel: FlutterMethodChannel?
+  private var pendingReferralCode: String?
+
+  @discardableResult
+  func captureReferral(_ url: URL) -> Bool {
+    guard url.scheme == "https", url.host == "intercity.89-207-255-27.sslip.io",
+      url.user == nil, url.password == nil, url.port == nil else { return false }
+    let components = url.pathComponents
+    guard components.count == 3, components[1] == "ref",
+      components[2].range(of: "^[A-Za-z0-9]{1,64}$", options: .regularExpression) != nil else { return false }
+    let code = components[2]
+    pendingReferralCode = code
+    referralChannel?.invokeMethod("onReferral", arguments: code)
+    return true
+  }
+
   func captureRecoveryReturn(_ url: URL) {
     guard isInterCityRecoveryURL(url), let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
       let mode = items.first(where: { $0.name == "mode" })?.value,
@@ -26,7 +42,10 @@ func isInterCityRecoveryURL(_ url: URL) -> Bool {
   }
   override func application(_ application: UIApplication, continue userActivity: NSUserActivity,
     restorationHandler: @escaping ([UIUserActivityRestoring]?) -> Void) -> Bool {
-    if let url = userActivity.webpageURL, isInterCityRecoveryURL(url) { captureRecoveryReturn(url); return true }
+    if let url = userActivity.webpageURL {
+      if isInterCityRecoveryURL(url) { captureRecoveryReturn(url); return true }
+      if captureReferral(url) { return true }
+    }
     return super.application(application, continue: userActivity, restorationHandler: restorationHandler)
   }
   override func application(
@@ -38,6 +57,15 @@ func isInterCityRecoveryURL(_ url: URL) -> Bool {
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    let referralChannel = FlutterMethodChannel(
+      name: "intercity/referral_links",
+      binaryMessenger: engineBridge.applicationRegistrar.messenger())
+    self.referralChannel = referralChannel
+    referralChannel.setMethodCallHandler { [weak self] call, result in
+      guard call.method == "initialReferral" else { result(FlutterMethodNotImplemented); return }
+      result(self?.pendingReferralCode)
+      self?.pendingReferralCode = nil
+    }
     let authenticationChannel = FlutterMethodChannel(
       name: "intercity/auth_session",
       binaryMessenger: engineBridge.applicationRegistrar.messenger())
