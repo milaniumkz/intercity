@@ -4,6 +4,12 @@ on:
     branches: [main]
     paths: ['.github/workflows/admin_push_diagnose.yml']
   workflow_dispatch:
+    inputs:
+      send_test:
+        description: Send a test to the sole active admin browser subscription
+        required: false
+        default: false
+        type: boolean
 permissions:
   contents: read
 jobs:
@@ -34,5 +40,45 @@ jobs:
           docker exec -i intercity-backend node <<'JS'
           const {PrismaClient}=require('@prisma/client');const db=new PrismaClient();
           (async()=>{const since=new Date(Date.now()-86400000);const rows=await db.adminAttentionReceipt.findMany({where:{audience:'ADMIN',alert:{category:{startsWith:'whatsapp'}}},select:{pushAt:true,lastError:true,attempts:true}});console.log('DIAG',JSON.stringify({subscriptions:await db.adminWebPushSubscription.count(),events:await db.adminAttention.count({where:{category:{startsWith:'whatsapp'},createdAt:{gte:since}}}),receipts:rows.length,accepted:rows.filter(r=>r.pushAt).length,errors:rows.filter(r=>r.lastError).length,attempts:rows.map(r=>r.attempts).slice(-6)}));})().finally(()=>db.$disconnect());
+          JS
+          REMOTE
+      - name: Send requested browser push test
+        if: inputs.send_test
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          ssh "$VPS_USER@$VPS_HOST" bash -s <<'REMOTE'
+          set -euo pipefail
+          docker exec -i intercity-backend node <<'JS'
+          const { PrismaClient } = require('@prisma/client');
+          const { IdentityPushService } = require('./dist/identity/identity-push.service');
+          const db = new PrismaClient();
+
+          async function run() {
+            const subscriptions = await db.adminWebPushSubscription.findMany({
+              where: { user: { role: 'ADMIN', blockedAt: null } },
+              select: { subscription: true },
+              take: 2,
+            });
+            if (subscriptions.length !== 1) {
+              console.log(subscriptions.length ? 'TEST_MULTIPLE_SUBSCRIPTIONS' : 'TEST_NO_SUBSCRIPTIONS');
+              return;
+            }
+            const push = new IdentityPushService(db);
+            await push.onModuleInit();
+            const result = await push.sendAttention(subscriptions[0].subscription, {
+              title: 'InterCity — проверка push',
+              body: 'Тестовое уведомление из админки.',
+              url: '/#/attention',
+              tag: 'admin-push-test',
+            });
+            console.log('TEST_ACCEPTED', result.statusCode);
+          }
+
+          run().catch(error => {
+            console.error('TEST_FAILED', Number.isInteger(error?.statusCode) ? error.statusCode : 'transport');
+            process.exitCode = 1;
+          }).finally(() => db.$disconnect());
           JS
           REMOTE
