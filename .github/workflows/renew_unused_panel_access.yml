@@ -1,0 +1,75 @@
+name: Renew unused temporary panel access
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: intercity-production-vps-ops
+  cancel-in-progress: false
+jobs:
+  renew:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    environment: production
+    steps:
+      - name: Renew only expired, unchanged passwords for the existing owner
+        env:
+          VPS_SSH_PRIVATE_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          eval "$(ssh-agent -s)"
+          ssh-add - <<< "$VPS_SSH_PRIVATE_KEY"
+          ssh "$VPS_USER@$VPS_HOST" bash -s <<'REMOTE'
+          set -euo pipefail
+          umask 077
+          backup="/opt/intercity/backups/$(date -u +%Y%m%d-%H%M%S)-unused-panel-access"
+          mkdir -p "$backup"
+          docker exec intercity-postgres sh -c 'exec pg_dump -Fc -U "$POSTGRES_USER" -d "$POSTGRES_DB"' > "$backup/database.dump"
+          test -s "$backup/database.dump"
+          docker exec -i intercity-postgres pg_restore --list < "$backup/database.dump" > "$backup/contents.txt"
+          test -s "$backup/contents.txt"
+          docker exec -i intercity-backend node <<'JS'
+          const { PrismaClient } = require('@prisma/client');
+          const { TechnicalService } = require('./dist/src/technical/technical.service');
+          const db = new PrismaClient();
+          const service = new TechnicalService(db);
+          async function run() {
+            const owner = await db.techAccount.findUnique({where:{login:'owner'}});
+            if (!owner?.loginPhone || owner.disabled || !owner.permissions.includes('settings')) {
+              throw Error('No existing owner phone binding');
+            }
+            const admin = await db.user.findUnique({where:{adminLoginPhone:owner.loginPhone}});
+            if (admin?.role !== 'ADMIN' || admin.blockedAt) throw Error('No matching active admin binding');
+            const now = new Date();
+            const deadline = new Date(now.getTime()+30*60*1000);
+            const guard = { mustChangePassword:true, temporaryPasswordExpiresAt:{lte:now} };
+            await service.onModuleInit();
+            const result = await db.$transaction(async tx => {
+              const administrator = await tx.user.updateMany({
+                where:{id:admin.id,blockedAt:null,role:'ADMIN',...guard},
+                data:{temporaryPasswordExpiresAt:deadline,authVersion:{increment:1}},
+              });
+              if (administrator.count) {
+                await tx.refreshToken.deleteMany({where:{userId:admin.id}});
+                await tx.adminAuditLog.create({data:{adminId:admin.id,action:'account.temporary-password.renewed',targetId:admin.id,targetType:'User'}});
+              }
+              const technical = await tx.techAccount.updateMany({
+                where:{id:owner.id,disabled:false,...guard}, data:{temporaryPasswordExpiresAt:deadline},
+              });
+              if (technical.count) {
+                await tx.techSession.updateMany({where:{accountId:owner.id,revokedAt:null},data:{revokedAt:now}});
+              }
+              return {administrator:administrator.count,technical:technical.count};
+            });
+            if (result.technical) await service.audit('server-operator','account.owner.password.renewed',owner.id,{reason:'Native app replacement'});
+            console.log('PANEL_ACCESS_RENEWED',JSON.stringify({...result,expiresAt:deadline.toISOString()}));
+          }
+          run().catch(error=>{console.error(error.message);process.exitCode=1;}).finally(async()=>{service.onModuleDestroy();await db.$disconnect();});
+          JS
+          REMOTE
