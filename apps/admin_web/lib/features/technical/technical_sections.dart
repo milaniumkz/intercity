@@ -76,8 +76,14 @@ class TechnicalHome extends StatelessWidget {
 
 void openTechnicalSection(
     BuildContext context, TechnicalApi api, String title, String path) {
+  final uri = Uri.parse(path);
   Navigator.of(context).push(MaterialPageRoute<void>(
-      builder: (_) => _SectionPage(api: api, title: title, path: path)));
+      builder: (_) => _SectionPage(
+            api: api,
+            title: title,
+            path: uri.path,
+            filters: uri.queryParameters,
+          )));
 }
 
 class _SectionPage extends StatefulWidget {
@@ -85,11 +91,13 @@ class _SectionPage extends StatefulWidget {
     required this.api,
     required this.title,
     required this.path,
+    required this.filters,
   });
 
   final TechnicalApi api;
   final String title;
   final String path;
+  final Map<String, String> filters;
 
   @override
   State<_SectionPage> createState() => _SectionPageState();
@@ -117,7 +125,9 @@ class _SectionPageState extends State<_SectionPage> {
   }
 
   Future<dynamic> _load() => widget.api.get(widget.path, query: {
+        ...widget.filters,
         if (_search.text.trim().isNotEmpty) 'search': _search.text.trim(),
+        'limit': _pageSize,
         'take': _pageSize,
         'page': _page,
         'skip': (_page - 1) * _pageSize,
@@ -166,7 +176,9 @@ class _SectionPageState extends State<_SectionPage> {
       if (uri.path.startsWith('/data/') && record != null) {
         return '${uri.path}/${Uri.encodeComponent(record)}';
       }
-      return uri.path == '/identity' ? '/identity-attempts' : uri.path;
+      return uri.path == '/identity'
+          ? uri.replace(path: '/identity-attempts').toString()
+          : uri.toString();
     }
     if (widget.path == '/notifications' && issue is String) {
       return '/issues/${Uri.encodeComponent(issue)}';
