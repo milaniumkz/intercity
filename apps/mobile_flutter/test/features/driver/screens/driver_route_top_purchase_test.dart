@@ -6,6 +6,23 @@ import 'package:intercity_mobile/core/api/api_client.dart';
 import 'package:intercity_mobile/features/driver/screens/driver_trip_create_page.dart';
 
 void main() {
+  testWidgets('route form starts collapsed even without saved routes',
+      (tester) async {
+    final api = _RouteApi(hasRoute: false);
+    await tester
+        .pumpWidget(MaterialApp(home: DriverTripCreatePage(apiClient: api)));
+    await tester.pumpAndSettle();
+
+    final panel = find.widgetWithText(ExpansionTile, 'Мои маршруты (0)');
+    expect(panel, findsOneWidget);
+    expect(find.byType(TextField), findsNothing);
+
+    await tester.tap(find.text('Мои маршруты (0)'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsWidgets);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets(
       'route top purchase uses the quoted currency and disables repeated payment',
       (tester) async {
@@ -42,6 +59,9 @@ void main() {
 }
 
 class _RouteApi extends ApiClient {
+  _RouteApi({this.hasRoute = true});
+
+  final bool hasRoute;
   final payments = <Map>[];
   final done = Completer<void>();
   String? topUntil;
@@ -50,7 +70,7 @@ class _RouteApi extends ApiClient {
           {Map<String, dynamic>? queryParameters, Options? options}) async =>
       Response(
           requestOptions: RequestOptions(path: path),
-          data: path == '/driver/intercity/routes'
+          data: path == '/driver/intercity/routes' && hasRoute
               ? [
                   {
                     'id': 'route',

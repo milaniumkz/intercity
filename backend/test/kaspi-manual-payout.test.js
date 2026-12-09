@@ -38,6 +38,7 @@ test('manual Kaspi holds funds, keeps 100 ₸, and settles exactly once', { skip
                 include: { wallet: true },
             });
             const driver = await createUser('DRIVER');
+            await tx.driverProfile.create({ data: { userId: driver.id, status: 'ACTIVE' } });
             const passenger = await createUser('PASSENGER');
             const admin = await createUser('ADMIN');
             const wallet = new WalletService(nested, { async collectDebt() {} });
@@ -55,7 +56,10 @@ test('manual Kaspi holds funds, keeps 100 ₸, and settles exactly once', { skip
             await assert.rejects(cards.cardForOrder(passenger.id, 'RUB'), /Онлайн-оплата/);
             await assert.rejects(wallet.createPayoutRequest(driver.id, { amount: 5000, cardNumber: '4000000000000002' }), /Вывод на карту/);
             await assert.rejects(wallet.createPayoutRequest(driver.id, { ...request, amount: 5000.01 }), /минимум 100/);
-            await assert.rejects(wallet.createPayoutRequest(driver.id, { ...request, recipientName: 'Иванов Иван' }), /фамилию/);
+            const driverWhere = { id: driver.id };
+            await tx.user.update({ where: driverWhere, data: { name: 'Иванов Иван' } });
+            await assert.rejects(wallet.createPayoutRequest(driver.id, request), /полное ФИО/);
+            await tx.user.update({ where: driverWhere, data: { name: driver.name } });
 
             const pending = await wallet.createPayoutRequest(driver.id, request);
             assert.equal(pending.provider, 'KASPI_MANUAL');
@@ -66,7 +70,7 @@ test('manual Kaspi holds funds, keeps 100 ₸, and settles exactly once', { skip
             const list = await backoffice.getPayouts(true);
             const row = list.find(item => item.id === pending.id);
             assert.equal(row.kaspiPhone, '+77001234567');
-            assert.equal(row.recipientName, 'Иванов Иван Иванович');
+            assert.equal(row.recipientName, driver.name);
             assert.equal(row.wallet.money, 100);
             assert.equal(row.wallet.user.role, 'DRIVER');
             assert(!(await backoffice.getPayouts()).some(item => item.id === pending.id));
@@ -96,10 +100,11 @@ test('manual Kaspi holds funds, keeps 100 ₸, and settles exactly once', { skip
 
             await tx.appSettings.create({ data: { key: 'referralPayoutOnly', value: 'true' } });
             await assert.rejects(wallet.createPayoutRequest(passenger.id, request), /только для реферального дохода/);
-            await tx.driverProfile.create({ data: { userId: driver.id, status: 'ACTIVE' } });
             await tx.wallet.update({ where: { id: driver.wallet.id }, data: { money: 5200, lockedBonus: 100 } });
             await assert.rejects(wallet.createPayoutRequest(driver.id, { ...request, amount: 5100 }), /минимум 100/);
-            const fromDriverBalance = await wallet.createPayoutRequest(driver.id, request);
+            const fromDriverBalance = await wallet.createPayoutRequest(driver.id, {
+                amount: request.amount, kaspiPhone: request.kaspiPhone, source: 'MONEY',
+            });
             const heldWallet = await wallet.getWallet(driver.id);
             assert.equal(heldWallet.money, 200);
             assert.equal(heldWallet.withdrawable, 100);

@@ -106,7 +106,8 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('server hides online top-ups and offers Kaspi for the driver balance',
+  testWidgets(
+      'server hides online top-ups and offers Kaspi for the driver balance',
       (tester) async {
     final api = _Api()
       ..money = 5100
@@ -128,6 +129,7 @@ void main() {
     await tester.tap(withdraw);
     await tester.pumpAndSettle();
     expect(find.text('Номер телефона Kaspi'), findsOneWidget);
+    expect(find.text('Фамилия, имя, отчество'), findsNothing);
     expect(find.textContaining('минимум 100 ₸'), findsOneWidget);
   });
 
