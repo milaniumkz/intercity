@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import '../../core/services/panel_native_push.dart';
 import 'package:flutter/material.dart';
 
 import 'technical_api.dart';
@@ -12,6 +15,10 @@ class TechnicalApp extends StatefulWidget {
 
 class _TechnicalAppState extends State<TechnicalApp> {
   final _api = TechnicalApi();
+  final _navigator = GlobalKey<NavigatorState>();
+  final _messages = GlobalKey<ScaffoldMessengerState>();
+  final _push = PanelNativePush.instance;
+  late final AppLifecycleListener _lifecycle;
   Map<String, dynamic>? _account;
   bool _loading = true;
   String? _error;
@@ -19,23 +26,99 @@ class _TechnicalAppState extends State<TechnicalApp> {
   @override
   void initState() {
     super.initState();
+    _push.opened.addListener(_openPush);
+    _push.foreground.addListener(_showPush);
+    _lifecycle = AppLifecycleListener(onResume: () => _registerPush());
+    unawaited(_push.initialize());
     _resume();
   }
 
   Future<void> _resume() async {
     try {
       final account = await _api.resume();
-      if (mounted) setState(() => _account = account);
+      if (mounted) {
+        setState(() => _account = account);
+        unawaited(_registerPush(requestPermission: true));
+      }
     } catch (error) {
       if (mounted) setState(() => _error = TechnicalApi.message(error));
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted) {
+        setState(() => _loading = false);
+        WidgetsBinding.instance.addPostFrameCallback((_) => _openPush());
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    _push.opened.removeListener(_openPush);
+    _push.foreground.removeListener(_showPush);
+    super.dispose();
+  }
+
+  Future<void> _registerPush({bool requestPermission = false}) async {
+    if (_account == null || _account!['mustChangePassword'] == true) return;
+    if (!(_account!['permissions'] as List? ?? const []).contains('events'))
+      return;
+    try {
+      await _push.register(
+        (token) async {
+          await _api.post('/native-push', {'token': token});
+        },
+        requestPermission: requestPermission,
+      );
+    } catch (_) {
+      // The technical panel remains available during push outages.
+    }
+  }
+
+  void _openPush() {
+    final path = technicalNotificationPath(_push.opened.value);
+    final context = _navigator.currentContext;
+    if (!mounted ||
+        _loading ||
+        _account == null ||
+        _account!['mustChangePassword'] == true ||
+        context == null ||
+        path == null) return;
+    _push.opened.value = null;
+    openTechnicalSection(context, _api, 'Уведомление', path);
+  }
+
+  void _showPush() {
+    final message = _push.foreground.value;
+    if (_account == null || message?.notification == null) return;
+    final route = message?.data['route'] as String?;
+    _messages.currentState?.showSnackBar(SnackBar(
+      content: Text(message!.notification!.title ?? 'Уведомление InterCity'),
+      action: technicalNotificationPath(route) == null
+          ? null
+          : SnackBarAction(
+              label: 'Открыть',
+              onPressed: () {
+                _push.opened.value = route;
+              },
+            ),
+    ));
+  }
+
+  Future<void> _unregisterPush() async {
+    try {
+      await _push.unregister((token) async {
+        await _api.post('/native-push', {'token': token, 'enabled': false});
+      });
+    } catch (_) {
+      // Ending the local session still works offline.
     }
   }
 
   @override
   Widget build(BuildContext context) => MaterialApp(
         title: 'InterCity Техническая',
+        navigatorKey: _navigator,
+        scaffoldMessengerKey: _messages,
         theme: ThemeData(colorSchemeSeed: const Color(0xFF0F5B7A)),
         home: _loading
             ? const Scaffold(body: Center(child: CircularProgressIndicator()))
@@ -44,15 +127,21 @@ class _TechnicalAppState extends State<TechnicalApp> {
                     api: _api,
                     needsPassword: _account?['mustChangePassword'] == true,
                     error: _error,
-                    onSignIn: (account) => setState(() {
-                      _account = account;
-                      _error = null;
-                    }),
+                    onSignIn: (account) {
+                      setState(() {
+                        _account = account;
+                        _error = null;
+                      });
+                      unawaited(_registerPush(requestPermission: true));
+                      WidgetsBinding.instance
+                          .addPostFrameCallback((_) => _openPush());
+                    },
                   )
                 : TechnicalHome(
                     api: _api,
                     permissions: Set<String>.from(
                         _account!['permissions'] as List? ?? const []),
+                    beforeSignOut: _unregisterPush,
                     onSignOut: () => setState(() => _account = null),
                   ),
       );

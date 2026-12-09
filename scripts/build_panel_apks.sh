@@ -17,7 +17,7 @@ for panel in admin technical; do
   if [[ "$panel" == technical ]]; then target=lib/technical_main.dart; fi
   flutter build apk --release --no-pub --flavor "$panel" --target "$target" \
     --dart-define="INTERCITY_API_BASE_URL=$INTERCITY_API_BASE_URL" \
-    --build-name 2.0 --build-number 3
+    --build-name 2.1 --build-number 4
   apk="$output/intercity-$panel.apk"
   "$tools/apksigner" sign --key "$private_key" --cert "$certificate" --out "$apk" \
     "build/app/outputs/flutter-apk/app-$panel-release.apk"

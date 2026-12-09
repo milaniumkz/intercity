@@ -38,18 +38,6 @@ jobs:
           printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
           eval "$(ssh-agent -s)"
           ssh-add - <<< "$VPS_SSH_PRIVATE_KEY"
-          ssh "$VPS_USER@$VPS_HOST" bash -s <<'REMOTE'
-          set -euo pipefail
-          umask 077
-          keys=/opt/intercity/shared/panel-signing
-          mkdir -p "$keys"
-          if [[ ! -f "$keys/panel.key" ]]; then
-            openssl req -x509 -newkey rsa:3072 -noenc -days 10000 -subj '/CN=InterCity Android Panels' \
-              -keyout "$keys/panel.pem" -out "$keys/panel.crt"
-            openssl pkcs8 -topk8 -inform PEM -outform DER -nocrypt -in "$keys/panel.pem" -out "$keys/panel.key"
-            rm -f "$keys/panel.pem"
-          fi
-          REMOTE
           echo "SSH_AUTH_SOCK=$SSH_AUTH_SOCK" >> "$GITHUB_ENV"
         shell: bash
       - name: Build and verify both native APKs
@@ -85,35 +73,19 @@ jobs:
           target: google_apis
           disable-animations: true
           script: bash scripts/smoke_native_panels.sh "$RUNNER_TEMP/panel-apks"
-      - name: Replace the two APKs at the existing private download links
-        env:
-          VPS_HOST: ${{ secrets.VPS_HOST }}
-          VPS_USER: ${{ secrets.VPS_USER }}
+      - name: Prepare isolated Android Firebase probes
+        working-directory: apps/admin_web
         run: |
-          set -euo pipefail
-          target="$VPS_USER@$VPS_HOST"
-          remote_dir="/tmp/intercity-native-panels-$GITHUB_RUN_ID"
-          ssh "$target" "umask 077 && mkdir -p '$remote_dir'"
-          scp -q "$RUNNER_TEMP/panel-apks/"*.apk "$target:$remote_dir/"
-          ssh "$target" "bash -s -- '$remote_dir'" <<'REMOTE'
-          set -euo pipefail
-          [[ "$1" =~ ^/tmp/intercity-native-panels-[0-9]+$ ]]
-          trap 'rm -rf "$1"' EXIT
-          active=/opt/intercity/current/infra/vps/web/admin/downloads
-          shared=/opt/intercity/shared/panel-links/downloads
-          mkdir -p "$shared"
-          mapfile -t published < <(find "$active" "$shared" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | awk -F/ '!seen[$NF]++')
-          test "${#published[@]}" -eq 1
-          token="$(basename "${published[0]}")"
-          [[ "$token" =~ ^[a-f0-9]{48}$ ]]
-          for root in "$active" "$shared"; do
-            mkdir -p "$root/$token"
-            chmod 755 "$root" "$root/$token"
-            for panel in admin technical; do
-              file="intercity-$panel.apk"
-              install -m 644 "$1/$file" "$root/$token/.$file.new"
-              mv -f "$root/$token/.$file.new" "$root/$token/$file"
-            done
+          for panel in admin technical; do
+            flutter build apk --debug --no-pub --flavor "$panel" --target tool/panel_fcm_probe.dart
           done
-          echo 'Native Android APKs published'
-          REMOTE
+      - name: Verify provider delivery and notification taps in the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: adb install -r "$RUNNER_TEMP/panel-apks/intercity-admin.apk" && adb install -r "$RUNNER_TEMP/panel-apks/intercity-technical.apk" && bash scripts/smoke_native_panel_push.sh apps/admin_web/build/app/outputs/flutter-apk

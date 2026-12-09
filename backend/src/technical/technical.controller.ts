@@ -693,6 +693,10 @@ export class TechnicalController {
             data: { acknowledgedAt: new Date() },
         });
     }
+    @Post('native-push') nativePush(@Req() req: any, @Body() body: any) {
+        allow(req, 'events');
+        return this.attention.nativeSubscription('TECHNICAL', req.tech.id, body);
+    }
     @Get('push-key') pushKey(@Req() req: any) {
         allow(req, 'events');
         return { publicKey: this.tech.vapid?.publicKey ?? null };

@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../../../core/api/admin_api_client.dart';
 import '../../../core/services/admin_push_registration.dart';
+import '../../../core/services/panel_native_push.dart';
 
 String? adminPanelDestination(String path) {
   final uri = Uri.tryParse(path);
@@ -50,8 +51,16 @@ class _AdminLoginPageState extends State<AdminLoginPage> {
       widget.reviewAfterLogin ||
       Uri.base.fragment.split('?').first == '/identity-reviews';
   String get _destination =>
+      adminPanelDestination(PanelNativePush.instance.opened.value ?? '') ??
       adminPanelDestination(widget.destination ?? Uri.base.fragment) ??
       (_reviewLink ? '/identity-reviews' : '/dashboard');
+
+  void _openDestination() {
+    final destination = _destination;
+    PanelNativePush.instance.opened.value = null;
+    Navigator.pushReplacementNamed(context, destination);
+  }
+
   @override
   void initState() {
     super.initState();
@@ -71,7 +80,8 @@ class _AdminLoginPageState extends State<AdminLoginPage> {
           await client.logout();
           return;
         }
-        Navigator.pushReplacementNamed(context, _destination);
+        unawaited(AdminPushRegistration.restore(requestNativePermission: true));
+        _openDestination();
       }
     } catch (_) {/* Keep login available when the saved session expired. */}
   }
@@ -108,8 +118,9 @@ class _AdminLoginPageState extends State<AdminLoginPage> {
         });
         return;
       }
-      unawaited(pushPermission.then((_) => AdminPushRegistration.restore()));
-      Navigator.pushReplacementNamed(context, _destination);
+      unawaited(pushPermission.then(
+          (_) => AdminPushRegistration.restore(requestNativePermission: true)));
+      _openDestination();
     } catch (e) {
       if (!mounted) return;
       setState(() => _message = _loginErrorMessage(e));

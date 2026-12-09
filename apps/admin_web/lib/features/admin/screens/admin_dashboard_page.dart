@@ -1,3 +1,4 @@
+import '../../../core/services/admin_push_registration.dart';
 import 'package:flutter/services.dart';
 import 'admin_attention_page.dart';
 import '../widgets/finance_dashboard.dart';
@@ -2290,6 +2291,7 @@ class AdminShell extends StatelessWidget {
   ];
 
   Future<void> _logout(BuildContext context) async {
+    await AdminPushRegistration.dropNativeSubscription();
     await AdminApiClient.instance.logout();
     if (!context.mounted) return;
     Navigator.pushNamedAndRemoveUntil(context, '/login', (_) => false);
