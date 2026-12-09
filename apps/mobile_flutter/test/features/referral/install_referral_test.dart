@@ -74,6 +74,8 @@ void main() {
     expect(await AppPreferences.getPendingReferralCode(), isNull);
   });
   test('clipboard parser accepts only owned invitation URLs', () {
+    expect(referralFromClipboard('${AppConstants.publicWebUrl}/ref/invite42'),
+        'INVITE42');
     expect(referralFromClipboard('${AppConstants.publicWebUrl}/#/ref/invite42'),
         'INVITE42');
     for (final raw in [
@@ -94,7 +96,7 @@ void main() {
       expect(call.method, 'Clipboard.setData');
       if (fail) throw PlatformException(code: 'DENIED');
       expect((call.arguments as Map)['text'],
-          '${AppConstants.publicWebUrl}/#/ref/INVITE42');
+          '${AppConstants.publicWebUrl}/ref/INVITE42');
       events.add('saved');
       return null;
     });

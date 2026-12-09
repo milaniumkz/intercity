@@ -61,7 +61,7 @@ test('completed city and intercity rides credit both inviters once in the ride c
                 const login = await auth.login({ phone, password: 'test-password' });
                 assert.ok(login.accessToken);
                 const profile = await auth.validateUser(invited.id);
-                assert.ok(profile.refLink.startsWith('https://intercity.89-207-255-27.sslip.io/#/ref/'));
+                assert.ok(profile.refLink.startsWith('https://intercity.89-207-255-27.sslip.io/ref/'));
                 assert.equal((await auth.getReferralSummary(users[i - 2].id)).invitedCount, 1);
             }
         }

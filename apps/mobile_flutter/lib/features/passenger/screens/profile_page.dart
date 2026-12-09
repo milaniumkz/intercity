@@ -550,7 +550,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage>
       return existingLink;
     }
     if (code.isEmpty) return '';
-    return '${AppConstants.publicWebUrl}/#/ref/$code';
+    return '${AppConstants.publicWebUrl}/ref/$code';
   }
 
   // ignore: unused_element

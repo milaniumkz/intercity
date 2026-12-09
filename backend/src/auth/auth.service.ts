@@ -611,6 +611,6 @@ export class AuthService {
             'https://intercity.89-207-255-27.sslip.io'
         ).replace(/\/+$/, '');
         if (baseUrl === 'https://inter-city-pkzpps.web.app') baseUrl = 'https://intercity.89-207-255-27.sslip.io';
-        return `${baseUrl}/#/ref/${refCode}`;
+        return `${baseUrl}/ref/${refCode}`;
     }
 }

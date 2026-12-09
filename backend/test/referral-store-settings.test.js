@@ -36,3 +36,33 @@ test('store migration updates published iOS distribution, is repeatable and pres
   throw rollback;
  },{isolationLevel:'RepeatableRead'}),e=>e===rollback)}finally{await p.$disconnect()}
 });
+
+test('referral install preserves the code in Play and offers a clipboard handoff on iPhone', async () => {
+    const settings = {
+        googlePlayUrl: 'https://play.google.com/store/apps/details?id=com.milanium.intercity',
+        androidInstallReferrerEnabled: true,
+        iosDeferredReferralEnabled: true,
+        iosDistributionMode: 'appstore',
+        appStoreUrl: 'https://apps.apple.com/app/id6754872589',
+    };
+    const controller = new AppRuntimeController({});
+    controller.getRuntimeSettings = async () => settings;
+    const response = () => ({
+        set(key, value) { this[key] = value; return this; },
+        type(value) { this.contentType = value; return this; },
+        send(body) { this.body = body; return this; },
+        redirect(status, url) { this.url = url; this.status = status; return this; },
+    });
+    const android = await controller.referralInstall('invite42', { get: () => 'Android WhatsApp' }, response());
+    assert.equal(android.status, 302);
+    assert.equal(android['Cache-Control'], 'no-store');
+    assert.equal(new URL(android.url).host, 'play.google.com');
+    assert.equal(new URL(android.url).searchParams.get('referrer'), 'ref=INVITE42');
+    const iphone = await controller.referralInstall('invite42', { get: () => 'iPhone WhatsApp' }, response());
+    assert.equal(iphone.contentType, 'html');
+    assert.match(iphone.body, /INVITE42/);
+    assert.match(iphone.body, /navigator\.clipboard\.writeText/);
+    assert.match(iphone.body, /https:\/\/apps\.apple\.com\/app\/id6754872589/);
+    assert.doesNotMatch(iphone.body, /register\/passenger/);
+    await assert.rejects(controller.referralInstall('<script>', { get() {} }, response()), /Приглашение/);
+});
