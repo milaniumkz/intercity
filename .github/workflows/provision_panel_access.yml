@@ -90,6 +90,7 @@ jobs:
           const { TechnicalService } = require('./dist/src/technical/technical.service');
           const fs = require('node:fs/promises');
           const path = require('node:path');
+          const { randomUUID } = require('node:crypto');
           const db = new PrismaClient();
           const tech = new TechnicalService(db);
 
@@ -98,10 +99,15 @@ jobs:
             const hash = Buffer.from(process.env.PASSWORD_HASH_B64, 'base64url').toString('utf8');
             if (!/^\+7\d{10}$/.test(phone) || !/^\$2[aby]\$12\$[./A-Za-z0-9]{53}$/.test(hash)) throw Error('INVALID_INPUT');
             const deadline = new Date(Date.now() + 30 * 60 * 1000);
-            const account = await db.user.findUnique({ where: { phone } });
-            const admins = await db.user.findMany({ where: { role: 'ADMIN', blockedAt: null }, take: 2 });
-            const admin = account ?? (admins.length === 1 ? admins[0] : null);
-            if (admin?.role !== 'ADMIN' || admin.blockedAt) throw Error('ADMIN_PHONE_CONFLICT_OR_AMBIGUOUS');
+            const [alias, direct, superRole, roleCount] = await Promise.all([
+              db.user.findUnique({ where: { adminLoginPhone: phone } }),
+              db.user.findUnique({ where: { phone } }),
+              db.adminRole.findUnique({ where: { code: 'SUPER_ADMIN' } }),
+              db.adminRole.count(),
+            ]);
+            const admin = alias ?? (direct?.role === 'ADMIN' ? direct : null);
+            if (admin && (admin.role !== 'ADMIN' || admin.blockedAt)) throw Error('ADMIN_PHONE_CONFLICT');
+            if (!admin && roleCount && !superRole) throw Error('ADMIN_ROLE_CONFIGURATION');
             const [owner, sameLogin] = await Promise.all([
               db.techAccount.findUnique({ where: { login: 'owner' } }),
               db.techAccount.findUnique({ where: { loginPhone: phone } }),
@@ -112,14 +118,20 @@ jobs:
             await tech.onModuleInit();
             await tech.audit('server-operator', 'account.owner.password.reset.requested', technical.id, { reason: 'Explicit owner request' });
             await db.$transaction(async tx => {
-              await tx.user.update({ where: { id: admin.id }, data: {
-                phone, password: hash, mustChangePassword: true,
+              const target = admin ? await tx.user.update({ where: { id: admin.id }, data: {
+                adminLoginPhone: phone, password: hash, mustChangePassword: true,
                 temporaryPasswordExpiresAt: deadline, authVersion: { increment: 1 },
+              } }) : await tx.user.create({ data: {
+                phone: 'admin:' + randomUUID(), adminLoginPhone: phone, role: 'ADMIN',
+                name: 'Администратор InterCity', password: hash, mustChangePassword: true,
+                temporaryPasswordExpiresAt: deadline, refCode: randomUUID(), refLink: '',
+                wallet: { create: {} },
+                ...(superRole ? { adminRoles: { create: { roleId: superRole.id } } } : {}),
               } });
-              await tx.refreshToken.deleteMany({ where: { userId: admin.id } });
+              await tx.refreshToken.deleteMany({ where: { userId: target.id } });
               await tx.adminAuditLog.create({ data: {
-                adminId: admin.id, action: 'account.temporary-password.issued',
-                targetId: admin.id, targetType: 'User',
+                adminId: target.id, action: 'account.temporary-password.issued',
+                targetId: target.id, targetType: 'User',
               } });
               await tx.techAccount.update({ where: { id: technical.id }, data: {
                 loginPhone: phone, passwordHash: hash, mustChangePassword: true, temporaryPasswordExpiresAt: deadline,
@@ -132,7 +144,7 @@ jobs:
           }
 
           provision().catch(error => {
-            console.error('PANEL_ACCESS_BLOCKED', ['INVALID_INPUT', 'ADMIN_PHONE_CONFLICT_OR_AMBIGUOUS', 'TECH_OWNER_CONFLICT'].includes(error.message) ? error.message : 'check operational audit');
+            console.error('PANEL_ACCESS_BLOCKED', ['INVALID_INPUT', 'ADMIN_PHONE_CONFLICT', 'ADMIN_ROLE_CONFIGURATION', 'TECH_OWNER_CONFLICT'].includes(error.message) ? error.message : 'check operational audit');
             process.exitCode = 1;
           }).finally(async () => { tech.onModuleDestroy(); await db.$disconnect(); });
           JS

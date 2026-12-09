@@ -145,7 +145,8 @@ class AdminApiClient implements AdminApi {
   bool _isNonRefreshableRequest(String path) {
     final normalized = path.toLowerCase();
     return normalized.endsWith('/auth/refresh') ||
-        normalized.endsWith('/auth/login');
+        normalized.endsWith('/auth/login') ||
+        normalized.endsWith('/auth/admin/login');
   }
 
   Future<String?> _resolveRetryToken(RequestOptions requestOptions) async {
@@ -275,7 +276,7 @@ class AdminApiClient implements AdminApi {
   @override
   Future<Map<String, dynamic>> login(String phone, String password) async {
     final res = await _dio.post<dynamic>(
-      '/auth/login',
+      '/auth/admin/login',
       data: <String, dynamic>{'phone': phone, 'password': password},
     );
     final data = Map<String, dynamic>.from(res.data as Map);

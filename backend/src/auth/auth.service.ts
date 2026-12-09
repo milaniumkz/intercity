@@ -135,10 +135,15 @@ export class AuthService {
         };
     }
 
-    async login(dto: LoginDto) {
-        const user = await this.prisma.user.findUnique({
-            where: { phone: dto.phone },
-        });
+    async login(dto: LoginDto, adminPanel = false) {
+        const user = adminPanel
+            ? await this.prisma.user.findFirst({
+                where: {
+                    role: 'ADMIN',
+                    OR: [{ adminLoginPhone: dto.phone }, { phone: dto.phone, adminLoginPhone: null }],
+                },
+            })
+            : await this.prisma.user.findUnique({ where: { phone: dto.phone } });
 
         if (!user) {
             throw new UnauthorizedException('Invalid credentials');
@@ -160,7 +165,7 @@ export class AuthService {
             user: {
                 id: user.id,
                 publicId: user.publicId,
-                phone: user.phone,
+                phone: adminPanel ? user.adminLoginPhone ?? user.phone : user.phone,
                 name: user.name,
                 role: user.role,
                 mustChangePassword: user.mustChangePassword,
