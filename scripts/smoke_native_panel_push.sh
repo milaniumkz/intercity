@@ -21,16 +21,21 @@ for panel in admin technical; do
     route=/issues/push-probe
   fi
   title="InterCity FCM $panel $(openssl rand -hex 5)"
-  adb uninstall "$package" >/dev/null
+  adb uninstall "$package" >/dev/null 2>&1 || true
   adb install "$apks/app-$panel-debug.apk" >/dev/null
   adb shell pm grant "$package" android.permission.POST_NOTIFICATIONS
   adb shell am start -W -n "$package/kz.intercity.panel_mobile.MainActivity" >/dev/null
-  for attempt in {1..30}; do
-    if adb shell run-as "$package" cat cache/panel-fcm-probe.json > "$scratch/token.json" 2>/dev/null &&
+  for attempt in {1..50}; do
+    if adb shell run-as "$package" cat files/panel-fcm-probe.json > "$scratch/token.json" 2>/dev/null &&
        [[ -s "$scratch/token.json" ]]; then break; fi
     sleep 2
   done
-  test -s "$scratch/token.json"
+  if [[ ! -s "$scratch/token.json" ]]; then
+    adb logcat -d -s flutter:I AndroidRuntime:E |
+      grep -E 'PANEL_FCM_PROBE_|FATAL EXCEPTION' || true
+    echo "No FCM registration token was obtained for $panel" >&2
+    exit 1
+  fi
   adb shell input keyevent KEYCODE_HOME
   node "$root/scripts/send_panel_fcm_probe.mjs" "$scratch/token.json" "$app_id" "$title" "$route"
   rm -f "$scratch/token.json"
@@ -58,7 +63,7 @@ import re
 import sys
 from xml.etree import ElementTree
 for node in ElementTree.parse(sys.argv[1]).iter('node'):
-    if sys.argv[2] in (node.get('text'), node.get('content-desc')):
+    if any(sys.argv[2] in (node.get(attribute) or '') for attribute in ('text','content-desc')):
         box = [int(n) for n in re.findall(r'\d+', node.get('bounds', ''))]
         if len(box) == 4:
             print((box[0]+box[2])//2, (box[1]+box[3])//2)
