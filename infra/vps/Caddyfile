@@ -66,6 +66,10 @@ admin.intercity.89-207-255-27.sslip.io {
 		header Content-Type application/json
 		file_server
 	}
+	handle /downloads/* {
+		root * /srv/intercity/panel-links
+		file_server
+	}
 	encode gzip
 	header {
 		Cache-Control "no-cache, no-store, max-age=0, must-revalidate"

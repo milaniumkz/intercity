@@ -6,18 +6,22 @@ tools="$sdk/build-tools/35.0.0"
 output="${1:?Output directory required}"
 private_key="${PANEL_SIGNING_KEY:?Private PKCS8 key required}"
 certificate="${PANEL_CERTIFICATE:?Signing certificate required}"
+: "${INTERCITY_API_BASE_URL:?Production API origin required}"
 mkdir -p "$output"
-gradle --no-daemon -p "$root/apps/panel_android" assembleAdminRelease assembleTechnicalRelease
+output="$(cd "$output" && pwd)"
+cd "$root/apps/admin_web"
+flutter pub get
 
 for panel in admin technical; do
+  target=lib/main.dart
+  if [[ "$panel" == technical ]]; then target=lib/technical_main.dart; fi
+  flutter build apk --release --no-pub --flavor "$panel" --target "$target" \
+    --dart-define="INTERCITY_API_BASE_URL=$INTERCITY_API_BASE_URL" \
+    --build-name 2.0 --build-number 3
   apk="$output/intercity-$panel.apk"
   "$tools/apksigner" sign --key "$private_key" --cert "$certificate" --out "$apk" \
-    "$root/apps/panel_android/build/outputs/apk/$panel/release/panel_android-$panel-release-unsigned.apk"
+    "build/app/outputs/flutter-apk/app-$panel-release.apk"
   "$tools/apksigner" verify "$apk"
   "$tools/aapt2" dump badging "$apk" | awk '/^package:|^application-label:|^launchable-activity:/'
-  fingerprint="$(openssl x509 -in "$certificate" -noout -fingerprint -sha256 | cut -d= -f2)"
-  mkdir -p "$output/links/$panel"
-  jq -n --arg name "kz.intercity.panel.$panel" --arg fingerprint "$fingerprint" \
-    '[{relation:["delegate_permission/common.handle_all_urls"],target:{namespace:"android_app",package_name:$name,sha256_cert_fingerprints:[$fingerprint]}}]' \
-    > "$output/links/$panel/assetlinks.json"
+  unzip -Z1 "$apk" | grep -Fx 'lib/arm64-v8a/libflutter.so' >/dev/null
 done
