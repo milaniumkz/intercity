@@ -1,6 +1,11 @@
 name: Build InterCity panel APKs
 on:
   workflow_dispatch:
+    inputs:
+      fcm_only:
+        description: Check delivery without rebuilding the previously verified release APKs
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -26,6 +31,7 @@ jobs:
         with:
           packages: 'platforms;android-36 build-tools;35.0.0'
       - name: Get the production panel signing key securely
+        if: ${{ !inputs.fcm_only }}
         env:
           VPS_SSH_PRIVATE_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
           VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
@@ -41,6 +47,7 @@ jobs:
           echo "SSH_AUTH_SOCK=$SSH_AUTH_SOCK" >> "$GITHUB_ENV"
         shell: bash
       - name: Build and verify both native APKs
+        if: ${{ !inputs.fcm_only }}
         env:
           INTERCITY_API_BASE_URL: ${{ secrets.INTERCITY_API_BASE_URL }}
           VPS_HOST: ${{ secrets.VPS_HOST }}
@@ -53,17 +60,19 @@ jobs:
             PANEL_CERTIFICATE="$RUNNER_TEMP/panel-signing/panel.crt" \
             bash scripts/build_panel_apks.sh "$RUNNER_TEMP/panel-apks"
       - uses: actions/upload-artifact@v4
+        if: ${{ !inputs.fcm_only }}
         with:
           name: intercity-admin-android
           path: ${{ runner.temp }}/panel-apks/intercity-admin.apk
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
+        if: ${{ !inputs.fcm_only }}
         with:
           name: intercity-technical-android
           path: ${{ runner.temp }}/panel-apks/intercity-technical.apk
           if-no-files-found: error
       - name: Remove local signing key
-        if: always()
+        if: ${{ always() && !inputs.fcm_only }}
         run: rm -rf "$RUNNER_TEMP/panel-signing"
       - name: Enable Android emulator acceleration
         run: |
@@ -71,6 +80,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Verify both apps launch on Android
+        if: ${{ !inputs.fcm_only }}
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
@@ -81,6 +91,7 @@ jobs:
       - name: Prepare isolated Android Firebase probes
         working-directory: apps/admin_web
         run: |
+          flutter pub get
           for panel in admin technical; do
             flutter build apk --debug --no-pub --flavor "$panel" --target tool/panel_fcm_probe.dart
           done
@@ -93,4 +104,4 @@ jobs:
           arch: x86_64
           target: google_apis
           disable-animations: true
-          script: adb install -r "$RUNNER_TEMP/panel-apks/intercity-admin.apk" && adb install -r "$RUNNER_TEMP/panel-apks/intercity-technical.apk" && bash scripts/smoke_native_panel_push.sh apps/admin_web/build/app/outputs/flutter-apk
+          script: bash scripts/smoke_native_panel_push.sh apps/admin_web/build/app/outputs/flutter-apk
