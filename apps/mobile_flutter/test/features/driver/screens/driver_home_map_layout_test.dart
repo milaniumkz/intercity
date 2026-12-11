@@ -128,6 +128,8 @@ void main() {
                 stream: const Stream.empty(), close: () async {}))));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
+    await tester.tap(find.text('Межгород'));
+    await tester.pump();
     final riders = find.text('Мои пассажиры (1)');
     expect(riders, findsOneWidget);
     expect(find.byType(FlutterMap), findsNothing);
@@ -153,6 +155,8 @@ void main() {
             realtimeConnector: (_) async => null)));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('Межгород'));
+    await tester.pump();
     expect(find.text('Мои пассажиры (1)'), findsOneWidget);
     expect(find.byType(FlutterMap), findsNothing);
     await tester.pumpWidget(const SizedBox());
@@ -209,6 +213,8 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     expect(events.hasListener, isTrue);
+    await tester.tap(find.text('Межгород'));
+    await tester.pump();
     expect(find.text('Мои пассажиры (1)'), findsOneWidget);
     api.leaving = '2026-10-12T08:00:00Z';
     events.add({
