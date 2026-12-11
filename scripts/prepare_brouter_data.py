@@ -31,7 +31,7 @@ def prepare(manifest_path, destination, routing_status=""):
         if not (path.is_file() and path.stat().st_size == size and digest(path) == sha):
             pending.append(entry)
     required = sum(entry['bytes'] for entry in pending) + 8 * 1024**3
-    if shutil.disk_usage(root).free < required:
+    if pending and shutil.disk_usage(root).free < required:
         raise ValueError('Not enough disk space: require routing download plus 8 GiB reserve')
     # A healthy existing service already has the memory it needs for an
     # unchanged snapshot. Keep the capacity check on installs and downloads.

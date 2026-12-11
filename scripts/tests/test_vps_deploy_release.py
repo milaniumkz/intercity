@@ -45,6 +45,13 @@ class RoutingMemoryTest(unittest.TestCase):
                 tile.unlink()
                 with self.assertRaisesRegex(ValueError, 'Not enough available RAM'):
                     prepare(manifest, segments, 'running healthy')
+                tile.write_bytes(data)
+                disk_space = type('DiskSpace', (), {'free': 7 * 1024**3})
+                with patch('shutil.disk_usage', return_value=disk_space):
+                    prepare(manifest, segments, 'running healthy')
+                    tile.unlink()
+                    with self.assertRaisesRegex(ValueError, 'Not enough disk space'):
+                        prepare(manifest, segments, 'running healthy')
 
 
 class DeployTest(unittest.TestCase):
