@@ -22,6 +22,7 @@ import '../../../core/services/sse_service.dart';
 import '../../../core/theme/theme_controller.dart';
 import '../../../core/utils/error_message_ru.dart';
 import '../../../core/utils/navigation_back.dart';
+import '../../../core/utils/request_flow_utils.dart';
 import '../../../core/widgets/ic_premium.dart';
 import '../../../core/widgets/intercity_map_fallback.dart';
 import '../../../core/widgets/road_route_layer.dart';
@@ -452,7 +453,13 @@ class _OrderSearchingPageState extends State<OrderSearchingPage> {
   void _goToOrderComposer() {
     if (!mounted || _completionRedirecting) return;
     _completionRedirecting = true;
-    context.go('/order?reset=${DateTime.now().millisecondsSinceEpoch}');
+    final requestType = _order?['requestType']?.toString() ??
+        switch (_order?['mode']) {
+          'CARGO' => requestTypeCargo,
+          'DELIVERY' => requestTypeDeliveryCity,
+          _ => requestTypeCityAuction,
+        };
+    context.go(freshPassengerBookingRoute(requestType));
   }
 
   (LatLng?, LatLng?, LatLng?) _extractPoints(Map<String, dynamic> order) {
@@ -1238,9 +1245,8 @@ class _OrderSearchingPageState extends State<OrderSearchingPage> {
                       _premiumActionButton(
                         label: 'Отменить заказ',
                         icon: Icons.close_rounded,
-                        onPressed: canCancel
-                            ? _cancelOrder
-                            : () => context.go('/order'),
+                        onPressed:
+                            canCancel ? _cancelOrder : _goToOrderComposer,
                       ),
                     ],
                   ),

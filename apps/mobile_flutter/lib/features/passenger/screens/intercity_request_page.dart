@@ -422,7 +422,7 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
     final offers = (_request?['offers'] as List? ?? []).whereType<Map>();
     final accepted = offers.where((o) => o['status'] == 'ACCEPTED').firstOrNull;
     try {
-      final submitted = await showDriverRatingDialog(
+      await showDriverRatingDialog(
           context: context,
           driverName: accepted?['driver']?['name']?.toString(),
           allowSkip: true,
@@ -446,9 +446,9 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
               throw Exception(errorMessageRu(error));
             }
           });
-      if (submitted && mounted) {
+      if (mounted) {
         _stopPolling();
-        context.go('/order');
+        context.go(freshPassengerBookingRoute(_requestTypeOf(_request)));
       }
     } finally {
       _ratingDialogOpen = false;

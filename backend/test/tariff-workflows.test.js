@@ -9,7 +9,11 @@ test('delivery eligibility and cancellation preserve bonuses and the exact reser
   const driver=await tx.user.create({data:{phone:'+7701'+Date.now(),password:'fixture',name:'QA fixture',refCode:randomUUID(),refLink:'test',role:'DRIVER',wallet:{create:{money:20000,moneyRub:20000}},driverProfile:{create:{status:'ACTIVE',acceptIntercity:true,acceptDelivery:true}}},include:{driverProfile:true}});
   let currency='KZT';const svc=new IntercityService(db,{departureCurrency:async()=>currency,cityNameAtPoint:async()=>null},{state:async()=>null});const data={price:500,fromCity:'From '+suffix,toCity:'To '+suffix,date:new Date(Date.now()+86400000).toISOString(),fromLat:43,fromLng:76,toLat:44,toLng:77};
   await tx.appSettings.upsert({where:{key:'orderCommissionPercent'},create:{key:'orderCommissionPercent',value:'10'},update:{value:'10'}});
-  await assert.rejects(svc.createRequest(passenger.id,{...data,price:499,requestType:'INTERCITY'}),/500 ₸/);
+  const lowFare=await svc.createRequest(passenger.id,{...data,price:150,requestType:'INTERCITY'});
+  assert.equal(lowFare.price,150);
+  assert.equal((await svc.increaseRequestPrice(passenger.id,lowFare.id)).price,250);
+  await svc.cancelRequest(passenger.id,lowFare.id);
+  await assert.rejects(svc.createRequest(passenger.id,{...data,price:0,requestType:'INTERCITY'}),/Укажите желаемую цену/);
   await tx.appSettings.create({data:{key:'passengerMinPriceKzt',value:'700'}});
   await assert.rejects(svc.createRequest(passenger.id,{...data,price:699,requestType:'DELIVERY_CITY',itemDescription:'Коробка'}),/700 ₸/);
   await tx.appSettings.delete({where:{key:'passengerMinPriceKzt'}});

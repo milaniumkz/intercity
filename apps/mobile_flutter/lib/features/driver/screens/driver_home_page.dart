@@ -1068,11 +1068,7 @@ class _DriverHomePageState extends State<DriverHomePage>
     if ((order['requestType'] == 'CITY_AUCTION' ||
             order['priceSource'] == 'DRIVER_OFFER') &&
         order['sourceType'] != 'INTERCITY_REQUEST') {
-      if (order['noBargain'] == true) {
-        await _agreeWithPassengerPrice(order);
-      } else {
-        await _showTaxiPriceOffer(order);
-      }
+      await _showTaxiPriceOffer(order);
       return;
     }
     final orderId = (order['id'] ?? '').toString();
@@ -4906,39 +4902,13 @@ class _DriverHomePageState extends State<DriverHomePage>
     );
   }
 
-  Future<void> _agreeWithPassengerPrice(Map<String, dynamic> order) async {
-    final accepted = await showDialog<bool>(
-      context: context,
-      builder: (dialog) => AlertDialog(
-        title: const Text('Без торга'),
-        content: Text(
-            'Цена пассажира: ${order['price']} ${rideCurrencySymbol(order)}'),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(dialog),
-              child: const Text('Отмена')),
-          FilledButton(
-              onPressed: () => Navigator.pop(dialog, true),
-              child: const Text('Согласиться')),
-        ],
-      ),
-    );
-    if (mounted && accepted == true) {
-      await _sendAuctionOffer('${order['id']}', '${order['price']}');
-    }
-  }
-
   Future<void> _openFeedOrder(Map<String, dynamic> order) async {
     final isRequest =
         _matchingIntercityRequests.any((row) => row['id'] == order['id']);
     if (!isRequest) {
       if (order['requestType'] == 'CITY_AUCTION' ||
           order['priceSource'] == 'DRIVER_OFFER') {
-        if (order['noBargain'] == true) {
-          await _agreeWithPassengerPrice(order);
-        } else {
-          await _openCityFeedOrder(order);
-        }
+        await _openCityFeedOrder(order);
       } else {
         await _showOfferAcceptDialog(order);
       }

@@ -8,6 +8,18 @@ const String requestTypeDeliveryCity = 'DELIVERY_CITY';
 const String requestTypeDeliveryIntercity = 'DELIVERY_INTERCITY';
 const String requestTypeDeliveryRf = 'DELIVERY_RF';
 
+String freshPassengerBookingRoute(String? requestType) {
+  final stage = switch (requestType) {
+    requestTypeIntercity => 'intercity_start',
+    requestTypeDeliveryCity => 'delivery_city',
+    requestTypeDeliveryIntercity => 'delivery_intercity',
+    requestTypeDeliveryRf => 'delivery_rf',
+    requestTypeCargo => 'delivery_cargo',
+    _ => 'auction',
+  };
+  return '/order/$stage?reset=${DateTime.now().millisecondsSinceEpoch}';
+}
+
 const String paymentMethodCard = 'CARD';
 const String paymentMethodCash = 'CASH';
 const String paymentMethodCardTransfer = 'CARD_TRANSFER';

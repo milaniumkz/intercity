@@ -437,7 +437,9 @@ class _OrderScreenState extends State<OrderScreen> {
   final _auctionPriceController = TextEditingController();
   int _passengerMinPriceKzt = 500;
   String? get _minimumPriceHint =>
-      _currencySymbol == '₸' ? 'Минимум $_passengerMinPriceKzt ₸' : null;
+      _requestType() != requestTypeIntercity && _currencySymbol == '₸'
+          ? 'Минимум $_passengerMinPriceKzt ₸'
+          : null;
 
   double? get _passengerAuctionPrice {
     final value =
@@ -702,7 +704,23 @@ class _OrderScreenState extends State<OrderScreen> {
   void initState() {
     super.initState();
     if (widget.routeStage == 'fixed') _cityModeIndex = 0;
-    if (widget.routeStage == 'delivery') _modeIndex = 2;
+    switch (widget.routeStage) {
+      case 'delivery':
+        _modeIndex = 2;
+      case 'delivery_city':
+      case 'delivery_intercity':
+      case 'delivery_rf':
+        _modeIndex = 2;
+        _deliveryModeIndex = switch (widget.routeStage) {
+          'delivery_intercity' => 1,
+          'delivery_rf' => 2,
+          _ => 0,
+        };
+        _orderStep = 1;
+      case 'delivery_cargo':
+        _modeIndex = 3;
+        _orderStep = 1;
+    }
     _searchNetwork =
         networkRecoveryEvents().listen((_) => _recoverAddressSearch());
     _locationLifecycle = AppLifecycleListener(onResume: () {
@@ -947,6 +965,10 @@ class _OrderScreenState extends State<OrderScreen> {
   }
 
   Future<void> _restoreBoardDraft() async {
+    if (widget.resetToken?.isNotEmpty == true) {
+      await AppPreferences.clearOrderDraft();
+      return;
+    }
     if (_fromLocation != null || _toLocation != null) return;
     final raw = await AppPreferences.getOrderDraft();
     if (raw == null || raw.trim().isEmpty) return;

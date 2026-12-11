@@ -3,6 +3,35 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:intercity_mobile/features/driver/widgets/taxi_price_offer_dialog.dart';
 
 void main() {
+  testWidgets(
+      'no-bargain popup displays both addresses and only the exact fare',
+      (tester) async {
+    double? submitted;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: TaxiPriceOfferDialog(
+          order: const {
+            'price': 1000,
+            'currency': 'KZT',
+            'fromAddress': 'Школьная улица, 7',
+            'toAddress': 'Улица Абая, 12',
+            'noBargain': true,
+          },
+          secondsLeft: 30,
+          onSubmit: (price) => submitted = price,
+          onReject: () {},
+        ),
+      ),
+    ));
+    expect(find.text('Школьная улица, 7'), findsOneWidget);
+    expect(find.text('Улица Абая, 12'), findsOneWidget);
+    expect(find.text('Без торга'), findsOneWidget);
+    expect(find.text('Цена пассажира: 1000 ₸'), findsOneWidget);
+    expect(find.byType(OutlinedButton), findsOneWidget);
+    await tester.tap(find.text('Принять цену пассажира'));
+    expect(submitted, 1000);
+  });
+
   for (final extra in [0, 200, 500, 700]) {
     testWidgets('driver immediately sends price with increment $extra',
         (tester) async {
