@@ -848,6 +848,7 @@ class _DriverHomePageState extends State<DriverHomePage>
               await _api.post('/intercity/requests/${request['id']}/offers',
                   data: {'price': price, 'seats': request['seats'] ?? 1});
               await _loadIntercityMainState();
+              await _loadDriverProfileState(metricsOnly: true);
             }),
       );
 
@@ -2063,6 +2064,7 @@ class _DriverHomePageState extends State<DriverHomePage>
       setState(() => _message = 'Отклик на межгород отправлен пассажиру.');
       await _loadNearby(silent: true);
       await _loadIntercityMainState();
+      await _loadDriverProfileState(metricsOnly: true);
     } catch (e) {
       if (!mounted) return;
       setState(() => _message = errorMessageRu(e));
@@ -2094,6 +2096,35 @@ class _DriverHomePageState extends State<DriverHomePage>
     } catch (e) {
       if (!mounted) return;
       setState(() => _message = errorMessageRu(e));
+    }
+  }
+
+  bool _withdrawingOffer = false;
+
+  Future<void> _withdrawPendingOffer(
+      {required String id, required bool market}) async {
+    if (_withdrawingOffer) return;
+    setState(() => _withdrawingOffer = true);
+    try {
+      final prefix = market ? 'intercity' : 'orders';
+      await _api.post('/$prefix/offers/$id/withdraw');
+      if (!mounted) return;
+      if (!market && _waitingAuctionOfferId == id) {
+        _finishAuctionOfferWait('Предложение отозвано.');
+      } else {
+        setState(() => _message = 'Предложение отозвано.');
+      }
+      await Future.wait([
+        _loadDriverProfileState(metricsOnly: true),
+        _loadIntercityMainState(),
+      ]);
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(errorMessageRu(error))));
+      }
+    } finally {
+      if (mounted) setState(() => _withdrawingOffer = false);
     }
   }
 
@@ -2565,6 +2596,10 @@ class _DriverHomePageState extends State<DriverHomePage>
       final payload = data['payload'] is Map
           ? Map<String, dynamic>.from(data['payload'] as Map)
           : <String, dynamic>{};
+      if (type == 'intercity.requests.changed' &&
+          _driverProfile?['pendingMarketOffer'] is Map) {
+        unawaited(_loadDriverProfileState(metricsOnly: true));
+      }
       if (type == 'intercity.requests.changed' ||
           type == 'driver.route.top.updated') {
         unawaited(_loadIntercityMainState());
@@ -4613,6 +4648,10 @@ class _DriverHomePageState extends State<DriverHomePage>
   Widget _boardDriverHomeScreen() {
     final orders = _feedOrders();
     final online = _pendingOnlineValue ?? _isOnline;
+    final marketOffer = _driverProfile?['pendingMarketOffer'];
+    final pendingMarketOfferId =
+        marketOffer is Map ? marketOffer['id']?.toString() : null;
+    final waitingCityOfferId = _waitingAuctionOfferId;
     return Scaffold(
       bottomNavigationBar: const DriverBottomNav(currentIndex: 0),
       body: SafeArea(
@@ -4690,7 +4729,27 @@ class _DriverHomePageState extends State<DriverHomePage>
                 key: const ValueKey('driver-auction-response-wait'),
                 dense: true,
                 title: const Text('Ждём подтверждения пассажира'),
-                trailing: Text('$_auctionWaitSecondsLeft с'),
+                trailing: waitingCityOfferId == null
+                    ? Text('$_auctionWaitSecondsLeft с')
+                    : TextButton(
+                        onPressed: _withdrawingOffer
+                            ? null
+                            : () => _withdrawPendingOffer(
+                                id: waitingCityOfferId, market: false),
+                        child: Text('Отозвать · $_auctionWaitSecondsLeft с'),
+                      ),
+              )
+            else if (pendingMarketOfferId != null)
+              ListTile(
+                dense: true,
+                title: const Text('Ждём ответа на предложение'),
+                trailing: TextButton(
+                  onPressed: _withdrawingOffer
+                      ? null
+                      : () => _withdrawPendingOffer(
+                          id: pendingMarketOfferId, market: true),
+                  child: const Text('Отозвать'),
+                ),
               ),
             Expanded(
               child: LayoutBuilder(builder: (context, constraints) {

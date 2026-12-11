@@ -1,5 +1,6 @@
 const {test}=require('node:test');const assert=require('node:assert/strict');const {PrismaClient}=require('@prisma/client');
 const {OrdersService}=require('../dist/src/orders/orders.service');const {AutoDispatchService}=require('../dist/src/orders/auto-dispatch.service');const {DriverService}=require('../dist/src/driver/driver.service');
+const {IntercityService}=require('../dist/src/intercity/intercity.service');
 const database=process.env.DISPATCH_TEST_DATABASE_URL;
 test('city auction broadcasts, delayed acceptance and missed auctions stay available',{skip:!database},async()=>{
  const url=new URL(database);assert.equal(url.hostname,'127.0.0.1');assert.equal(url.pathname,'/dispatch_test');
@@ -18,10 +19,34 @@ test('city auction broadcasts, delayed acceptance and missed auctions stay avail
   for(const d of drivers)assert.ok((await driverApi.getNearbyOrders(d.userId)).some(o=>o.id===order.id));
   const offer=await service.createOrderOffer(order.id,drivers[0].userId,{price:700});assert.ok(offer.expiresAt-new Date()>55000 && offer.expiresAt-new Date()<=60000);assert.equal((await p.order.findUnique({where:{id:order.id}})).driverId,null);
   const another=await p.order.create({data:{passengerId:passenger.id,cityId:city.id,mode:'CITY',requestType:'CITY_AUCTION',fromLat:49.95,fromLng:82.6,toLat:49.96,toLng:82.61,fromAddress:'Other A',toAddress:'Other B',price:750,priceSource:'DRIVER_OFFER',status:'SEARCHING_DRIVER',paymentMethod:'CASH'}});
+  const intercity=new IntercityService(p,geo);
+  await p.driverProfile.update({where:{id:drivers[0].id},data:{acceptDelivery:true}});
+  const market=await p.intercityRequest.create({data:{
+   passengerId:passenger.id,requestType:'DELIVERY_CITY',fromCity:city.name,toCity:city.name,
+   date:new Date(Date.now()+86400000),price:900,paymentMethod:'CASH',status:'OPEN',
+  }});
+  await assert.rejects(intercity.createOffer(drivers[0].userId,market.id,{price:900}),/предыдущее предложение/);
+  assert.equal((await service.createOrderOffer(order.id,drivers[0].userId,{price:700})).id,offer.id);
   assert.ok((await driverApi.getNearbyOrders(drivers[0].userId,true)).some(item=>item.id===another.id));
   assert.deepEqual(await driverApi.getNearbyOrders(drivers[0].userId),[]);
   await service.rejectOrderOffer(offer.id,passenger.id);
   assert.ok((await driverApi.getNearbyOrders(drivers[0].userId,true)).some(item=>item.id===another.id));
+  const pendingRace=await Promise.allSettled([
+   service.createOrderOffer(another.id,drivers[0].userId,{price:750}),
+   intercity.createOffer(drivers[0].userId,market.id,{price:900}),
+  ]);
+  assert.equal(pendingRace.filter(r=>r.status==='fulfilled').length,1);
+  assert.match(pendingRace.find(r=>r.status==='rejected').reason.message,/предыдущее предложение/);
+  if(pendingRace[0].status==='fulfilled'){
+   await assert.rejects(service.acceptOrderOffer(pendingRace[0].value.id,passenger.id,999),/Цена предложения изменилась/);
+   await service.withdrawOrderOffer(pendingRace[0].value.id,drivers[0].userId);
+   await p.orderOffer.delete({where:{id:pendingRace[0].value.id}});
+  } else {
+   await assert.rejects(intercity.acceptOffer(passenger.id,pendingRace[1].value.id,999),/Цена предложения изменилась/);
+   await intercity.withdrawOffer(drivers[0].userId,pendingRace[1].value.id);
+  }
+  await p.intercityOffer.deleteMany({where:{requestId:market.id}});
+  await p.intercityRequest.delete({where:{id:market.id}});
   const farData={passengerId:passenger.id,mode:'CITY',requestType:'CITY_AUCTION',fromLng:82.6,toLat:49.96,toLng:82.61,fromAddress:'Far pickup',toAddress:'Other B',price:750,priceSource:'DRIVER_OFFER',status:'SEARCHING_DRIVER',paymentMethod:'CASH'};
   const inRange=await p.order.create({data:{...farData,fromLat:50.35}});
   const outOfRange=await p.order.create({data:{...farData,fromLat:50.45}});

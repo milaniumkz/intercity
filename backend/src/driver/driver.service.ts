@@ -1,3 +1,4 @@
+import { pendingMarketOfferWhere, requireNoOtherDriverOffer } from '../common/pending-driver-offer';
 import { DRIVER_ORDER_FEED_LATITUDE_RANGE, DRIVER_ORDER_FEED_RADIUS_KM } from '../common/driver-order-feed';
 import { directPaymentMethods, directPaymentSelect, kaspiPayLink, requireDriverDirectPayment, transferPhone, unavailableDirectPaymentMethods } from '../common/direct-ride-payment';
 import { DriverPaymentDetailsDto } from './dto/driver.dto';
@@ -395,7 +396,7 @@ export class DriverService {
         if (!profile) return profile;
 
         const startOfDay = serviceDay().start;
-        const [completedCityTrips, completedIntercityTrips, todayCityTrips, todayIntercityTrips] = await Promise.all([
+        const [completedCityTrips, completedIntercityTrips, todayCityTrips, todayIntercityTrips, pendingMarketOffer] = await Promise.all([
             this.prisma.order.count({
                 where: { driverId: profile.id, status: 'COMPLETED' },
             }),
@@ -419,10 +420,16 @@ export class DriverService {
                     updatedAt: { gte: startOfDay },
                 },
             }),
+            this.prisma.intercityOffer.findFirst({
+                where: pendingMarketOfferWhere(driverUserId, new Date()),
+                orderBy: { updatedAt: 'desc' },
+                select: { id: true, requestId: true },
+            }),
         ]);
         return {
             ...profile,
             pendingAuctionOffer: profile.orderOffers?.[0] ?? null,
+            pendingMarketOffer,
             performance: driverPerformance(profile),
             completedTrips: completedCityTrips + completedIntercityTrips,
             todayCompletedOrders: todayCityTrips + todayIntercityTrips,
@@ -881,6 +888,11 @@ export class DriverService {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(741302091)`;
         if ((directPaymentMethods as readonly string[]).includes(order.paymentMethod)) {
             requireDriverDirectPayment(order.paymentMethod, await tx.driverPaymentDetails.findUnique({ where: { driverId: profile.id } }));
+        }
+        await requireNoOtherDriverOffer(tx, profile);
+        if (await tx.order.findFirst({ where: { driverId: profile.id, status: { in: ['DRIVER_ASSIGNED', 'DRIVER_EN_ROUTE', 'DRIVER_ARRIVED', 'IN_PROGRESS'] } }, select: { id: true } }) ||
+            await tx.intercityRequest.findFirst({ where: { selectedDriverId: driverUserId, status: { in: ['ACCEPTED', 'DRIVER_ASSIGNED', 'DRIVER_EN_ROUTE', 'DRIVER_ARRIVED', 'IN_PROGRESS'] } }, select: { id: true } })) {
+            throw new BadRequestException('У вас уже есть активный заказ');
         }
         const accepted = await tx.order.updateMany({
             where: { id: orderId, status: 'SEARCHING_DRIVER', driverId: null,

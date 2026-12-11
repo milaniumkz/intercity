@@ -527,7 +527,8 @@ class _OrderSearchingPageState extends State<OrderSearchingPage> {
       _acceptingOfferId = id;
     });
     try {
-      final response = await _api.post('/orders/offers/$id/accept');
+      final response = await _api.post('/orders/offers/$id/accept',
+          data: {'expectedPrice': offer['price']});
       if (!mounted) return;
       final accepted = response.data;
       if (accepted is Map &&

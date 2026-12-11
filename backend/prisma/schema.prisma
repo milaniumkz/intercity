@@ -793,6 +793,7 @@ model IntercityOffer {
   updatedAt DateTime         @updatedAt
 
   @@index([requestId, driverId, status])
+  @@index([driverId, status, updatedAt])
 }
 
 model RideSharingTrip {

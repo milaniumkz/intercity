@@ -570,7 +570,8 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
     try {
       unawaited(TripStatusSound.prepare());
       unawaited(PushNotificationsService.instance.enableDriverNotifications());
-      await _api.post('/intercity/offers/$offerId/accept');
+      await _api.post('/intercity/offers/$offerId/accept',
+          data: {'expectedPrice': offer['price']});
       if (!mounted) return;
       await _loadRequest();
       if (!mounted) return;
