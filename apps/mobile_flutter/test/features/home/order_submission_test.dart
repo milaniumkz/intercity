@@ -13,9 +13,15 @@ class _OrderApi extends ApiClient {
   final int status;
   final Map<String, dynamic> failure;
   int creates = 0;
+  String? submittedPickup;
   @override
   Future<Response<dynamic>> get(String path,
       {Map<String, dynamic>? queryParameters, Options? options}) async {
+    if (path == '/geo/reverse') {
+      return Response(
+          requestOptions: RequestOptions(path: path),
+          data: {'addressResolved': true, 'address': 'Школьная улица, 7'});
+    }
     return Response(
         requestOptions: RequestOptions(path: path),
         data: path == '/geo/cities'
@@ -31,6 +37,7 @@ class _OrderApi extends ApiClient {
     expect(path, '/orders');
     expect(data['paymentMethod'], 'CASH');
     expect(data, isNot(contains('vehicleClass')));
+    submittedPickup = data['fromAddress'] as String;
     creates++;
     final request = RequestOptions(path: path);
     throw DioException(
@@ -42,7 +49,7 @@ class _OrderApi extends ApiClient {
 }
 
 void main() {
-  for (final type in ['CITY', 'INTERCITY', 'BONUS']) {
+  for (final type in ['CITY', 'INTERCITY', 'BONUS', 'GPS']) {
     testWidgets('order submission handles $type server response',
         (tester) async {
       FlutterSecureStorage.setMockInitialValues({});
@@ -54,7 +61,8 @@ void main() {
         'fromLng': 82.6,
         'toLat': 49.96,
         'toLng': 82.61,
-        'fromAddress': 'проспект Шакарима, 10',
+        'fromAddress':
+            type == 'GPS' ? 'Моё местоположение' : 'проспект Шакарима, 10',
         'toAddress': 'улица Серикбаева, 8/1А',
         'boardPrice': 700,
         'auctionPrice': '700',
@@ -69,7 +77,7 @@ void main() {
               : {
                   'code': 'ACTIVE_ORDER_EXISTS',
                   'activeOrderId': 'existing',
-                  'activeOrderType': type
+                  'activeOrderType': type == 'GPS' ? 'CITY' : type
                 });
       final router = GoRouter(initialLocation: '/confirm', routes: [
         GoRoute(
@@ -96,7 +104,8 @@ void main() {
       await tester.tap(submit);
       await tester.pumpAndSettle();
       expect(api.creates, 1);
-      if (type == 'CITY') {
+      if (type == 'GPS') expect(api.submittedPickup, 'Школьная улица, 7');
+      if (type == 'CITY' || type == 'GPS') {
         expect(find.text('Active city existing'), findsOneWidget);
       } else if (type == 'INTERCITY') {
         expect(find.text('Active intercity existing'), findsOneWidget);
