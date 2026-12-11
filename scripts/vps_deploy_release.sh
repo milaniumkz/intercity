@@ -172,7 +172,8 @@ compose build backend identity routing
 compose run --rm --no-deps backend npx prisma migrate deploy
 compose run --rm --no-deps backend node dist/src/geo/import-city-catalog.js
 # Downloads run while the previous application is still serving traffic.
-python3 "$RELEASE_DIR/scripts/prepare_brouter_data.py" "$RELEASE_DIR/services/routing/segments-manifest.json" "$SHARED_DIR/brouter/segments4"
+ROUTING_STATUS="$(docker inspect --format '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' intercity-routing 2>/dev/null || true)"
+python3 "$RELEASE_DIR/scripts/prepare_brouter_data.py" "$RELEASE_DIR/services/routing/segments-manifest.json" "$SHARED_DIR/brouter/segments4" "$ROUTING_STATUS"
 ln -s "$SHARED_DIR/brouter/segments4" "$RELEASE_DIR/routing-data"
 switch_started=1
 compose up -d --no-build identity routing backend caddy

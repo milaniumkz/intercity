@@ -1,4 +1,5 @@
 import hashlib
+import runpy
 import json
 import os
 from pathlib import Path
@@ -6,10 +7,44 @@ import subprocess
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 OLD = 'a' * 40
 NEW = 'b' * 40
+
+
+class RoutingMemoryTest(unittest.TestCase):
+    def test_verified_snapshot_reuses_running_routing_only(self):
+        prepare = runpy.run_path(str(ROOT / 'scripts/prepare_brouter_data.py'))['prepare']
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            segments = root / 'segments'
+            segments.mkdir()
+            data = b'cached routing'
+            tile = segments / 'E0_N0.rd5'
+            tile.write_bytes(data)
+            manifest = root / 'manifest.json'
+            manifest.write_text(json.dumps({
+                'source': 'https://brouter.de/brouter/segments4/',
+                'files': [{'name': tile.name, 'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()}],
+                'bytes': len(data),
+            }))
+            original_read_text = Path.read_text
+
+            def limited_memory(path, *args, **kwargs):
+                if path == Path('/proc/meminfo'):
+                    return 'MemAvailable: 400000 kB'
+                return original_read_text(path, *args, **kwargs)
+
+            with patch.object(Path, 'read_text', limited_memory):
+                prepare(manifest, segments, 'running healthy')
+                for status in ('', 'running unhealthy'):
+                    with self.assertRaisesRegex(ValueError, 'Not enough available RAM'):
+                        prepare(manifest, segments, status)
+                tile.unlink()
+                with self.assertRaisesRegex(ValueError, 'Not enough available RAM'):
+                    prepare(manifest, segments, 'running healthy')
 
 
 class DeployTest(unittest.TestCase):

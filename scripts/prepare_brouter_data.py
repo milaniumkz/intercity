@@ -17,7 +17,7 @@ def digest(path):
             h.update(chunk)
     return h.hexdigest()
 
-def prepare(manifest_path, destination):
+def prepare(manifest_path, destination, routing_status=""):
     manifest = json.loads(Path(manifest_path).read_text())
     if manifest['source'] != 'https://brouter.de/brouter/segments4/':
         raise ValueError('Unexpected routing data source')
@@ -33,12 +33,15 @@ def prepare(manifest_path, destination):
     required = sum(entry['bytes'] for entry in pending) + 8 * 1024**3
     if shutil.disk_usage(root).free < required:
         raise ValueError('Not enough disk space: require routing download plus 8 GiB reserve')
-    # Validate available memory before adding a service on the existing server.
-    mem = Path('/proc/meminfo').read_text()
-    available = int(re.search(r'^MemAvailable:\s+(\d+)', mem, re.M)[1]) * 1024
-    if available < 768*1024**2:
-        raise ValueError('Not enough available RAM for the bounded routing service')
-    print(f'Routing data: {len(pending)} files to download, {sum(e["bytes"] for e in pending)} bytes; disk and RAM checked', flush=True)
+    # A healthy existing service already has the memory it needs for an
+    # unchanged snapshot. Keep the capacity check on installs and downloads.
+    reusing_running_snapshot = routing_status == 'running healthy' and not pending
+    if not reusing_running_snapshot:
+        mem = Path('/proc/meminfo').read_text()
+        available = int(re.search(r'^MemAvailable:\s+(\d+)', mem, re.M)[1]) * 1024
+        if available < 768*1024**2:
+            raise ValueError('Not enough available RAM for the bounded routing service')
+    print(f'Routing data: {len(pending)} files to download; reusing running snapshot: {reusing_running_snapshot}', flush=True)
     for index, entry in enumerate(pending):
         path = root / entry['name']; temporary = path.with_suffix('.part')
         for attempt in range(3):
