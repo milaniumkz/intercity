@@ -24,9 +24,17 @@ test('scheduled route matches only selected local day, validates offers, preserv
   const ids=[];for(const h of[-6,-4,7,11,11.01,19]){const r=await tx.intercityRequest.create({data:{passengerId:passenger.id,fromCity:data.fromCity,toCity:data.toCity,date:at(h),price:1000,seats:1,currency:'KZT'}});ids.push(r.id);}
   const matches=await service.getMatchingIntercityRequests(driver.id);assert.deepEqual(new Set(matches.map(r=>r.id)),new Set(ids.slice(1,5)));
   await assert.rejects(intercity.createOffer(driver.id,ids[2],{price:1000,seats:1}),/Недостаточно средств/);
-  await tx.wallet.update({where:{userId:driver.id},data:{money:10000}});await intercity.createOffer(driver.id,ids[4],{price:1000,seats:1});
+  await tx.wallet.update({where:{userId:driver.id},data:{money:10000}});
+  const waitingOffer=await intercity.createOffer(driver.id,ids[4],{price:1000,seats:1});
+  await assert.rejects(intercity.createOffer(driver.id,ids[2],{price:1000,seats:1}),/предыдущее предложение/);
+  await intercity.withdrawOffer(driver.id,waitingOffer.id);
   const offer=await intercity.createOffer(driver.id,ids[2],{price:1000,seats:1});await intercity.acceptOffer(passenger.id,offer.id);assert(notices.some(n=>n.audience==='passenger'&&n.status==='DRIVER_ASSIGNED'));assert.equal(notices.filter(n=>n.userId===driver.id&&n.payload.data.status==='INTERCITY_ACCEPTED').length,1);await intercity.acceptOffer(passenger.id,offer.id);assert.equal(notices.filter(n=>n.userId===driver.id&&n.payload.data.status==='INTERCITY_ACCEPTED').length,1);
   await assert.rejects(service.addIntercityRoute(driver.id,data),/маршрут и дату/);assert.equal((await tx.driverIntercityRoute.findUnique({where:{id:route.id}})).seatsAvailable,1);
+  const nextBooking=await intercity.createOffer(driver.id,ids[4],{price:1000,seats:1});
+  await intercity.acceptOffer(passenger.id,nextBooking.id);
+  assert.equal((await tx.driverIntercityRoute.findUnique({where:{id:route.id}})).seatsAvailable,0);
+  assert.equal((await service.getActiveIntercity(driver.id)).length,2);
+  await intercity.cancelRequest(passenger.id,ids[4]);
   await tx.driverIntercityRoute.update({where:{id:route.id},data:{departureAt:new Date(Date.now()-2*86400000)}});assert.deepEqual(await service.getMatchingIntercityRequests(driver.id),[]);
   assert((await service.getActiveIntercity(driver.id)).some(r=>r.id===ids[2]));
   const pickup=await intercity.getRequest(passenger.id,ids[2]);assert.equal(pickup.pickupProgress.route.seatsAvailable,1);assert.equal(pickup.pickupProgress.driverLocation,null);
