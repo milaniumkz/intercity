@@ -1,0 +1,74 @@
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+const { ConfigService } = require('@nestjs/config');
+const { AuthService } = require('../dist/src/auth/auth.service');
+const { sendRecoveryCode } = require('../dist/src/attention/whatsapp.channel');
+
+test('test and recovery codes use the WhatsApp recipient ID, including LID contacts', async t => {
+    const originalKey = process.env.WHATSAPP_CHANNEL_KEY;
+    const originalFetch = global.fetch;
+    process.env.WHATSAPP_CHANNEL_KEY = 'isolated-whatsapp-key';
+    t.after(() => {
+        if (originalKey === undefined) delete process.env.WHATSAPP_CHANNEL_KEY;
+        else process.env.WHATSAPP_CHANNEL_KEY = originalKey;
+        global.fetch = originalFetch;
+    });
+
+    const phone = '77000000000';
+    const chatId = '123456789@lid';
+    const messages = [];
+    const alerts = [];
+    let registered = true;
+    let sendStatus = 200;
+    global.fetch = async (url, request) => {
+        if (url.includes('/check-exists?')) {
+            assert.equal(new URL(url).searchParams.get('phone'), phone);
+            return Response.json({ numberExists: registered, chatId: registered ? chatId : null });
+        }
+        assert.equal(new URL(url).pathname, '/api/sendText');
+        const message = JSON.parse(request.body);
+        assert.equal(message.chatId, chatId);
+        assert.equal(message.session, 'default');
+        messages.push(message.text);
+        return Response.json(sendStatus === 200 ? { id: 'sent', ack: 1 } : {}, { status: sendStatus });
+    };
+
+    let challenge;
+    const db = {
+        adminAttention: { upsert: async alert => alerts.push(alert.create) },
+        $executeRaw: async () => {},
+        $transaction: async callback => callback(db),
+        user: { findFirst: async () => ({ id: 'user', authVersion: 1 }) },
+        recoveryIdentity: { count: async () => 0 },
+        whatsappCode: {
+            count: async () => 0,
+            create: async ({ data }) => { challenge = { ...data, used: false, attempts: 0 }; },
+            findUnique: async () => challenge,
+            updateMany: async () => {},
+            update: async ({ data }) => Object.assign(challenge, data),
+        },
+        recoveryProof: { create: async ({ data }) => assert.equal(data.userId, 'user') },
+    };
+
+    await sendRecoveryCode(db, phone, '123456', 'test-attempt', true);
+    assert.match(messages[0], /^Тестовый код InterCity: 123456\./);
+
+    const auth = new AuthService(db, {}, {}, new ConfigService({ JWT_SECRET: 'isolated-whatsapp-secret' }), {});
+    const started = await auth.requestWhatsappCode('+' + phone);
+    const code = messages[1].match(/^Код восстановления InterCity: (\d{6})\./)[1];
+    assert.equal(started.challenge, challenge.id);
+    assert.match((await auth.verifyWhatsappCode(started.challenge, code)).grant, /^[a-f0-9]{64}$/);
+    await assert.rejects(auth.verifyWhatsappCode(started.challenge, code), { status: 401 });
+
+    registered = false;
+    await assert.rejects(sendRecoveryCode(db, phone, '123456', 'unregistered', true), { status: 400 });
+    assert.equal(messages.length, 2);
+    assert.equal(alerts.length, 0);
+
+    registered = true;
+    sendStatus = 500;
+    await assert.rejects(auth.requestWhatsappCode('+' + phone), { status: 503 });
+    assert.equal(challenge.used, true);
+    assert.equal(alerts[0].category, 'whatsapp-send');
+    assert.doesNotMatch(JSON.stringify(alerts), new RegExp(phone));
+});
