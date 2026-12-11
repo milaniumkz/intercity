@@ -81,3 +81,64 @@ test('test and recovery codes use the WhatsApp recipient ID, including LID conta
     assert.equal(alerts[0].category, 'whatsapp-send');
     assert.doesNotMatch(JSON.stringify(alerts), new RegExp(phone));
 });
+
+test('recovers a failed session once and leaves pairing and intentional logout alone', async t => {
+    const originalKey = process.env.WHATSAPP_CHANNEL_KEY;
+    const originalFetch = global.fetch;
+    process.env.WHATSAPP_CHANNEL_KEY = 'isolated-whatsapp-key';
+    t.after(() => {
+        if (originalKey === undefined) delete process.env.WHATSAPP_CHANNEL_KEY;
+        else process.env.WHATSAPP_CHANNEL_KEY = originalKey;
+        global.fetch = originalFetch;
+    });
+
+    const { monitorWhatsapp } = require('../dist/src/attention/whatsapp.channel');
+    const settings = new Map([['whatsapp.channel.state', 'WORKING']]);
+    const alerts = [];
+    let state = 'FAILED';
+    let restarts = 0;
+    global.fetch = async (url, request) => {
+        if (request.method === 'POST') {
+            assert.match(url, /\/api\/sessions\/default\/restart$/);
+            restarts++;
+            return Response.json({});
+        }
+        return Response.json([{ name: 'default', status: state }]);
+    };
+    const db = {
+        $transaction: callback => callback(db),
+        $executeRaw: async () => {},
+        appSettings: {
+            findUnique: async ({ where }) => settings.has(where.key) ? { value: settings.get(where.key) } : null,
+            upsert: async ({ create }) => settings.set(create.key, create.value),
+        },
+        adminAttention: {
+            updateMany: async () => {},
+            create: async ({ data }) => alerts.push(data),
+        },
+    };
+
+    await monitorWhatsapp(db);
+    assert.equal(restarts, 1);
+    await monitorWhatsapp(db);
+    assert.equal(restarts, 1);
+
+    state = 'SCAN_QR_CODE';
+    await monitorWhatsapp(db);
+    assert.equal(alerts.at(-1).title, 'WhatsApp требует подключения');
+    state = 'FAILED';
+    await monitorWhatsapp(db);
+    assert.equal(restarts, 1);
+
+    state = 'WORKING';
+    await monitorWhatsapp(db);
+    state = 'STOPPED';
+    await monitorWhatsapp(db);
+    assert.equal(restarts, 1);
+
+    state = 'WORKING';
+    await monitorWhatsapp(db);
+    state = 'FAILED';
+    await monitorWhatsapp(db);
+    assert.equal(restarts, 1);
+});

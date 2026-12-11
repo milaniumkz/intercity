@@ -34,21 +34,43 @@ export async function channelState() {
 export async function monitorWhatsapp(db: PrismaService) {
     if (!process.env.WHATSAPP_CHANNEL_KEY) return;
     const state = await channelState().catch(() => 'UNREACHABLE');
-    await db.$transaction(async tx => {
+    const restart = await db.$transaction(async tx => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(17031687)`;
         const previous = await tx.appSettings.findUnique({where:{key:'whatsapp.channel.state'}});
         const wasOnline = previous?.value === 'WORKING';
+        let restartFailedSession = false;
+        if (state === 'FAILED' && (wasOnline || previous?.value === 'UNREACHABLE')) {
+            const key = 'whatsapp.channel.restart-at';
+            const lastRestart = await tx.appSettings.findUnique({where:{key}});
+            const now = Date.now();
+            if (now - (Number(lastRestart?.value) || 0) >= 30 * 60 * 1000) {
+                const value = String(now);
+                await tx.appSettings.upsert({where:{key},create:{key,value},update:{value}});
+                restartFailedSession = true;
+            }
+        }
         if (state === 'WORKING') {
             await tx.adminAttention.updateMany({where:{category:'whatsapp-channel',resolvedAt:null},data:{resolvedAt:new Date()}});
-        } else if (wasOnline || (previous?.value === 'UNREACHABLE' && state === 'SCAN_QR_CODE')) {
-            const needsQr = state === 'SCAN_QR_CODE' || state === 'STOPPED' || state === 'FAILED';
+        } else if (wasOnline || (state === 'SCAN_QR_CODE' && previous?.value !== state) ||
+            (state === 'FAILED' && previous?.value === 'UNREACHABLE')) {
+            const needsQr = state === 'SCAN_QR_CODE' || state === 'STOPPED';
             await tx.adminAttention.create({data:{eventKey:'whatsapp:'+randomUUID(),category:'whatsapp-channel',severity:'WARNING',
                 title:needsQr?'WhatsApp требует подключения':'Канал WhatsApp недоступен',
                 body:needsQr?'Откройте канал в админке и проверьте, нужен ли новый QR-код.':'Проверьте состояние серверного канала.',
                 permission:'settings.manage',adminRoute:'/whatsapp',technicalRoute:'attention?category=whatsapp-channel',sourceId:'default'}});
         }
         if (previous?.value !== state) await tx.appSettings.upsert({where:{key:'whatsapp.channel.state'},create:{key:'whatsapp.channel.state',value:state},update:{value:state}});
+        return restartFailedSession;
     });
+    if (restart) {
+        try {
+            if (await channelState() === 'FAILED') {
+                await channelRequest('/api/sessions/default/restart', {}, 25000);
+            }
+        } catch {
+            logger.warn('Could not restart the failed WhatsApp session');
+        }
+    }
 }
 
 export async function sendRecoveryCode(db: PrismaService, digits: string, code: string, attemptId: string, test = false) {
