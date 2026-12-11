@@ -1126,7 +1126,7 @@ class _OrderScreenState extends State<OrderScreen> {
         _paymentMethod = paymentMethodCash;
       }
     });
-    _ensureBoardPickupPoint();
+    unawaited(_ensureBoardPickupPoint());
     unawaited(_saveBoardDraft());
     _scheduleAutoBoard();
     if (index == 3 || index == 4) {
@@ -1149,7 +1149,7 @@ class _OrderScreenState extends State<OrderScreen> {
     _goOrderBoard('fixed');
   }
 
-  void _ensureBoardPickupPoint() {
+  Future<void> _ensureBoardPickupPoint() async {
     if (_fromLocation != null && _fromController.text.trim().isNotEmpty) {
       return;
     }
@@ -1161,13 +1161,14 @@ class _OrderScreenState extends State<OrderScreen> {
       _fromAddress = label;
       _setAddressFieldValue(isFrom: true, value: label);
     });
-    unawaited(_saveBoardDraft());
+    await _fillAddressByCoords(isFrom: true, point: point);
   }
 
   Future<void> _applyBoardDestinationSuggestion(
     Map<String, dynamic> item,
   ) async {
-    _ensureBoardPickupPoint();
+    await _ensureBoardPickupPoint();
+    if (!mounted) return;
     await _applySuggestion(item, isFrom: false);
     if (!mounted) return;
     await _saveBoardDraft();
@@ -1263,17 +1264,19 @@ class _OrderScreenState extends State<OrderScreen> {
       await _pickBoardAddressOnMap(isFrom: true, returnStage: 'address');
       return;
     }
+    if (!mounted || _showCityComposer) return;
+    final point = _userLocation!;
     setState(() {
-      _fromLocation = _userLocation;
-      if (_fromAddress.trim().isEmpty) {
-        _fromAddress = 'Моё местоположение';
-        _setAddressFieldValue(isFrom: true, value: _fromAddress);
-      }
+      _fromLocation = point;
+      _fromAddress = 'Моё местоположение';
+      _setAddressFieldValue(isFrom: true, value: _fromAddress);
     });
+    await _fillAddressByCoords(isFrom: true, point: point);
   }
 
   Future<void> _applyBoardMapPoint() async {
-    _ensureBoardPickupPoint();
+    await _ensureBoardPickupPoint();
+    if (!mounted) return;
     final point = _mapCenter;
     if (_toLocation == null) {
       setState(() {
@@ -1287,7 +1290,8 @@ class _OrderScreenState extends State<OrderScreen> {
   }
 
   Future<void> _continueBoardFixedOrder() async {
-    _ensureBoardPickupPoint();
+    await _ensureBoardPickupPoint();
+    if (!mounted) return;
     if (_toLocation == null && _toController.text.trim().length >= 3) {
       await _searchAndSetAddress(isFrom: false, navigateAfterApply: false);
     }
@@ -7781,19 +7785,7 @@ class _OrderScreenState extends State<OrderScreen> {
                   icon: Icons.my_location_rounded,
                   title: 'Моё местоположение',
                   subtitle: 'Определить на карте',
-                  onTap: _locating
-                      ? null
-                      : () async {
-                          await _initMapCenterByLocation(
-                              forceCurrentLocation: true);
-                          if (_userLocation != null) {
-                            setState(() {
-                              _fromLocation = _userLocation;
-                              _fromAddress = 'Моё местоположение';
-                              _fromController.text = _fromAddress;
-                            });
-                          }
-                        },
+                  onTap: _locating ? null : _useCurrentLocationAsBoardPickup,
                 ),
               ),
               const SizedBox(width: 10),
@@ -8077,19 +8069,8 @@ class _OrderScreenState extends State<OrderScreen> {
             children: [
               Expanded(
                 child: OutlinedButton.icon(
-                  onPressed: _locating
-                      ? null
-                      : () async {
-                          await _initMapCenterByLocation(
-                              forceCurrentLocation: true);
-                          if (_userLocation != null) {
-                            setState(() {
-                              _fromLocation = _userLocation;
-                              _fromAddress = 'Моё местоположение';
-                              _fromController.text = _fromAddress;
-                            });
-                          }
-                        },
+                  onPressed:
+                      _locating ? null : _useCurrentLocationAsBoardPickup,
                   icon: const Icon(Icons.my_location_rounded),
                   label: const Text('Моё местоположение'),
                 ),
@@ -13411,6 +13392,11 @@ class _OrderScreenState extends State<OrderScreen> {
     if (_loading) return;
     setState(() => _loading = true);
     try {
+      final pickup = _fromLocation;
+      if (pickup != null && _fromAddress == 'Моё местоположение') {
+        await _fillAddressByCoords(isFrom: true, point: pickup);
+        if (!mounted) return;
+      }
       if (!_validateBeforeCreate()) return;
       if (_requestType() != requestTypeCityFixed &&
           _passengerAuctionPrice == null) {
