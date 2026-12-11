@@ -12,10 +12,11 @@ function service(currency='KZT') {
  ]},tariffCargo:{findFirst:async({where})=>{assert.equal(where.countryCode,country);return{id:'cargo',basePrice:1000,pricePerKm:100,pricePerKg:20,minPrice:1500}}},tariffDelivery:{findFirst:async({where})=>{assert.equal(where.countryCode,country);return{id:'delivery',basePrice:300,pricePerKm:50,pricePerKg:10,minPrice:500,doorToDoorFee:200}}}};
  return new OrdersService(p,{getRoute:async()=>({distance:3,duration:6}),reverseGeocode:async()=>({cityId:'city',currency})},{},{},{});
 }
-test('city price follows the selected configured class and refuses an unconfigured class',async()=>{
- const s=service();assert.equal((await s.previewOrder({...route,mode:'CITY',vehicleClass:'ECONOMY'})).price,200);
- assert.equal((await s.previewOrder({...route,mode:'CITY',vehicleClass:'COMFORT'})).price,900);
- await assert.rejects(s.previewOrder({...route,mode:'CITY',vehicleClass:'BUSINESS'}),/not configured/);
+test('city price uses one base rate even when old clients send a class',async()=>{
+ const s=service();
+ for(const vehicleClass of [undefined, 'ECONOMY', 'COMFORT', 'BUSINESS']) {
+  assert.equal((await s.previewOrder({...route,mode:'CITY',vehicleClass})).price,200);
+ }
 });
 for(const currency of ['KZT','RUB']) test(`freight uses weight, minimum, door fee and departure country in ${currency}`,async()=>{
  const s=service(currency);

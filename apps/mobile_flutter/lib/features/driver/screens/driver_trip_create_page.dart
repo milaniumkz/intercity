@@ -3159,6 +3159,7 @@ class _DriverTripCreatePageState extends State<DriverTripCreatePage> {
             Card(
                 child: ExpansionTile(
               key: const ValueKey('driver-route-panel'),
+              initiallyExpanded: routeHas(context, 'publish=1'),
               maintainState: true,
               title: Text('Мои маршруты (${_intercityRoutes.length})',
                   style: const TextStyle(fontWeight: FontWeight.w700)),

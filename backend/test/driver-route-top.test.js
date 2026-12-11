@@ -83,7 +83,7 @@ test('paid route priority charges once, expires after 12 hours and broadcasts to
   await assert.rejects(service.promoteIntercityRoute(users[4].id,users[4].route.id,{...purchase,requestKey:randomUUID()}),/Недостаточно средств/);
   assert.equal((await p.wallet.findUnique({where:{id:wallets[4]}})).money,500);
   const direct=await p.intercityRequest.create({data:{
-   passengerId:'top-test',fromCity:from,toCity:to,date:new Date(Date.now()+86400000),
+   passengerId:'top-test',fromCity:from+', region',toCity:to,date:new Date(Date.now()+86400000),
    price:7055,seats:2,noBargain:true,
   }});ids.push(direct.id);
   const passengerDrivers=await intercity.invitationDrivers('top-test',direct.id);

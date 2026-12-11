@@ -78,7 +78,7 @@ class _FlowApi extends ApiClient {
     if (path == '/orders/preview') {
       previews.add(body);
       return Response(requestOptions: RequestOptions(path: path), data: {
-        'price': body['vehicleClass'] == 'COMFORT' ? 900 : 700,
+        'price': 700,
         'currency': 'KZT',
         'distance': 2.1,
         'duration': 4
@@ -159,13 +159,13 @@ void main() {
     expect(api.previews, isEmpty);
     expect(api.orders.single['requestType'], 'CITY_AUCTION');
     expect(api.orders.single['desiredPrice'], 725);
-    expect(api.orders.single['vehicleClass'], 'ECONOMY');
+    expect(api.orders.single, isNot(contains('vehicleClass')));
     expect(find.text('Поиск водителя'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
   testWidgets(
-      'default economy prices the selected destination on the same screen',
+      'the base fare prices the selected destination on the same screen',
       (tester) async {
     final api = _FlowApi();
     final router = await _open(tester, api, destination: false);
@@ -180,25 +180,24 @@ void main() {
     await tester.pumpAndSettle();
     await tester.pump(const Duration(seconds: 1));
     await tester.pumpAndSettle();
-    expect(api.previews.last['vehicleClass'], 'ECONOMY');
+    expect(api.previews.last, isNot(contains('vehicleClass')));
     expect(find.text('700 ₸'), findsOneWidget);
     expect(router.routeInformationProvider.value.uri.path, '/order/fixed');
     expect(find.text('Оплата'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
-  testWidgets(
-      'tariff changes reprice inline and duplicate submission is disabled',
+  testWidgets('city booking has one fare and duplicate submission is disabled',
       (tester) async {
     final api = _FlowApi();
     api.create = Completer();
     await _open(tester, api, payment: 'CARD_TRANSFER');
-    await tester.tap(find.byKey(const ValueKey('city-class-COMFORT')));
     await tester.pump(const Duration(seconds: 1));
     await tester.pumpAndSettle();
-    expect(find.text('900 ₸'), findsOneWidget);
+    expect(find.text('700 ₸'), findsOneWidget);
+    expect(find.text('Комфорт'), findsNothing);
     await tester.tap(find.byKey(const ValueKey('city-order-submit')));
     await tester.pump();
-    expect(api.orders.single['vehicleClass'], 'COMFORT');
+    expect(api.orders.single, isNot(contains('vehicleClass')));
     expect(api.orders.single['paymentMethod'], 'CASH');
     expect(
         tester

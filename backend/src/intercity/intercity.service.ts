@@ -464,21 +464,25 @@ export class IntercityService {
   }
 
   private async matchingDrivers(request: { fromCity: string; toCity: string; seats: number; date: Date; departureOffsetMinutes: number | null; passengerId: string }) {
+    const fromCity = this.routeKey(request.fromCity);
+    const toCity = this.routeKey(request.toCity);
+    if (!fromCity || !toCity) return [];
     const routes = await this.prisma.driverIntercityRoute.findMany({
       where: {
         isActive: true,
         seatsAvailable: { gte: request.seats },
         driver: { userId: { not: request.passengerId }, status: { in: ['ACTIVE', 'APPROVED'] }, acceptIntercity: true, user: { blockedAt: null } },
         AND: [
-          { OR: [{ fromCity: { equals: request.fromCity, mode: 'insensitive' } }, { fromCity: { startsWith: request.fromCity + ',', mode: 'insensitive' } }] },
-          { OR: [{ toCity: { equals: request.toCity, mode: 'insensitive' } }, { toCity: { startsWith: request.toCity + ',', mode: 'insensitive' } }] },
+          { fromCity: { startsWith: fromCity, mode: 'insensitive' } },
+          { toCity: { startsWith: toCity, mode: 'insensitive' } },
         ],
       },
       include: { driver: { select: { userId: true, carModel: true, user: { select: { name: true } } } } },
       orderBy: { departureAt: 'asc' },
     });
     const now = Date.now();
-    return routes.filter(route => routeMatchesRequestSchedule(route, request))
+    return routes.filter(route => this.routeKey(route.fromCity) === fromCity &&
+      this.routeKey(route.toCity) === toCity && routeMatchesRequestSchedule(route, request))
       .sort((a, b) => {
         const priority = Number((b.topUntil?.getTime() ?? 0) > now) - Number((a.topUntil?.getTime() ?? 0) > now);
         return priority || b.createdAt.getTime() - a.createdAt.getTime();
@@ -489,7 +493,12 @@ export class IntercityService {
     const request = await this.requireOwnedRequest(passengerId, requestId);
     if (request.status !== 'OPEN' || request.requestType !== 'INTERCITY') return [];
     const routes = await this.matchingDrivers(request);
-    const responses = await this.prisma.intercityOffer.findMany({where:{requestId},select:{driverId:true,status:true}});
+    const responses = await this.prisma.intercityOffer.findMany({
+      where: { requestId },
+      orderBy: { updatedAt: 'desc' },
+      distinct: ['driverId'],
+      select: { driverId: true, status: true },
+    });
     const statuses = new Map(responses.map(offer => [offer.driverId, offer.status]));
     const drivers = new Map<string, object>();
     for (const route of routes) {

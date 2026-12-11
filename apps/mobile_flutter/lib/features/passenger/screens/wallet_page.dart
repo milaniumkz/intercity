@@ -118,7 +118,7 @@ class _WalletPageState extends State<WalletPage> {
     final isDark = theme.brightness == Brightness.dark;
     return Scaffold(
       backgroundColor: theme.scaffoldBackgroundColor,
-      bottomNavigationBar: const PassengerBottomNav(currentIndex: 2),
+      bottomNavigationBar: const PassengerBottomNav(currentIndex: 3),
       body: ICPremiumBackground(
         padding: EdgeInsets.zero,
         child: SafeArea(

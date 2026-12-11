@@ -75,7 +75,8 @@ class TaxiPriceOfferDialog extends StatelessWidget {
                                       overflow: TextOverflow.ellipsis)),
                             ])),
                       Text(
-                          '${vehicleClassLabel(order['vehicleClass']?.toString() ?? 'ECONOMY')} · ${paymentMethodLabel(order['paymentMethod']?.toString())}',
+                          paymentMethodLabel(
+                              order['paymentMethod']?.toString()),
                           style: TextStyle(
                               fontSize: 12,
                               color: theme.colorScheme.onSurfaceVariant)),

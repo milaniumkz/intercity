@@ -30,7 +30,7 @@ class _OrderApi extends ApiClient {
       Options? options}) async {
     expect(path, '/orders');
     expect(data['paymentMethod'], 'CASH');
-    expect(data['vehicleClass'], 'ECONOMY');
+    expect(data, isNot(contains('vehicleClass')));
     creates++;
     final request = RequestOptions(path: path);
     throw DioException(

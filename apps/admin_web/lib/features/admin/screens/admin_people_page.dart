@@ -4,13 +4,6 @@ import 'package:flutter/material.dart';
 import '../../../core/api/admin_api_client.dart';
 import 'admin_dashboard_page.dart';
 
-const driverVehicleClasses = {
-  'ECONOMY': 'Эконом',
-  'OPTIMAL': 'Оптимал',
-  'COMFORT': 'Комфорт',
-  'BUSINESS': 'Бизнес',
-};
-
 const recordStatuses = {
   'PENDING': 'На проверке',
   'APPROVED': 'Одобрен',
@@ -525,9 +518,6 @@ class _AdminPersonPageState extends State<AdminPersonPage> {
     String car = '${d['carModel'] ?? ''}',
         plate = '${d['carNumber'] ?? ''}',
         reason = '';
-    final savedClass = d['vehicleClass']?.toString() ?? '';
-    var vehicleClass =
-        driverVehicleClasses.containsKey(savedClass) ? savedClass : '';
     final flags = <String, bool>{
       for (final key in [
         'acceptCityFixed',
@@ -562,22 +552,6 @@ class _AdminPersonPageState extends State<AdminPersonPage> {
                                   onChanged: (v) => plate = v,
                                   decoration: const InputDecoration(
                                       labelText: 'Госномер')),
-                              const SizedBox(height: 12),
-                              DropdownButtonFormField<String>(
-                                  initialValue: vehicleClass,
-                                  decoration: const InputDecoration(
-                                      labelText: 'Класс автомобиля'),
-                                  items: [
-                                    const DropdownMenuItem(
-                                        value: '', child: Text('Не назначен')),
-                                    for (final entry
-                                        in driverVehicleClasses.entries)
-                                      DropdownMenuItem(
-                                          value: entry.key,
-                                          child: Text(entry.value)),
-                                  ],
-                                  onChanged: (value) =>
-                                      update(() => vehicleClass = value ?? '')),
                               const SizedBox(height: 12),
                               const Text(
                                   'Изменение автомобиля потребует повторной сверки документов. Во время активной поездки менять автомобиль нельзя.'),
@@ -623,10 +597,6 @@ class _AdminPersonPageState extends State<AdminPersonPage> {
                               : () => Navigator.pop(dialog, {
                                     'fields': {
                                       ...flags,
-                                      if (vehicleClass != savedClass)
-                                        'vehicleClass': vehicleClass.isEmpty
-                                            ? null
-                                            : vehicleClass,
                                       if (car.trim().isNotEmpty)
                                         'carModel': car.trim(),
                                       if (plate.trim().isNotEmpty)
@@ -791,7 +761,7 @@ class _AdminPersonPageState extends State<AdminPersonPage> {
                 OutlinedButton.icon(
                   onPressed: _busy ? null : _editDriver,
                   icon: const Icon(Icons.tune),
-                  label: const Text('Класс и настройки'),
+                  label: const Text('Настройки водителя'),
                 ),
                 OutlinedButton.icon(
                   onPressed: _busy ? null : () => _changeDriverStatus(d),
@@ -824,8 +794,6 @@ class _AdminPersonPageState extends State<AdminPersonPage> {
                         : recordStatuses[d['status']] ?? d['status']),
                 recordLine('Автомобиль',
                     '${d['carModel'] ?? 'Не указан'} • ${d['carNumber'] ?? 'Номер не указан'}'),
-                recordLine('Класс автомобиля',
-                    driverVehicleClasses[d['vehicleClass']] ?? 'Не назначен'),
                 recordLine('На линии',
                     d['online']?['isOnline'] == true ? 'Да' : 'Нет'),
                 recordLine('Причина отклонения', d['rejectionReason'])

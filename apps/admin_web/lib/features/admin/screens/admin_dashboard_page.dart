@@ -902,7 +902,6 @@ class AdminTariffsPage extends StatefulWidget {
 class _AdminTariffsPageState extends State<AdminTariffsPage> {
   final _cityIdCtrl = TextEditingController();
   final _cityTariffIdCtrl = TextEditingController();
-  String _vehicleClass = 'ECONOMY';
   final _cargoTariffIdCtrl = TextEditingController();
   final _deliveryTariffIdCtrl = TextEditingController();
   List<dynamic> _cities = [];
@@ -1006,10 +1005,7 @@ class _AdminTariffsPageState extends State<AdminTariffsPage> {
           setState(() => _message = 'Выберите город');
           return;
         }
-        final payload = <String, dynamic>{
-          'name': _tariffNameCtrl.text.trim(),
-          'vehicleClass': _vehicleClass
-        };
+        final payload = <String, dynamic>{'name': _tariffNameCtrl.text.trim()};
         for (final entry in {
           'basePrice': _baseCtrl,
           'pricePerKm': _kmCtrl,
@@ -1048,7 +1044,6 @@ class _AdminTariffsPageState extends State<AdminTariffsPage> {
   void _editCityTariff(Map<String, dynamic> tariff) => setState(() {
         _cityIdCtrl.text = tariff['cityId'].toString();
         _cityTariffIdCtrl.text = tariff['id'].toString();
-        _vehicleClass = tariff['vehicleClass']?.toString() ?? 'ECONOMY';
         _tariffNameCtrl.text = tariff['name'].toString();
         _baseCtrl.text = tariff['basePrice'].toString();
         _kmCtrl.text = tariff['pricePerKm'].toString();
@@ -1161,20 +1156,6 @@ class _AdminTariffsPageState extends State<AdminTariffsPage> {
                     _cityIdCtrl.text = city['id'].toString();
                     _cityTariffIdCtrl.clear();
                   }),
-                ),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                  initialValue: _vehicleClass,
-                  key: ValueKey(_vehicleClass),
-                  decoration:
-                      const InputDecoration(labelText: 'Класс автомобиля'),
-                  items: const [
-                    DropdownMenuItem(value: 'ECONOMY', child: Text('Эконом')),
-                    DropdownMenuItem(value: 'OPTIMAL', child: Text('Оптимал')),
-                    DropdownMenuItem(value: 'COMFORT', child: Text('Комфорт')),
-                    DropdownMenuItem(value: 'BUSINESS', child: Text('Бизнес'))
-                  ],
-                  onChanged: (value) => setState(() => _vehicleClass = value!),
                 ),
                 const SizedBox(height: 12),
                 TextField(
@@ -2719,7 +2700,7 @@ class _TariffList extends StatelessWidget {
             title: Text('${m['name']}'),
             subtitle: Text(
               cityAware
-                  ? 'ID ${m['id']} • активен ${m['isActive']} • класс ${m['vehicleClass'] ?? 'ECONOMY'} • город ${((m['city'] as Map?)?['name'] ?? m['cityId'])}\nБаза: ${m['basePrice']} ${rideCurrencySymbol(m)} • км: ${m['pricePerKm']} ${rideCurrencySymbol(m)} • мин: ${m['pricePerMin']} ${rideCurrencySymbol(m)} • минимум: ${m['minPrice']} ${rideCurrencySymbol(m)}'
+                  ? 'ID ${m['id']} • активен ${m['isActive']} • город ${((m['city'] as Map?)?['name'] ?? m['cityId'])}\nБаза: ${m['basePrice']} ${rideCurrencySymbol(m)} • км: ${m['pricePerKm']} ${rideCurrencySymbol(m)} • мин: ${m['pricePerMin']} ${rideCurrencySymbol(m)} • минимум: ${m['minPrice']} ${rideCurrencySymbol(m)}'
                   : 'ID ${m['id']} • активен ${m['isActive']} • ${m['countryCode'] ?? 'KZ'}\nБаза: ${m['basePrice']} • км: ${m['pricePerKm']} • кг: ${m['pricePerKg']} • минимум: ${m['minPrice']}',
             ),
             trailing: OutlinedButton(
