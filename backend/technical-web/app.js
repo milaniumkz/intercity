@@ -158,9 +158,10 @@ function table(cols, rows) {
     t.append(head);
     for (const row of rows) {
         const tr = el('tr');
-        for (const [, fn] of cols) {
+        for (const [title, fn] of cols) {
             const td = el('td'),
                 v = fn(row);
+            td.dataset.label = title;
             td.append(
                 v instanceof Node
                     ? v
@@ -203,8 +204,28 @@ function requestPushPermission() {
     return Notification.requestPermission().catch(() => {});
 }
 
+const sectionsToggle = document.querySelector('#sections-toggle');
+function setSectionsExpanded(expanded) {
+    sectionsToggle.setAttribute('aria-expanded', String(expanded));
+    nav.classList.toggle('expanded', expanded);
+}
+sectionsToggle.addEventListener('click', () => {
+    setSectionsExpanded(sectionsToggle.getAttribute('aria-expanded') !== 'true');
+});
+nav.addEventListener('click', (event) => {
+    if (event.target.closest('a')) setSectionsExpanded(false);
+});
+document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && sectionsToggle.getAttribute('aria-expanded') === 'true') {
+        setSectionsExpanded(false);
+        sectionsToggle.focus();
+    }
+});
+
 function login() {
     account = null;
+    sectionsToggle.hidden = true;
+    setSectionsExpanded(false);
     nav.replaceChildren();
     document.querySelector('#identity').textContent = '';
     document.querySelector('#logout').hidden = true;
@@ -264,6 +285,7 @@ async function start() {
         if(['overview','data','attention','users','identity','activity','issues','notifications','settings'].includes(id))nav.append(item);else advanced.append(item);
     }
     nav.append(advanced);
+    sectionsToggle.hidden = false;
     await render();
 }
 function requireNewPassword() {
