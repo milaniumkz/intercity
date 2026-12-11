@@ -34,21 +34,24 @@ class _WhatsappState extends State<WhatsappPage> {
     try {
       await AdminApiClient.instance
           .post('/admin/whatsapp/test', data: {'phone': phone.trim()});
-      if (mounted)
+      if (mounted) {
         setState(() => message =
             'WhatsApp принял сообщение. Проверьте WhatsApp на выбранном телефоне.');
+      }
     } on DioException catch (error) {
       final body = error.response?.data;
       final reason = body is Map ? body['message'] : null;
-      if (mounted)
+      if (mounted) {
         setState(() => message = reason is String &&
                 RegExp('[А-Яа-я]').hasMatch(reason)
             ? reason
             : 'Не удалось отправить сообщение. Проверьте соединение и повторите.');
+      }
     } catch (_) {
-      if (mounted)
+      if (mounted) {
         setState(() => message =
             'Отправить не удалось. Проверьте номер профиля и состояние канала.');
+      }
     } finally {
       if (mounted) setState(() => sending = false);
     }
@@ -78,15 +81,17 @@ class _WhatsappState extends State<WhatsappPage> {
     });
     try {
       await AdminApiClient.instance.post('/admin/whatsapp/logout');
-      if (mounted)
+      if (mounted) {
         setState(() {
           status = 'STOPPED';
           message = 'Подключите нужный номер через QR-код.';
         });
+      }
     } catch (_) {
-      if (mounted)
+      if (mounted) {
         setState(() =>
             message = 'Выход не подтверждён. Проверьте состояние канала.');
+      }
     } finally {
       if (mounted) setState(() => switching = false);
       await refresh();
@@ -145,7 +150,9 @@ class _WhatsappState extends State<WhatsappPage> {
         (connecting ||
             status == 'STARTING' ||
             status == 'SCAN_QR_CODE' ||
-            status == 'WORKING')) return;
+            status == 'WORKING')) {
+      return;
+    }
     if (!connect && (loading || connecting)) return;
     if (connect) {
       setState(() {
@@ -155,9 +162,10 @@ class _WhatsappState extends State<WhatsappPage> {
       try {
         await AdminApiClient.instance.post('/admin/whatsapp/connect');
       } catch (_) {
-        if (mounted)
+        if (mounted) {
           setState(() => refreshError =
               'Не удалось запустить WhatsApp. Повторите подключение.');
+        }
         return;
       } finally {
         if (mounted) setState(() => connecting = false);
@@ -192,11 +200,12 @@ class _WhatsappState extends State<WhatsappPage> {
         });
       }
     } catch (_) {
-      if (mounted && revision == channelRevision)
+      if (mounted && revision == channelRevision) {
         setState(() {
           refreshError =
               'Не удалось обновить состояние канала. Проверка повторится автоматически.';
         });
+      }
     } finally {
       loading = false;
     }
