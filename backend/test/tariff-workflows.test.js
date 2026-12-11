@@ -15,7 +15,11 @@ test('delivery eligibility and cancellation preserve bonuses and the exact reser
   await svc.cancelRequest(passenger.id,lowFare.id);
   await assert.rejects(svc.createRequest(passenger.id,{...data,price:0,requestType:'INTERCITY'}),/Укажите желаемую цену/);
   await tx.appSettings.create({data:{key:'passengerMinPriceKzt',value:'700'}});
-  await assert.rejects(svc.createRequest(passenger.id,{...data,price:699,requestType:'DELIVERY_CITY',itemDescription:'Коробка'}),/700 ₸/);
+  const deliveryFare=await svc.createRequest(passenger.id,{...data,price:120,requestType:'DELIVERY_CITY',itemDescription:'Коробка'});
+  assert.equal(deliveryFare.price,120);
+  assert.equal((await svc.increaseRequestPrice(passenger.id,deliveryFare.id)).price,220);
+  await svc.cancelRequest(passenger.id,deliveryFare.id);
+  await assert.rejects(svc.createRequest(passenger.id,{...data,price:699,requestType:'CITY_AUCTION'}),/700 ₸/);
   await tx.appSettings.delete({where:{key:'passengerMinPriceKzt'}});
   const delivery=await svc.createRequest(passenger.id,{...data,fromAddressLabel:'Exact pickup without city',toAddressLabel:'Exact destination without city',requestType:'DELIVERY_CITY',comment:'Село Черногорка, встреча у магазина',itemDescription:'Коробка',itemWeightKg:10});
   assert.equal(delivery.fromCity,data.fromCity);assert.equal(delivery.toCity,data.toCity);

@@ -349,6 +349,10 @@ model DriverIntercityRoute {
   driver         DriverProfile @relation(fields: [driverId], references: [id], onDelete: Cascade)
   fromCity       String
   toCity         String
+  fromLat        Float?
+  fromLng        Float?
+  toLat          Float?
+  toLng          Float?
   seatsTotal     Int           @default(4)
   seatsAvailable Int           @default(4)
   isActive       Boolean       @default(true)

@@ -437,7 +437,7 @@ class _OrderScreenState extends State<OrderScreen> {
   final _auctionPriceController = TextEditingController();
   int _passengerMinPriceKzt = 500;
   String? get _minimumPriceHint =>
-      _requestType() != requestTypeIntercity && _currencySymbol == '₸'
+      _requestType() == requestTypeCityAuction && _currencySymbol == '₸'
           ? 'Минимум $_passengerMinPriceKzt ₸'
           : null;
 

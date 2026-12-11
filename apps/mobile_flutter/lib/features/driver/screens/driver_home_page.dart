@@ -4284,6 +4284,10 @@ class _DriverHomePageState extends State<DriverHomePage>
           ?.queryParameters['intercityRequestId'];
       return hasActiveOrder &&
               (!_activeOrderIsIntercity ||
+                  _activeOrder?['requestType']
+                          ?.toString()
+                          .startsWith('DELIVERY') ==
+                      true ||
                   _openedIntercityTripFromFeed == '${_activeOrder?['id']}' ||
                   openedPassenger == '${_activeOrder?['id']}')
           ? _activeDriverTripScaffold(activeOrderStatus)
@@ -4712,6 +4716,9 @@ class _DriverHomePageState extends State<DriverHomePage>
 
   Widget _boardDriverHomeScreen() {
     final orders = _feedOrders();
+    final passengers = _activeIntercityRequests
+        .where((trip) => trip['requestType'] == 'INTERCITY')
+        .toList();
     final online = _pendingOnlineValue ?? _isOnline;
     final marketOffer = _driverProfile?['pendingMarketOffer'];
     final pendingMarketOfferId =
@@ -4751,11 +4758,10 @@ class _DriverHomePageState extends State<DriverHomePage>
             if (_feedTab == 2)
               _feedTabs(['По городу', 'Межгород', 'Грузовые'], _deliveryFeedTab,
                   (index) => setState(() => _deliveryFeedTab = index)),
-            if (_activeIntercityRequests.isNotEmpty || _activeOrderIsIntercity)
+            if (_feedTab == 1 && passengers.isNotEmpty)
               TextButton.icon(
                 icon: const Icon(Icons.people_outline),
-                label:
-                    Text('Мои пассажиры (${_activeIntercityRequests.length})'),
+                label: Text('Мои пассажиры (${passengers.length})'),
                 onPressed: () {
                   showModalBottomSheet<void>(
                     context: context,
@@ -4764,7 +4770,7 @@ class _DriverHomePageState extends State<DriverHomePage>
                         shrinkWrap: true,
                         padding: const EdgeInsets.all(12),
                         children: [
-                          for (final trip in _activeIntercityRequests)
+                          for (final trip in passengers)
                             ListTile(
                               title: Text(
                                   '${(trip['passenger'] as Map?)?['name'] ?? 'Пассажир'}'),

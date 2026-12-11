@@ -60,6 +60,7 @@ class _DriverTripCreatePageState extends State<DriverTripCreatePage> {
   String? _routeFromCityId;
   String? _routeToCityId;
   String _routeFromCityName = '';
+  ({num lat, num lng})? _routeFromPoint, _routeToPoint;
   String _routeToCityName = '';
   DateTime? _routeDepartureAt;
 
@@ -596,12 +597,22 @@ class _DriverTripCreatePageState extends State<DriverTripCreatePage> {
         'fromCity': fromCity,
         'toCity': toCity,
         'seatsAvailable': seatsAvailable,
+        if (_routeFromPoint case final point?) ...{
+          'fromLat': point.lat,
+          'fromLng': point.lng,
+        },
+        if (_routeToPoint case final point?) ...{
+          'toLat': point.lat,
+          'toLng': point.lng,
+        },
         'departureAt': _routeDepartureAt!.toUtc().toIso8601String(),
         'departureOffsetMinutes': _routeDepartureAt!.timeZoneOffset.inMinutes,
       });
       if (!mounted) return;
       setState(() {
         _message = 'Заявка на межгород-маршрут подана';
+        _routeFromPoint = null;
+        _routeToPoint = null;
         _routeFromCityId = null;
         _routeToCityId = null;
         _routeFromCityName = '';
@@ -885,11 +896,18 @@ class _DriverTripCreatePageState extends State<DriverTripCreatePage> {
                               dialogOpen = false;
                               requestId++;
                               debounce?.cancel();
+                              final lat = item['lat'];
+                              final lng = item['lng'];
+                              final point = lat is num && lng is num
+                                  ? (lat: lat, lng: lng)
+                                  : null;
                               setState(() {
                                 if (isFrom) {
+                                  _routeFromPoint = point;
                                   _routeFromCityName = title;
                                   _routeFromCityId = null;
                                 } else {
+                                  _routeToPoint = point;
                                   _routeToCityName = title;
                                   _routeToCityId = null;
                                 }
