@@ -233,8 +233,9 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
         _matchingDriversError = null;
       });
     } catch (error) {
-      if (mounted)
+      if (mounted) {
         setState(() => _matchingDriversError = errorMessageRu(error));
+      }
     } finally {
       if (mounted) setState(() => _matchingDriversLoading = false);
     }
@@ -245,8 +246,9 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
     if (!_sheetController.isAttached) return;
     await _sheetController.animateTo(0.88,
         duration: const Duration(milliseconds: 220), curve: Curves.easeOut);
-    if (_driversFeedKey.currentContext case final context?) {
-      await Scrollable.ensureVisible(context);
+    final feedContext = _driversFeedKey.currentContext;
+    if (feedContext != null && feedContext.mounted) {
+      await Scrollable.ensureVisible(feedContext);
     }
   }
 
