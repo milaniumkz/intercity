@@ -66,7 +66,7 @@ void main() {
       'fromCity': 'Астана',
       'toCity': 'Караганда',
       'price': 0
-    }, onSubmit: (_) async {}))));
+    }, onSubmit: (_, _) async {}))));
     final field = find.byType(TextField);
     expect(tester.widget<TextField>(field).controller!.text, isEmpty);
     await tester.enterText(field, '5000');
@@ -83,7 +83,7 @@ void main() {
       'fromAddressLabel': 'Шакарима 143',
       'toAddressLabel': 'Каныша Сатпаева, 1',
       'price': 0
-    }, onSubmit: (_) async {}))));
+    }, onSubmit: (_, _) async {}))));
     expect(find.text('Шакарима 143 → Каныша Сатпаева, 1'), findsOneWidget);
     expect(find.textContaining('Zhilandy'), findsNothing);
     expect(tester.takeException(), isNull);
