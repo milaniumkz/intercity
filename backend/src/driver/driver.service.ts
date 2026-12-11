@@ -1,3 +1,4 @@
+import { DRIVER_ORDER_FEED_LATITUDE_RANGE, DRIVER_ORDER_FEED_RADIUS_KM } from '../common/driver-order-feed';
 import { directPaymentMethods, directPaymentSelect, kaspiPayLink, requireDriverDirectPayment, transferPhone, unavailableDirectPaymentMethods } from '../common/direct-ride-payment';
 import { DriverPaymentDetailsDto } from './dto/driver.dto';
 import { DRIVER_FIO_REQUIRED, normalizeDriverFio } from '../common/driver-fio';
@@ -498,7 +499,7 @@ export class DriverService {
             }
         }
 
-        if (auctionBoard && (!['ACTIVE', 'APPROVED'].includes(profile.status) || (!profile.acceptCityAuction && !profile.acceptCargo) || !profile.online.cityId ||
+        if (auctionBoard && (!['ACTIVE', 'APPROVED'].includes(profile.status) || (!profile.acceptCityAuction && !profile.acceptCargo) ||
             profile.online.lastLat == null || profile.online.lastLng == null)) return [];
         if (auctionBoard) {
             const [activeCity, activeIntercity] = await Promise.all([
@@ -540,11 +541,14 @@ export class DriverService {
                 ...(profile.acceptCityAuction ? [{mode:'CITY',requestType:'CITY_AUCTION'}] : []),
                 ...(profile.acceptCargo ? [{mode:'CARGO',priceSource:'DRIVER_OFFER'}] : []),
             ],
-            cityId: profile.online.cityId,
+            fromLat: {
+                gte: (profile.online.lastLat ?? 0) - DRIVER_ORDER_FEED_LATITUDE_RANGE,
+                lte: (profile.online.lastLat ?? 0) + DRIVER_ORDER_FEED_LATITUDE_RANGE,
+            },
             driverId: null,
             passengerId: { not: driverUserId },
             auctionInvitations: { none: {
-                driverId: profile.id, status: { in: ['DECLINED', 'PRICE_SENT'] },
+                driverId: profile.id, status: 'PRICE_SENT',
             }},
             AND: [],
         } : {
@@ -556,24 +560,26 @@ export class DriverService {
             ] }],
         };
 
-        const rejectedOrderEvents = await (this.prisma as any).rideEvent.findMany({
-            where: {
-                actorUserId: driverUserId,
-                actorRole: 'DRIVER',
-                reason: 'Driver rejected order',
-            },
-            select: { orderId: true },
-        });
-        const rejectedOrderIds = Array.from(new Set(
-            rejectedOrderEvents
-                .map((event: { orderId?: string | null }) => event.orderId)
-                .filter((orderId: string | null | undefined): orderId is string => Boolean(orderId)),
-        ));
-        if (rejectedOrderIds.length > 0) {
-            cityWhere.AND.push({ OR: [
-                { requestType: null }, { requestType: { not: 'CITY_AUCTION' } },
-                { id: { notIn: rejectedOrderIds } },
-            ] });
+        if (!auctionBoard) {
+            const rejectedOrderEvents = await (this.prisma as any).rideEvent.findMany({
+                where: {
+                    actorUserId: driverUserId,
+                    actorRole: 'DRIVER',
+                    reason: 'Driver rejected order',
+                },
+                select: { orderId: true },
+            });
+            const rejectedOrderIds = Array.from(new Set(
+                rejectedOrderEvents
+                    .map((event: { orderId?: string | null }) => event.orderId)
+                    .filter((orderId: string | null | undefined): orderId is string => Boolean(orderId)),
+            ));
+            if (rejectedOrderIds.length > 0) {
+                cityWhere.AND.push({ OR: [
+                    { requestType: null }, { requestType: { not: 'CITY_AUCTION' } },
+                    { id: { notIn: rejectedOrderIds } },
+                ] });
+            }
         }
 
         const paymentDetails = await this.prisma.driverPaymentDetails.findUnique({ where: { driverId: profile.id } });
@@ -614,7 +620,9 @@ export class DriverService {
         });
 
         const nearbyOrders = withDistance
-            .filter((order) => order.priceSource !== 'DRIVER_OFFER' || order.hasUnconfirmedLocation || order.distanceKm <= searchRadiusKm)
+            .filter(order => auctionBoard
+                ? order.distanceKm <= DRIVER_ORDER_FEED_RADIUS_KM
+                : order.priceSource !== 'DRIVER_OFFER' || order.hasUnconfirmedLocation || order.distanceKm <= searchRadiusKm)
             .sort((a, b) => b.rankScore - a.rankScore);
 
         if (auctionBoard) return nearbyOrders.map(order => ({
@@ -652,11 +660,17 @@ export class DriverService {
         })) : [];
         const localTypes = [...(profile.acceptDelivery ? ['DELIVERY_CITY'] : []), ...(profile.acceptCityAuction ? ['CITY_AUCTION'] : [])];
         const online = profile.online;
-        if (localTypes.length && online?.isOnline && (online.city || (online.lastLat != null && online.lastLng != null))) {
-            const lat = online.lastLat ?? online.city!.lat, lng = online.lastLng ?? online.city!.lng;
-            const origins: any[] = [{fromLat:{gte:lat-0.1,lte:lat+0.1},fromLng:{gte:lng-0.15,lte:lng+0.15}}];
-            if (online.city?.name) origins.push({fromLat:null,fromCity:{contains:online.city.name,mode:'insensitive'}});
-            filters.push({requestType:{in:localTypes},OR:origins});
+        const driverLat = online?.lastLat ?? online?.city?.lat;
+        const driverLng = online?.lastLng ?? online?.city?.lng;
+        if (localTypes.length && online?.isOnline && driverLat != null && driverLng != null) {
+            filters.push({
+                requestType: { in: localTypes },
+                fromLat: {
+                    gte: driverLat - DRIVER_ORDER_FEED_LATITUDE_RANGE,
+                    lte: driverLat + DRIVER_ORDER_FEED_LATITUDE_RANGE,
+                },
+                fromLng: { not: null },
+            });
         }
         if (!filters.length) return [];
         const paymentDetails = await this.prisma.driverPaymentDetails.findUnique({ where: { driverId: profile.id } });
@@ -668,13 +682,14 @@ export class DriverService {
         });
         const visible=[];
         for(const {offers,...request} of requests) {
+            const distanceKm = driverLat != null && driverLng != null && request.fromLat != null && request.fromLng != null
+                ? this.haversine(driverLat, driverLng, request.fromLat, request.fromLng)
+                : null;
+            if (localTypes.includes(request.requestType) &&
+                (distanceKm == null || distanceKm > DRIVER_ORDER_FEED_RADIUS_KM)) continue;
             const invited = offers.some(offer => offer.status === 'INVITED');
             const window = invited ? null : await this.prisma.$transaction(tx => ensureRouteTopWindow(tx, request));
             if (invited || canSeePriorityRequest(window, profile.id)) {
-                const { lastLat, lastLng } = profile.online ?? {};
-                const distanceKm = lastLat != null && lastLng != null && request.fromLat != null && request.fromLng != null
-                    ? this.haversine(lastLat, lastLng, request.fromLat, request.fromLng)
-                    : null;
                 visible.push({...request, ...(request.requestType === 'INTERCITY' ? { comment: null, recipientContact: null } : {}), ...(distanceKm == null ? {} : {distanceKm}), invited, myOffer:offers.find(offer => offer.status === 'PENDING') ?? null,
                     priorityAccessUntil:window?.activeDriverIds?.includes(profile.id) && window.expiresAt>new Date()?window.expiresAt:null});
             }
@@ -923,7 +938,7 @@ export class DriverService {
         const updatedStats = await this.prisma.$transaction(async (tx) => {
             let activityKey = driverOfferActivityKey(order, profile.id);
             await tx.$executeRaw`SELECT pg_advisory_xact_lock(741302091)`;
-            if (order.requestType === 'CITY_AUCTION') {
+            if (order.priceSource === 'DRIVER_OFFER') {
                 const invitation = await tx.orderAuctionInvitation.findUnique({where: {orderId_driverId: {orderId, driverId: profile.id}}});
                 if (!invitation || invitation.status !== 'PENDING' || invitation.expiresAt <= new Date()) throw new BadRequestException('Время ответа истекло');
                 const declined = await tx.orderAuctionInvitation.updateMany({where: {id: invitation.id, status: 'PENDING', expiresAt: {gt: new Date()}}, data: {status: 'DECLINED'}});

@@ -1622,15 +1622,12 @@ class _DriverHomePageState extends State<DriverHomePage>
                                                   .add(orderId);
                                               if (mounted) {
                                                 setState(() {
-                                                  _nearby.removeWhere(
-                                                    (o) =>
-                                                        (o['id'] ?? '')
-                                                            .toString() ==
-                                                        orderId,
-                                                  );
-                                                  _message = 'Заявка скрыта.';
+                                                  _message =
+                                                      'Уведомление закрыто.';
                                                 });
                                               }
+                                              unawaited(
+                                                  _loadIntercityMainState());
                                             } else {
                                               await _rejectNearby(orderId);
                                             }
@@ -2090,7 +2087,10 @@ class _DriverHomePageState extends State<DriverHomePage>
             : 'Вы отказались от предложения. Активность: ${activity ?? '-'}';
       });
       _stopOfferAlarmIfMatches(id);
-      await _loadDriverProfileState();
+      await Future.wait([
+        _loadDriverProfileState(),
+        if (_isOnline && blockedUntil == null) _refreshCityFeed(),
+      ]);
     } catch (e) {
       if (!mounted) return;
       setState(() => _message = errorMessageRu(e));
@@ -2896,7 +2896,23 @@ class _DriverHomePageState extends State<DriverHomePage>
   String _navInstructionRu(Map<String, dynamic> step) => navigationAction(
       step, LocalizationService.currentLanguage == AppLanguage.kazakh);
 
+  bool get _canSpeakNavigation {
+    if (!_activeOrderIsIntercity) return true;
+    if (_showHomeWithActiveTrip ||
+        !const ['DRIVER_EN_ROUTE', 'IN_PROGRESS']
+            .contains(_activeOrder?['status'])) {
+      return false;
+    }
+    final orderId = '${_activeOrder?['id']}';
+    final openedPassenger = Uri.tryParse(currentRouteText(context))
+        ?.queryParameters['intercityRequestId'];
+    return _openedIntercityTripFromFeed == orderId ||
+        openedPassenger == orderId ||
+        _routeStage('active');
+  }
+
   void _announceManeuver(Map<String, dynamic> step, double km) {
+    if (!mounted || !_canSpeakNavigation) return;
     final maneuver =
         step['maneuver'] is Map ? step['maneuver'] as Map : const {};
     if (maneuver['type'] == 'depart' ||
@@ -2930,6 +2946,7 @@ class _DriverHomePageState extends State<DriverHomePage>
         '${_activeOrder?['id']}:${_activeOrder?['status'] == 'IN_PROGRESS' ? 'trip' : 'pickup'}:${maneuver['location']}:${maneuver['type']}:${maneuver['modifier']}:$kazakh';
     final previous = _spokenManeuvers[key];
     if (previous != null && previous <= threshold) return;
+    final spokenOrderId = _activeOrder?['id'];
     _spokenManeuvers[key] = threshold;
     if (_spokenManeuvers.length > 300) {
       _spokenManeuvers.remove(_spokenManeuvers.keys.first);
@@ -2940,6 +2957,11 @@ class _DriverHomePageState extends State<DriverHomePage>
         await _navigationSpeech.setSpeechRate(0.9);
         await _navigationSpeech.setPitch(1.05);
         await _navigationSpeech.setVolume(1);
+        if (!mounted ||
+            _activeOrder?['id'] != spokenOrderId ||
+            !_canSpeakNavigation) {
+          return;
+        }
         await _navigationSpeech
             .speak(navigationSpeech(step, threshold, kazakh));
       } catch (_) {
