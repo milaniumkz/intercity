@@ -26,7 +26,7 @@ import { CreateDriverProfileDto, UpdateLocationDto, SetOnlineDto, DriverDocsUplo
 import { v4 as uuidv4 } from 'uuid';
 import { GeoService } from '../geo/geo.service';
 import { RealtimeService } from '../realtime/realtime.service';
-import { clientUserSelect } from '../common/public-user-select';
+import { clientUserSelect, orderPreviewUserSelect } from '../common/public-user-select';
 import { PushService } from '../notifications/push.service';
 import { TaxService } from '../tax/tax.service';
 import { lockIncomeAccounting } from '../tax/tax-ledger';
@@ -607,7 +607,7 @@ export class DriverService {
         const orders = orderModeFilters.length === 0 ? [] : await this.prisma.order.findMany({
             where: { ...cityWhere, paymentMethod: { notIn: unavailableDirectPaymentMethods(paymentDetails) } },
             include: {
-                passenger: { select: clientUserSelect },
+                passenger: { select: orderPreviewUserSelect },
                 auctionInvitations: {where: {driverId: profile.id, status: 'PENDING'}},
             },
         });
@@ -630,6 +630,7 @@ export class DriverService {
             const rankScore = (ratingAvg * 10) + activityScore - (distanceKm * 5);
             return {
                 ...order,
+                deliveryRecipientContact: null,
                 hasUnconfirmedLocation: !hasCoords || (order as any).hasUnconfirmedLocation === true,
                 distanceKm,
                 rankScore,

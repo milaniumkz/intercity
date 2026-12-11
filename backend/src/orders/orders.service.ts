@@ -26,7 +26,7 @@ import { GeoService } from '../geo/geo.service';
 import { AutoDispatchService } from './auto-dispatch.service';
 import { CreateOrderDto, PreviewOrderDto } from './dto/orders.dto';
 import { RealtimeService } from '../realtime/realtime.service';
-import { clientUserSelect } from '../common/public-user-select';
+import { clientUserSelect, orderPreviewUserSelect } from '../common/public-user-select';
 import { PushService } from '../notifications/push.service';
 
 @Injectable()
@@ -271,7 +271,6 @@ export class OrdersService {
                     deliveryWeightKg: dto.itemWeightKg ?? null,
                     deliveryItemDescription: dto.itemDescription?.trim() || null,
                     deliveryDimensions: dto.itemDimensions?.trim() || null,
-                    deliveryRecipientContact: dto.recipientContact?.trim() || null,
                 passengerId: order.passengerId,
             },
         });
@@ -378,7 +377,7 @@ export class OrdersService {
                     include: {
                         driver: {
                             include: {
-                                user: { select: clientUserSelect },
+                                user: { select: orderPreviewUserSelect },
                                 rating: true,
                             },
                         },
@@ -437,7 +436,7 @@ export class OrdersService {
                     include: {
                         driver: {
                             include: {
-                                user: { select: clientUserSelect },
+                                user: { select: orderPreviewUserSelect },
                                 rating: true,
                             },
                         },
@@ -462,6 +461,18 @@ export class OrdersService {
             ? directPaymentFor(order.paymentMethod, await this.prisma.driverPaymentDetails.findUnique({
                 where: { driverId: order.driverId }, select: directPaymentSelect,
             })) : null;
+        if (!isAdmin && !isPassengerOwner && !isAssignedDriver) {
+            const { id, publicId, name, role } = order.passenger;
+            return {
+                ...order,
+                passenger: { id, publicId, name, role },
+                driver: null,
+                offers: order.offers.filter(offer => offer.driver.userId === actor?.userId),
+                deliveryRecipientContact: null,
+                directPayment: null,
+                cardPayment: null,
+            };
+        }
         return { ...order, directPayment: details, cardPayment: this.cardPayments ? await this.cardPayments.state('CITY',order.id) : null };
     }
 
@@ -469,7 +480,7 @@ export class OrdersService {
         const order = await this.requireOrderParticipant(orderId, actor);
         const messages = await (this.prisma as any).orderChatMessage.findMany({
             where: { orderId },
-            orderBy: { createdAt: 'asc' },
+            orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
             take: 200,
             include: {
                 sender: {
@@ -481,7 +492,7 @@ export class OrdersService {
                 },
             },
         });
-        return messages.map((message: any) => this.chatMessageForViewer(message, order, actor.userId));
+        return messages.reverse().map((message: any) => this.chatMessageForViewer(message, order, actor.userId));
     }
 
     async sendOrderChatMessage(
@@ -553,7 +564,7 @@ export class OrdersService {
     ) {
         const profile = await this.prisma.driverProfile.findUnique({
             where: { userId: driverUserId },
-            include: { user: { select: clientUserSelect }, rating: true },
+            include: { rating: true },
         });
         if (!profile) throw new NotFoundException('Профиль водителя не найден');
         if (!Number.isFinite(input.price) || input.price < 1 || input.price > 10000000) {
@@ -622,7 +633,7 @@ export class OrdersService {
                 include: {
                     driver: {
                         include: {
-                            user: { select: clientUserSelect },
+                            user: { select: orderPreviewUserSelect },
                             rating: true,
                         },
                     },
@@ -759,7 +770,7 @@ export class OrdersService {
                         include: {
                             driver: {
                                 include: {
-                                    user: { select: clientUserSelect },
+                                    user: { select: orderPreviewUserSelect },
                                     rating: true,
                                 },
                             },
@@ -857,6 +868,7 @@ export class OrdersService {
 
     private isChatWritableStatus(status: string): boolean {
         return new Set([
+            'DRIVER_QUEUED',
             'DRIVER_ASSIGNED',
             'DRIVER_EN_ROUTE',
             'DRIVER_ARRIVED',

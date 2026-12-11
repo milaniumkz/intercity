@@ -43,8 +43,7 @@ class _StartupScreenState extends State<StartupScreen> {
 
       final res = await _api.get('/me');
       startupTraceMark('bootstrap.me.ok');
-      await PushNotificationsService.instance.syncTokenIfAuthorized();
-      startupTraceMark('bootstrap.push.synced');
+      unawaited(PushNotificationsService.instance.syncTokenIfAuthorized());
       final user =
           res.data is Map ? Map<String, dynamic>.from(res.data as Map) : null;
       final role = (user?['role'] ?? '').toString();

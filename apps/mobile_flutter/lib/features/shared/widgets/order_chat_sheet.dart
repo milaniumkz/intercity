@@ -80,7 +80,7 @@ class _OrderChatSheetState extends State<OrderChatSheet> {
       : '/orders/${widget.orderId}/chat';
 
   bool get _canWrite => {
-        if (widget.intercity) 'ACCEPTED',
+        if (widget.intercity) 'ACCEPTED' else 'DRIVER_QUEUED',
         'DRIVER_ASSIGNED',
         'DRIVER_EN_ROUTE',
         'DRIVER_ARRIVED',

@@ -591,12 +591,13 @@ void main() {
     );
   });
 
-  testWidgets('driver chosen trip call action is connected', (tester) async {
+  testWidgets('driver cannot call a passenger before accepting an order',
+      (tester) async {
     await tapTextAndExpect(
       tester,
       startRoute: '/driver/home/chosen',
       tapText: 'Позвонить',
-      expectedText: 'Звонок пассажиру',
+      expectedText: 'Звонок пассажиру доступен после принятия заказа.',
     );
   });
 

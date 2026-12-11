@@ -1,3 +1,10 @@
+export const orderPreviewUserSelect = {
+    id: true,
+    publicId: true,
+    name: true,
+    role: true,
+} as const;
+
 export const clientUserSelect = {
     id: true,
     publicId: true,
