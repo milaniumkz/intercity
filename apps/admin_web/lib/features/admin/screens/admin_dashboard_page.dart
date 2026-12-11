@@ -1393,6 +1393,7 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
       title: 'Настройки',
       subtitle: 'Параметры приложения и правила работы сервиса.',
       child: ListView(
+        key: const ValueKey('admin-settings-list'),
         children: [
           _StatusBanner(message: _message),
           const SizedBox(height: 16),

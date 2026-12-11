@@ -176,10 +176,26 @@ void main() {
 
     await tester.tap(find.text('Настройки').last);
     await tester.pumpAndSettle();
-    await tester.enterText(
-        find.widgetWithText(TextField, 'Ключ настройки'), 'featureFlag');
+    final minimum =
+        find.widgetWithText(TextField, 'Минимальная цена пассажира');
+    expect(tester.widget<TextField>(minimum).controller!.text, '500');
+    await tester.enterText(minimum, '650');
+    await tester.tap(_buttonFinder('Сохранить минимум'));
+    await tester.pumpAndSettle();
+    expect(
+        api.lastSavedSetting, {'key': 'passengerMinPriceKzt', 'value': '650'});
+
+    final settingKey = find.widgetWithText(TextField, 'Ключ настройки');
+    final saveSetting = _buttonFinder('Сохранить настройку');
+    final settingsList = find.byKey(const ValueKey('admin-settings-list'));
+    await tester.scrollUntilVisible(settingKey, 420,
+        scrollable: find
+            .descendant(of: settingsList, matching: find.byType(Scrollable))
+            .first);
+    await tester.enterText(settingKey, 'featureFlag');
     await tester.enterText(find.widgetWithText(TextField, 'Значение'), 'on');
-    await tester.tap(_buttonFinder('Сохранить настройку'));
+    await tester.ensureVisible(saveSetting);
+    await tester.tap(saveSetting);
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('Пополнения').last);
@@ -252,6 +268,7 @@ void main() {
 class _FakeAdminApi implements AdminApi {
   final List<String> calls = [];
   Object? lastPatchData;
+  Object? lastSavedSetting;
   Map<String, dynamic> _person(bool driver) => {
         'id': driver ? 'user-driver' : 'user-1',
         'name': driver ? 'Олег' : 'Пассажир',
@@ -488,6 +505,7 @@ class _FakeAdminApi implements AdminApi {
   @override
   Future<Response<dynamic>> post(String path, {data}) async {
     calls.add('POST $path');
+    if (path == '/admin/settings') lastSavedSetting = data;
     return _response(path, {'ok': true});
   }
 
