@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:dio/dio.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:intercity_shared/intercity_shared.dart';
@@ -57,12 +59,26 @@ class TechnicalApi {
   Future<dynamic> post(String path, Map<String, dynamic> data) async =>
       (await _dio.post<dynamic>(path, data: data, options: _options)).data;
 
+  Future<Uint8List> getImage(String path) async {
+    final response = await _dio.get<List<int>>(path,
+        options: _options.copyWith(responseType: ResponseType.bytes));
+    return Uint8List.fromList(response.data!);
+  }
+
+  Uri mediaUri(String path) => Uri.parse('${_dio.options.baseUrl}$path');
+
+  Map<String, String> get mediaHeaders => {
+        if (_session != null) 'Cookie': _session!,
+        'X-Tech-Request': '1',
+      };
+
   Future<void> clear() async {
     _session = null;
     await _storage.delete(key: _sessionKey);
   }
 
   static String message(Object error) {
+    if (error is FormatException) return error.message;
     if (error is DioException) {
       final data = error.response?.data;
       if (data is Map && data['message'] is String) {

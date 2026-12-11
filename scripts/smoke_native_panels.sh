@@ -2,7 +2,13 @@
 set -euo pipefail
 apks="${1:?APK directory required}"
 
-for panel in admin technical; do
+case "${2:-both}" in
+  both) panels=(admin technical) ;;
+  admin|technical) panels=("$2") ;;
+  *) echo 'Unknown panel' >&2; exit 1 ;;
+esac
+
+for panel in "${panels[@]}"; do
   apk="$apks/intercity-$panel.apk"
   package="kz.intercity.panel.$panel"
   expected='Используйте учётную запись администратора'

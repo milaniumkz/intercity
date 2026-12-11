@@ -1,6 +1,12 @@
+import 'dart:convert';
+import 'dart:math';
+
 import 'package:flutter/material.dart';
+import 'package:video_player/video_player.dart';
 
 import 'technical_api.dart';
+
+part 'technical_actions.dart';
 
 class TechnicalHome extends StatelessWidget {
   const TechnicalHome({
@@ -27,13 +33,13 @@ class TechnicalHome extends StatelessWidget {
         ('Проблемы', '/issues', Icons.warning_amber_outlined),
         ('Уведомления', '/notifications', Icons.notifications_outlined),
         ('Действия пользователей', '/activity', Icons.history),
+        ('Файлы', '/files', Icons.folder_outlined),
         ('События', '/events', Icons.receipt_long_outlined),
       ],
       if (permissions.contains('personal')) ...[
         ('Пользователи', '/users', Icons.people_outline),
         ('Видеопроверки', '/identity-attempts', Icons.verified_user_outlined),
         ('Данные', '/data', Icons.dataset_outlined),
-        ('Файлы', '/files', Icons.folder_outlined),
       ],
       if (permissions.contains('settings'))
         ('Настройки', '/settings', Icons.settings_outlined),
@@ -66,7 +72,9 @@ class TechnicalHome extends StatelessWidget {
               title: Text(title),
               leading: Icon(icon),
               trailing: const Icon(Icons.chevron_right),
-              onTap: () => openTechnicalSection(context, api, title, path),
+              onTap: () => openTechnicalSection(
+                  context, api, title, path, permissions,
+                  onSessionEnded: onSignOut),
             ),
         ],
       ),
@@ -74,15 +82,18 @@ class TechnicalHome extends StatelessWidget {
   }
 }
 
-void openTechnicalSection(
-    BuildContext context, TechnicalApi api, String title, String path) {
+Future<void> openTechnicalSection(BuildContext context, TechnicalApi api,
+    String title, String path, Set<String> permissions,
+    {VoidCallback? onSessionEnded}) {
   final uri = Uri.parse(path);
-  Navigator.of(context).push(MaterialPageRoute<void>(
+  return Navigator.of(context).push(MaterialPageRoute<void>(
       builder: (_) => _SectionPage(
             api: api,
             title: title,
             path: uri.path,
             filters: uri.queryParameters,
+            permissions: permissions,
+            onSessionEnded: onSessionEnded,
           )));
 }
 
@@ -92,12 +103,16 @@ class _SectionPage extends StatefulWidget {
     required this.title,
     required this.path,
     required this.filters,
+    required this.permissions,
+    this.onSessionEnded,
   });
 
   final TechnicalApi api;
   final String title;
   final String path;
   final Map<String, String> filters;
+  final VoidCallback? onSessionEnded;
+  final Set<String> permissions;
 
   @override
   State<_SectionPage> createState() => _SectionPageState();
@@ -107,10 +122,19 @@ class _SectionPageState extends State<_SectionPage> {
   final _search = TextEditingController();
   late Future<dynamic> _pending;
   int _page = 1;
+  String? _filter;
   static const _pageSize = 30;
 
   bool get _canSearch =>
-      const {'/issues', '/users', '/events', '/activity'}.contains(widget.path);
+      const {
+        '/issues',
+        '/users',
+        '/events',
+        '/activity',
+        '/identity-attempts',
+        '/files'
+      }.contains(widget.path) ||
+      RegExp(r'^/data/[^/]+$').hasMatch(widget.path);
 
   @override
   void initState() {
@@ -125,7 +149,10 @@ class _SectionPageState extends State<_SectionPage> {
   }
 
   Future<dynamic> _load() => widget.api.get(widget.path, query: {
+        if (widget.path == '/identity-attempts') 'status': 'ALL',
         ...widget.filters,
+        if (_filter != null)
+          (widget.path == '/activity' ? 'period' : 'status'): _filter,
         if (_search.text.trim().isNotEmpty) 'search': _search.text.trim(),
         'limit': _pageSize,
         'take': _pageSize,
@@ -140,7 +167,9 @@ class _SectionPageState extends State<_SectionPage> {
 
   Future<void> _reload() async {
     final pending = _load();
-    setState(() => _pending = pending);
+    setState(() {
+      _pending = pending;
+    });
     try {
       await pending;
     } catch (_) {
@@ -153,6 +182,9 @@ class _SectionPageState extends State<_SectionPage> {
     final route = row['technicalRoute'];
     final issue = row['issueId'];
     final model = row['name'];
+    if (widget.path == '/activity' && id is String) {
+      return '/events/${Uri.encodeComponent(id)}';
+    }
     if (widget.path == '/attention' && route is String) {
       final uri = Uri.tryParse('/$route');
       const supported = {
@@ -214,7 +246,9 @@ class _SectionPageState extends State<_SectionPage> {
   Iterable<Widget> _rows(List<dynamic> rows) sync* {
     if (rows.isEmpty) yield const Center(child: Text('Записей пока нет'));
     for (final row in rows.whereType<Map>()) {
-      final title = _title(row);
+      final title = widget.path == '/data'
+          ? row['title']?.toString() ?? _title(row)
+          : _title(row);
       final path = _rowPath(row);
       final subtitle = [
         row['body'],
@@ -230,12 +264,21 @@ class _SectionPageState extends State<_SectionPage> {
           subtitle: subtitle.isEmpty ? null : Text(subtitle),
           onTap: () {
             if (path != null) {
-              openTechnicalSection(context, widget.api, title, path);
+              openTechnicalSection(
+                      context, widget.api, title, path, widget.permissions,
+                      onSessionEnded: widget.onSessionEnded)
+                  .then((_) {
+                if (mounted) _reload();
+              });
             } else {
               Navigator.of(context).push(MaterialPageRoute<void>(
                   builder: (_) => Scaffold(
                         appBar: AppBar(title: Text(title)),
-                        body: ListView(children: _fields(row).toList()),
+                        body: ListView(children: [
+                          if (widget.path == '/identity-attempts')
+                            ..._identityActions(row),
+                          ..._fields(row),
+                        ]),
                       )));
             }
           },
@@ -262,6 +305,43 @@ class _SectionPageState extends State<_SectionPage> {
     if (saved == true && mounted) await _reload();
   }
 
+  Widget _periodOrStatus() {
+    final activity = widget.path == '/activity';
+    final options = activity
+        ? const {
+            '24h': 'За сутки',
+            'week': 'За 7 дней',
+            'month': 'За 30 дней',
+            'all': 'За всё время'
+          }
+        : const {
+            'ALL': 'Все попытки',
+            'FAILURES': 'Неудачные попытки',
+            'REVIEW': 'Ручная проверка',
+            'VERIFIED': 'Пройденные',
+            'FAILED': 'Ошибки',
+            'REJECTED': 'Не пройдены',
+            'EXPIRED': 'Срок истёк',
+            'CONSUMED': 'Использованы'
+          };
+    final current = _filter ?? widget.filters[activity ? 'period' : 'status'];
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: DropdownButton<String>(
+        isExpanded: true,
+        value: options.containsKey(current) ? current : options.keys.first,
+        items: options.entries
+            .map((entry) =>
+                DropdownMenuItem(value: entry.key, child: Text(entry.value)))
+            .toList(),
+        onChanged: (value) {
+          _filter = value;
+          _goToPage(1);
+        },
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(
@@ -275,6 +355,9 @@ class _SectionPageState extends State<_SectionPage> {
         ),
         body: Column(
           children: [
+            if (widget.path == '/identity-attempts' ||
+                widget.path == '/activity')
+              _periodOrStatus(),
             if (_canSearch)
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -325,6 +408,7 @@ class _SectionPageState extends State<_SectionPage> {
                       children: [
                         if (data is Map &&
                             data['issue'] is Map &&
+                            widget.permissions.contains('events') &&
                             widget.path.startsWith('/issues/'))
                           OutlinedButton.icon(
                             onPressed: () => _editIssue(data['issue'] as Map),
@@ -332,6 +416,7 @@ class _SectionPageState extends State<_SectionPage> {
                             label: const Text('Изменить состояние'),
                           ),
                         if (rows != null) ..._rows(rows),
+                        if (data is Map) ..._managementActions(data),
                         if (rows == null && data is Map) ..._fields(data),
                         if (paged)
                           Row(
