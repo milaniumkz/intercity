@@ -108,8 +108,6 @@ export class AdminController {
             const value=String(Date.now());
             await tx.appSettings.upsert({where:{key:rateKey},create:{key:rateKey,value},update:{value}});
         });
-        const recipient = await channelRequest('/api/contacts/check-exists?session=default&phone='+digits);
-        if (recipient.numberExists === false) throw new BadRequestException('Этот номер не зарегистрирован в WhatsApp. Введите номер телефона с WhatsApp.');
         await sendRecoveryCode(this.db,digits,String(randomInt(100000,1000000)),randomUUID(),true);
         return {sent:true};
     }
