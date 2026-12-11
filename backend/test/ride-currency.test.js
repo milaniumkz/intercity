@@ -1,3 +1,4 @@
+const { debitOrderCommission } = require('../dist/src/common/order-commission');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { GeoService } = require('../dist/src/geo/geo.service');
@@ -180,7 +181,7 @@ test('local database stores city rates and immutable order/request currencies', 
         const { WalletService } = require('../dist/src/wallet/wallet.service');
         const wallets = new WalletService(prisma);
         const original = await prisma.wallet.create({ data: { userId: user.id, money: 7000, bonus: 8000, moneyRub: 2000, bonusRub: 3000 } });
-        const recipient = await prisma.user.create({ data: { phone: '+7999' + Date.now().toString().slice(-7), password: 'test-only', name: 'Wallet recipient', refCode: ('r' + suffix).toUpperCase(), refLink: 'test://r' + suffix, wallet: { create: {} } } });
+        const recipient = await prisma.user.create({ data: { phone: '+7999' + Date.now().toString().slice(-7), password: 'test-only', name: 'Wallet recipient', refCode: ('r' + suffix).toUpperCase(), refLink: 'test://r' + suffix, wallet: { create: { moneyRub: 300 } } } });
         const rub = await wallets.getWallet(user.id, 'RUB');
         assert.equal(rub.money, 2000);
         assert.equal(rub.bonus, 3000);
@@ -208,7 +209,8 @@ test('local database stores city rates and immutable order/request currencies', 
         const offer = await prisma.orderOffer.create({ data: { orderId: auction.id, driverId: auctionDriver.id, price: 200 } });
         await orders.acceptOrderOffer(offer.id, user.id);
         assert.equal((await wallets.getWallet(user.id, 'RUB')).bonus, 2700);
-        await assert.rejects(orders.acceptOrderOffer(offer.id, user.id));
+        await orders.acceptOrderOffer(offer.id, user.id);
+        assert.equal((await wallets.getWallet(recipient.id, 'RUB')).money, 280);
         await orders.cancelOrder(auction.id, user.id);
         assert.equal((await wallets.getWallet(user.id, 'RUB')).bonus, 2900);
         const createCity = () => orders.createOrder(user.id, dto);
@@ -234,9 +236,9 @@ test('local database stores city rates and immutable order/request currencies', 
         assert.equal((await wallets.getWallet(user.id, 'RUB')).money, 1400);
         await admin.rejectPayout(payout.id);
         assert.equal((await wallets.getWallet(user.id, 'RUB')).money, 2400);
-        await orders.applyDriverOrderCommissionDebit({ id: order.id, price: 500, currency: 'RUB', commissionAmount: 50, driver: { userId: user.id } });
+        await prisma.$transaction(tx => debitOrderCommission(tx, { id: order.id, price: 500, currency: 'RUB', commissionAmount: 50 }, user.id, true));
         assert.equal((await wallets.getWallet(user.id, 'RUB')).money, 2350);
-        await orders.applyDriverOrderCommissionDebit({ id: order.id, price: 500, currency: 'RUB', commissionAmount: 50, driver: { userId: user.id } });
+        await prisma.$transaction(tx => debitOrderCommission(tx, { id: order.id, price: 500, currency: 'RUB', commissionAmount: 50 }, user.id, true));
         assert.equal((await wallets.getWallet(user.id, 'RUB')).money, 2350);
         await prisma.user.update({ where: { id: user.id }, data: { referredBy: recipient.refCode } });
         await orders.applyReferralCommissionBonuses({ id: order.id, currency: 'RUB', price: 500, commissionAmount: 50, passengerId: user.id });
