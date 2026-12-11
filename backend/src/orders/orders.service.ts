@@ -1,3 +1,4 @@
+import { requireNoOtherDriverOffer } from '../common/pending-driver-offer';
 import { readPassengerMinPrice, requirePassengerMinPrice } from '../common/passenger-min-price';
 import { directPaymentFor, directPaymentMethods, directPaymentSelect, requireDriverDirectPayment } from '../common/direct-ride-payment';
 import { CITY_AUCTION_PRICE_MS } from './city-auction-timing';
@@ -577,16 +578,23 @@ export class OrdersService {
             throw new BadRequestException('Аукционная заявка недоступна');
         }
 
-        const offer = await this.prisma.$transaction(async (tx) => {
+        const comment = input.comment?.trim() || null;
+        const result = await this.prisma.$transaction(async (tx) => {
             await tx.$executeRaw`SELECT pg_advisory_xact_lock(741302091)`;
             const now = new Date();
             const online = await tx.driverOnline.findUnique({where: {driverId: profile.id}});
             if (!online?.isOnline || !['ACTIVE','APPROVED'].includes(profile.status)) throw new BadRequestException('Выйдите на линию для отправки предложения');
-            const waiting = await tx.orderOffer.findFirst({where: {driverId: profile.id, status: 'PENDING', expiresAt: {gt: now}, order: {status: 'SEARCHING_DRIVER'}}});
-            if (waiting) throw new BadRequestException('Дождитесь ответа на предыдущее предложение');
             const current = await tx.order.findUnique({where: {id: orderId}});
             if (current?.status !== 'SEARCHING_DRIVER' || current.driverId) throw new BadRequestException('Заказ уже недоступен');
             if (current.noBargain && offerPrice !== current.price) throw new BadRequestException('Без торга: укажите цену пассажира');
+            const previousOffer = await tx.orderOffer.findUnique({
+                where: { orderId_driverId: { orderId, driverId: profile.id } },
+            });
+            if (previousOffer?.status === 'PENDING' && previousOffer.expiresAt > now &&
+                previousOffer.price === offerPrice && previousOffer.comment === comment) {
+                return { offer: previousOffer, changed: false };
+            }
+            await requireNoOtherDriverOffer(tx, profile);
             const invitation = await tx.orderAuctionInvitation.findUnique({
                 where: { orderId_driverId: { orderId, driverId: profile.id } },
             });
@@ -602,7 +610,7 @@ export class OrdersService {
                 update: { status: 'PRICE_SENT' },
                 create: { orderId, driverId: profile.id, status: 'PRICE_SENT', expiresAt: now },
             });
-            return tx.orderOffer.upsert({
+            const offer = await tx.orderOffer.upsert({
                 where: {
                     orderId_driverId: {
                         orderId,
@@ -611,7 +619,7 @@ export class OrdersService {
                 },
                 update: {
                     price: offerPrice,
-                    comment: input.comment?.trim() || null,
+                    comment,
                     status: 'PENDING',
                     expiresAt: new Date(now.getTime() + CITY_AUCTION_PRICE_MS),
                 },
@@ -619,7 +627,7 @@ export class OrdersService {
                     orderId,
                     driverId: profile.id,
                     price: offerPrice,
-                    comment: input.comment?.trim() || null,
+                    comment,
                     status: 'PENDING',
                     expiresAt: new Date(now.getTime() + CITY_AUCTION_PRICE_MS),
                 },
@@ -632,8 +640,11 @@ export class OrdersService {
                     },
                 },
             });
+            return { offer, changed: true };
         });
 
+        const { offer, changed } = result;
+        if (!changed) return offer;
         this.realtimeService.publish({
             type: 'order.offer.created',
             entity: 'order',
@@ -649,7 +660,7 @@ export class OrdersService {
         return offer;
     }
 
-    async acceptOrderOffer(offerId: string, passengerUserId: string) {
+    async acceptOrderOffer(offerId: string, passengerUserId: string, expectedPrice?: number) {
         const requestedAt = new Date();
         const offer = await (this.prisma as any).orderOffer.findUnique({
             where: { id: offerId },
@@ -657,6 +668,10 @@ export class OrdersService {
         });
         if (!offer || offer.order.passengerId !== passengerUserId) {
             throw new NotFoundException('Предложение не найдено');
+        }
+        if (offer.status === 'ACCEPTED' && offer.order.selectedOfferId === offerId) return offer.order;
+        if (expectedPrice !== undefined && expectedPrice !== offer.price) {
+            throw new BadRequestException('Цена предложения изменилась. Обновите заказ');
         }
         if (offer.order.status !== 'SEARCHING_DRIVER' || offer.status !== 'PENDING' || offer.expiresAt <= requestedAt) {
             throw new BadRequestException('Предложение уже недоступно');
@@ -669,9 +684,14 @@ export class OrdersService {
         );
         const commissionAmount = offer.price > 0 ? (offer.price * commissionPercent) / 100 : 0;
 
-        const updated = await this.prisma.$transaction(async (tx) => {
+        const result = await this.prisma.$transaction(async (tx) => {
             await tx.$executeRaw`SELECT pg_advisory_xact_lock(741302091)`;
             const now = new Date();
+            const alreadyAccepted = await tx.order.findFirst({
+                where: { id: offer.orderId, selectedOfferId: offerId, driverId: offer.driverId },
+            });
+            if (alreadyAccepted) return { order: alreadyAccepted, changed: false };
+
             const acceptedOffer = await tx.orderOffer.updateMany({
                 where: {
                     id: offerId,
@@ -713,7 +733,7 @@ export class OrdersService {
             await tx.orderAuctionInvitation.updateMany({where: {orderId: offer.orderId, status: 'PENDING'}, data: {status: 'CANCELLED'}});
             await applyDriverActivity(tx, offer.driverId, `accept:city:${offer.orderId}:${offer.driverId}`, DRIVER_ACTIVITY_RULES.acceptReward);
             if (this.cardPayments?.prepareAcceptedTrip) await this.cardPayments.prepareAcceptedTrip(tx, 'CITY', { ...offer.order, price: offer.price }, offer.driver.userId);
-            return tx.order.update({
+            const order = await tx.order.update({
                 where: { id: offer.orderId },
                 data: {
                     driverId: offer.driverId,
@@ -746,8 +766,11 @@ export class OrdersService {
                     },
                 },
             });
+            return { order, changed: true };
         });
 
+        const updated = result.order;
+        if (!result.changed) return updated;
         if (updated.currency === 'RUB' && updated.paymentMethod === 'CARD') this.cardPayments?.startAcceptedPayment?.('CITY', updated.id);
         await this.recordRideEventSafe({
             orderId: offer.orderId,
@@ -768,6 +791,27 @@ export class OrdersService {
         });
         void this.pushService.sendOrderStatusToPassenger(offer.orderId, 'DRIVER_EN_ROUTE').catch(() => false);
         return updated;
+    }
+
+    async withdrawOrderOffer(offerId: string, driverUserId: string) {
+        const changed = await this.prisma.$transaction(async tx => {
+            await lockIncomeAccounting(tx);
+            const offer = await tx.orderOffer.findUnique({ where: { id: offerId }, include: { driver: true, order: true } });
+            if (!offer || offer.driver.userId !== driverUserId) throw new NotFoundException('Предложение не найдено');
+            if (offer.status === 'CANCELLED') return null;
+            const result = await tx.orderOffer.updateMany({
+                where: { id: offerId, status: 'PENDING', order: { status: 'SEARCHING_DRIVER' } },
+                data: { status: 'CANCELLED' },
+            });
+            if (!result.count) throw new BadRequestException('Предложение уже недоступно');
+            return offer;
+        });
+        if (changed) this.realtimeService.publish({
+            type: 'order.offer.expired', entity: 'order', entityId: changed.orderId,
+            at: new Date().toISOString(),
+            payload: { orderId: changed.orderId, offerId, driverId: changed.driverId },
+        });
+        return { success: true };
     }
 
     async rejectOrderOffer(offerId: string, passengerUserId: string) {

@@ -125,6 +125,12 @@ export class IntercityController {
     return this.intercityService.getOffers(req.user.sub, id);
   }
 
+  @Post('offers/:offerId/withdraw')
+  @UseGuards(JwtAuthGuard)
+  async withdrawOffer(@Request() req, @Param('offerId') offerId: string) {
+    return this.intercityService.withdrawOffer(req.user.sub, offerId);
+  }
+
   @Post('offers/:offerId/reject')
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
@@ -136,8 +142,8 @@ export class IntercityController {
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
   @ApiOperation({ summary: "Accept offer" })
-  async acceptOffer(@Request() req, @Param("offerId") offerId: string) {
-    return this.intercityService.acceptOffer(req.user.sub, offerId);
+  async acceptOffer(@Request() req, @Param("offerId") offerId: string, @Body('expectedPrice') expectedPrice?: number) {
+    return this.intercityService.acceptOffer(req.user.sub, offerId, expectedPrice);
   }
 
   @Post("requests/:id/cancel")
