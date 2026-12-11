@@ -1892,7 +1892,7 @@ export class AdminService {
     }
 
     private resolveModel(collection: string) {
-        if (/^(Biometric|AdminWebPush)/i.test(collection)) throw new BadRequestException('Биометрические данные доступны только в закрытой очереди проверок');
+        if (/^(Biometric|AdminWebPush|PanelNativePush)/i.test(collection)) throw new BadRequestException('Биометрические данные доступны только в закрытой очереди проверок');
         const model = Prisma.dmmf.datamodel.models.find((m) => m.name === collection);
         if (!model) {
             throw new NotFoundException(`Collection not supported: ${collection}`);

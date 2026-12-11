@@ -1291,6 +1291,17 @@ model AdminWebPushSubscription {
   createdAt    DateTime @default(now())
 }
 
+model PanelNativePush {
+  id        String   @id @default(uuid())
+  audience  String
+  actorId   String
+  token     String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([audience, actorId])
+}
+
 model AdminAttention {
   id String @id @default(uuid())
   eventKey String @unique
