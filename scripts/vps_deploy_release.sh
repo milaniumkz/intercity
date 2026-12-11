@@ -177,7 +177,8 @@ python3 "$RELEASE_DIR/scripts/prepare_brouter_data.py" "$RELEASE_DIR/services/ro
 ln -s "$SHARED_DIR/brouter/segments4" "$RELEASE_DIR/routing-data"
 switch_started=1
 compose up -d --no-build identity routing backend caddy
-compose --profile whatsapp up -d whatsapp
+# Keep the WhatsApp browser and its linked session running during app releases.
+compose --profile whatsapp up -d --no-recreate whatsapp
 
 # Verify a real private car route before accepting the new release.
 docker exec -i intercity-backend node <<'JSROUTING'
