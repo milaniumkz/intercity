@@ -41,9 +41,13 @@ class CityOrderComposer extends StatelessWidget {
       this.cardPanel,
       this.auctionPriceController,
       this.onAuctionPriceChanged,
+      this.noBargain = false,
+      this.onNoBargainChanged,
       this.onBack});
   final TextEditingController? auctionPriceController;
   final ValueChanged<String>? onAuctionPriceChanged;
+  final bool noBargain;
+  final ValueChanged<bool>? onNoBargainChanged;
   final Widget map;
   final TextEditingController fromController, toController, commentController;
   final bool isFrom,
@@ -203,8 +207,9 @@ class CityOrderComposer extends StatelessWidget {
                               onChanged: onAuctionPriceChanged,
                               decoration: InputDecoration(
                                 labelText: 'Ваша цена',
-                                helperText:
-                                    'Водитель может согласиться или предложить свою',
+                                helperText: noBargain
+                                    ? 'Водитель может ответить по вашей цене'
+                                    : 'Водитель может согласиться или предложить свою',
                                 suffixText:
                                     rideCurrencySymbol({'currency': currency}),
                                 border: const OutlineInputBorder(),
@@ -213,6 +218,14 @@ class CityOrderComposer extends StatelessWidget {
                             ),
                           ],
                           const SizedBox(height: 10),
+                          if (onNoBargainChanged != null)
+                            SwitchListTile(
+                              dense: true,
+                              contentPadding: EdgeInsets.zero,
+                              title: const Text('Без торга'),
+                              value: noBargain,
+                              onChanged: busy ? null : onNoBargainChanged,
+                            ),
                           const Text('Тариф',
                               style: TextStyle(
                                   fontSize: 12, fontWeight: FontWeight.w700)),

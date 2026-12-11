@@ -428,6 +428,7 @@ model DriverPartnerFuelBonus {
 }
 
 model Order {
+  noBargain Boolean @default(false)
   id                 String         @id @default(uuid())
   passengerLeavingAt DateTime?
   passengerId        String
@@ -724,6 +725,7 @@ model TariffDelivery {
 }
 
 model IntercityRequest {
+  noBargain Boolean @default(false)
   departureOffsetMinutes Int?
   driverRating Int?
   driverRatingStatus String @default("COUNTED")
@@ -778,6 +780,7 @@ model IntercityRequest {
 }
 
 model IntercityOffer {
+  isDirect Boolean @default(false)
   id        String           @id @default(uuid())
   requestId String
   request   IntercityRequest @relation(fields: [requestId], references: [id])

@@ -51,28 +51,12 @@ class DriverBottomNav extends StatelessWidget {
                 onTap: () => _go(context, 0),
               ),
               _DriverNavItem(
-                index: 1,
-                currentIndex: currentIndex,
-                icon: Icons.alt_route_outlined,
-                selectedIcon: Icons.alt_route_rounded,
-                label: 'Заявки',
-                onTap: () => _go(context, 1),
-              ),
-              _DriverNavItem(
                 index: 2,
                 currentIndex: currentIndex,
                 icon: Icons.account_balance_wallet_outlined,
                 selectedIcon: Icons.account_balance_wallet_rounded,
                 label: 'Кошелёк',
                 onTap: () => _go(context, 2),
-              ),
-              _DriverNavItem(
-                index: 3,
-                currentIndex: currentIndex,
-                icon: Icons.verified_user_outlined,
-                selectedIcon: Icons.verified_user_rounded,
-                label: 'Проверка',
-                onTap: () => _go(context, 3),
               ),
               _DriverNavItem(
                 index: 4,
@@ -95,14 +79,8 @@ class DriverBottomNav extends StatelessWidget {
       case 0:
         context.go('/driver/home');
         break;
-      case 1:
-        context.go('/driver/trip-create');
-        break;
       case 2:
         context.go('/driver/wallet');
-        break;
-      case 3:
-        context.go('/driver/verification');
         break;
       case 4:
         context.go('/driver/profile');

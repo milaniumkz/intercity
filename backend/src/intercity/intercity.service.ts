@@ -206,6 +206,7 @@ export class IntercityService {
     userId: string,
     data: {
       requestType?: string;
+      noBargain?: boolean;
       departureOffsetMinutes?: number;
       fromCity?: string;
       toCity?: string;
@@ -298,6 +299,8 @@ export class IntercityService {
         ? Number(data.price)
         : 0;
 
+    if (data.noBargain === true && (price <= 0 || price > 10000000)) throw new BadRequestException('Укажите корректную цену без торга');
+
     // Delivery address labels may omit the city. Keep route matching on canonical cities,
     // while retaining the full pickup/drop-off labels for the trip itself.
     const deliveryRouteCities = requestType.startsWith('DELIVERY') && this.geoService.cityNameAtPoint
@@ -316,6 +319,7 @@ export class IntercityService {
       const created = await tx.intercityRequest.create({
       data: {
         passengerId: userId,
+        noBargain: data.noBargain === true,
         departureOffsetMinutes: data.departureOffsetMinutes ?? null,
         currency,
         requestType,
@@ -375,11 +379,11 @@ export class IntercityService {
   async getRequest(passengerId: string, requestId: string) {
     const request = await this.requireOwnedRequest(passengerId, requestId);
     if (request.requestType === 'INTERCITY' && request.status === 'OPEN') {
-      await this.prisma.intercityOffer.updateMany({where:{requestId,status:'PENDING',updatedAt:{lte:new Date(Date.now()-30000)}},data:{status:'EXPIRED'}});
+      await this.prisma.intercityOffer.updateMany({where:{requestId,status:'PENDING',isDirect:false,updatedAt:{lte:new Date(Date.now()-30000)}},data:{status:'EXPIRED'}});
     }
 
     const offers = await this.prisma.intercityOffer.findMany({
-      where: { requestId },
+      where: { requestId, status: { notIn: ['INVITED', 'INVITE_DECLINED'] } },
       orderBy: [{ price: "asc" }, { createdAt: "asc" }],
     });
 
@@ -417,7 +421,7 @@ export class IntercityService {
     if (!request || request.status !== "OPEN") {
       throw new NotFoundException("Request not found or not open");
     }
-    const price = notifyPassenger ? this.roundOfferPrice(Number(data.price)) : Number(data.price);
+    const price = notifyPassenger && !request.noBargain ? this.roundOfferPrice(Number(data.price)) : Number(data.price);
     const seats = Number(data.seats);
     if (!Number.isFinite(price) || price <= 0) {
       throw new BadRequestException("Offer price must be valid");
@@ -447,20 +451,136 @@ export class IntercityService {
     if ((directPaymentMethods as readonly string[]).includes(request.paymentMethod)) {
       requireDriverDirectPayment(request.paymentMethod, await this.prisma.driverPaymentDetails.findUnique({ where: { driverId: profile.id } }));
     }
-    const window = await this.prisma.$transaction(tx=>ensureRouteTopWindow(tx,request));
-    if(!profile || !canSeePriorityRequest(window,profile.id)) throw new BadRequestException('Заказ сначала предложен водителю в топе. Повторите после окончания первого доступа');
+
     const result=await this.prisma.$transaction(async tx=>{
       await lockIncomeAccounting(tx);
       await tx.$executeRaw`SELECT id FROM "IntercityRequest" WHERE id=${requestId} FOR UPDATE`;
       const fresh=await tx.intercityRequest.findUnique({where:{id:requestId}});
       if(!fresh || fresh.status!=='OPEN') throw new BadRequestException('Этот заказ уже принят другим водителем или закрыт');
       if (requestType === 'INTERCITY') await this.ensureDriverRouteHasSeats(driverId, fresh, normalizedSeats, tx);
-      const existing=await tx.intercityOffer.findFirst({where:{requestId,driverId,status:'PENDING'}});
-      const payload={price,seats:normalizedSeats,comment,status:'PENDING'};
+      const existing = await tx.intercityOffer.findFirst({
+        where: { requestId, driverId, status: { in: ['PENDING', 'INVITED', 'INVITE_DECLINED'] } },
+      });
+      if (existing?.status === 'INVITE_DECLINED') throw new BadRequestException('Вы уже отклонили это приглашение');
+      if (fresh.noBargain && price !== fresh.price) throw new BadRequestException('Без торга: укажите цену пассажира');
+      if (!existing?.isDirect) {
+        const window = await ensureRouteTopWindow(tx, fresh);
+        if (!canSeePriorityRequest(window, profile.id)) throw new BadRequestException('Заказ сначала предложен водителю в топе. Повторите после окончания первого доступа');
+      }
+      const payload = { price, seats: normalizedSeats, comment, status: 'PENDING', isDirect: existing?.isDirect ?? false };
       return existing ? tx.intercityOffer.update({where:{id:existing.id},data:payload}) : tx.intercityOffer.create({data:{requestId,driverId,...payload}});
     });
     this.realtime?.publish?.({type:'intercity.requests.changed',entity:'system',at:new Date().toISOString()});
     if(notifyPassenger) void this.push?.sendToUser?.(request.passengerId,{title:'Водитель предложил цену',body:`Новое предложение: ${result.price} ${request.currency==='RUB'?'руб.':'тг'}`,data:{type:'intercity_offer',orderId:requestId,route:`/intercity/request/${requestId}`}}).catch(()=>false);
+    return result;
+  }
+
+  private async matchingDrivers(request: { fromCity: string; toCity: string; seats: number; date: Date; departureOffsetMinutes: number | null; passengerId: string }) {
+    const routes = await this.prisma.driverIntercityRoute.findMany({
+      where: {
+        isActive: true,
+        seatsAvailable: { gte: request.seats },
+        driver: { userId: { not: request.passengerId }, status: { in: ['ACTIVE', 'APPROVED'] }, acceptIntercity: true, user: { blockedAt: null } },
+        AND: [
+          { OR: [{ fromCity: { equals: request.fromCity, mode: 'insensitive' } }, { fromCity: { startsWith: request.fromCity + ',', mode: 'insensitive' } }] },
+          { OR: [{ toCity: { equals: request.toCity, mode: 'insensitive' } }, { toCity: { startsWith: request.toCity + ',', mode: 'insensitive' } }] },
+        ],
+      },
+      include: { driver: { select: { userId: true, carModel: true, user: { select: { name: true } } } } },
+      orderBy: { departureAt: 'asc' },
+    });
+    const now = Date.now();
+    return routes.filter(route => routeMatchesRequestSchedule(route, request))
+      .sort((a, b) => {
+        const priority = Number((b.topUntil?.getTime() ?? 0) > now) - Number((a.topUntil?.getTime() ?? 0) > now);
+        return priority || b.createdAt.getTime() - a.createdAt.getTime();
+      });
+  }
+
+  async invitationDrivers(passengerId: string, requestId: string) {
+    const request = await this.requireOwnedRequest(passengerId, requestId);
+    if (request.status !== 'OPEN' || request.requestType !== 'INTERCITY') return [];
+    const routes = await this.matchingDrivers(request);
+    const responses = await this.prisma.intercityOffer.findMany({where:{requestId},select:{driverId:true,status:true}});
+    const statuses = new Map(responses.map(offer => [offer.driverId, offer.status]));
+    const drivers = new Map<string, object>();
+    for (const route of routes) {
+      const {userId, carModel, user} = route.driver;
+      if (!drivers.has(userId)) drivers.set(userId, {
+        driverId: userId, name: user.name, carModel, departureAt: route.departureAt,
+        departureOffsetMinutes: route.departureOffsetMinutes, seatsAvailable: route.seatsAvailable,
+        status: statuses.get(userId) ?? null,
+      });
+    }
+    return [...drivers.values()];
+  }
+
+  async inviteDriver(passengerId: string, requestId: string, driverId: string) {
+    const request = await this.requireOwnedRequest(passengerId, requestId);
+    if (request.status !== 'OPEN' || request.requestType !== 'INTERCITY' || request.price <= 0) {
+      throw new BadRequestException('Для приглашения нужна открытая заявка с вашей ценой');
+    }
+    if (!(await this.matchingDrivers(request)).some(route => route.driver.userId === driverId)) {
+      throw new BadRequestException('Маршрут водителя больше не подходит к заявке');
+    }
+    const created = await this.prisma.$transaction(async tx => {
+      await tx.$executeRaw`SELECT id FROM "IntercityRequest" WHERE id=${requestId} FOR UPDATE`;
+      const fresh = await tx.intercityRequest.findUniqueOrThrow({ where: { id: requestId } });
+      if (fresh.status !== 'OPEN') throw new BadRequestException('Заявка уже закрыта');
+      const previous = await tx.intercityOffer.findFirst({
+        where: { requestId, driverId, status: { in: ['INVITED', 'INVITE_DECLINED', 'PENDING', 'ACCEPTED'] } },
+      });
+      if (previous) return false;
+      await this.ensureDriverRouteHasSeats(driverId, fresh, fresh.seats, tx);
+      await tx.intercityOffer.create({
+        data: { requestId, driverId, price: fresh.price, seats: fresh.seats, isDirect: true, status: 'INVITED' },
+      });
+      return true;
+    });
+    if (created) {
+      this.realtime?.publish?.({type:'intercity.requests.changed',entity:'system',at:new Date().toISOString()});
+      void this.push?.sendToUser?.(driverId, {
+        title: 'Пассажир предложил вам заказ',
+        body: `${request.fromCity} → ${request.toCity}`,
+        data: { type: 'intercity_invitation', orderId: requestId, route: '/driver/home?feed=intercity' },
+      }).catch(() => false);
+    }
+    return {success:true};
+  }
+
+  async declineInvitation(driverId: string, requestId: string) {
+    await this.prisma.$transaction(async tx => {
+      await tx.$executeRaw`SELECT id FROM "IntercityRequest" WHERE id=${requestId} FOR UPDATE`;
+      await tx.intercityOffer.updateMany({
+        where: { requestId, driverId, status: 'INVITED', request: { status: 'OPEN' } },
+        data: { status: 'INVITE_DECLINED' },
+      });
+    });
+    this.realtime?.publish?.({type:'intercity.requests.changed',entity:'system',at:new Date().toISOString()});
+    return {success:true};
+  }
+
+  async increaseRequestPrice(passengerId: string, requestId: string) {
+    const result = await this.prisma.$transaction(async tx => {
+      await tx.$executeRaw`SELECT id FROM "IntercityRequest" WHERE id=${requestId} FOR UPDATE`;
+      const request = await tx.intercityRequest.findUnique({where:{id:requestId}});
+      if (!request || request.passengerId !== passengerId || request.status !== 'OPEN' || request.price + 100 > 10000000) {
+        throw new BadRequestException('Цена этой заявки уже не может быть изменена');
+      }
+      const updated = await tx.intercityRequest.update({where:{id:requestId},data:{price:{increment:100}}});
+      if (request.noBargain) {
+        await tx.intercityOffer.updateMany({
+          where:{requestId,status:'PENDING',isDirect:false},
+          data:{status:'EXPIRED'},
+        });
+        await tx.intercityOffer.updateMany({
+          where:{requestId,status:'PENDING',isDirect:true},
+          data:{status:'INVITED',price:updated.price},
+        });
+      }
+      return {price: updated.price};
+    });
+    this.realtime?.publish?.({type:'intercity.requests.changed',entity:'system',at:new Date().toISOString()});
     return result;
   }
 
@@ -485,7 +605,7 @@ export class IntercityService {
   async getOffers(passengerId: string, requestId: string) {
     await this.requireOwnedRequest(passengerId, requestId);
     const offers = await this.prisma.intercityOffer.findMany({
-      where: { requestId },
+      where: { requestId, status: { notIn: ['INVITED', 'INVITE_DECLINED'] } },
       include: { request: true },
     });
     return this.enrichOffers(offers);
@@ -544,8 +664,9 @@ export class IntercityService {
         throw new BadRequestException("Этот заказ уже принят другим водителем или закрыт");
       }
 
+      if(freshOffer.request.noBargain && freshOffer.price!==freshOffer.request.price) throw new BadRequestException('Цена пассажира изменилась');
       if(expectedPassengerPrice!==undefined && (freshOffer.price!==expectedPassengerPrice || freshOffer.request.price!==expectedPassengerPrice)) throw new BadRequestException('Цена изменилась. Повторите принятие актуальной цены пассажира');
-      if(freshOffer.request.requestType==='INTERCITY' && new Date(freshOffer.updatedAt).getTime()+30000<=Date.now()) throw new BadRequestException('Время предложения истекло. Выберите актуальное предложение');
+      if(freshOffer.request.requestType==='INTERCITY' && !freshOffer.isDirect && new Date(freshOffer.updatedAt).getTime()+30000<=Date.now()) throw new BadRequestException('Время предложения истекло. Выберите актуальное предложение');
       if(freshOffer.status!=='PENDING') throw new BadRequestException('Предложение уже отклонено или недоступно');
 
       const selectedProfile = await tx.driverProfile.findUnique({where:{userId:freshOffer.driverId}});
@@ -761,7 +882,17 @@ export class IntercityService {
   }
 
   private async completionCommission(tx: any, request: Record<string, any>, driverUserId: string) {
-    if (request.requestType === 'INTERCITY') return this.getIntercityAcceptedRequestFee(request, driverUserId, tx);
+    if (request.requestType === 'INTERCITY') {
+      const debit = await tx.walletTransaction.findFirst({
+        where: {
+          intercityRequestId: request.id,
+          type: 'DEBIT_INTERCITY_ACCEPTED_REQUEST',
+          wallet: { userId: driverUserId },
+        },
+        select: { amount: true },
+      });
+      return Number(debit?.amount ?? 0);
+    }
     const offer = request.selectedOfferId ? await tx.intercityOffer.findUnique({where:{id:request.selectedOfferId}}) : null;
     const price = Number(offer?.price ?? request.price);
     const setting = await tx.appSettings.findUnique({where:{key:'orderCommissionPercent'}});
@@ -776,7 +907,7 @@ export class IntercityService {
     driverUserId: string,
   ) {
     const requestId = (request["id"] ?? "").toString();
-    if (!requestId) return;
+    if (!requestId || request.requestType === 'INTERCITY') return;
     const fee = await this.completionCommission(tx, request, driverUserId);
     if (fee <= 0) return;
 
@@ -957,6 +1088,7 @@ export class IntercityService {
     db: any = this.prisma,
   ) {
     const rub = request['currency'] === 'RUB';
+    const seats = Math.max(1, Math.trunc(Number(request.seats) || 1));
     const driver = await db.user.findUnique({
       where: { id: driverUserId },
       select: { phone: true },
@@ -992,7 +1124,7 @@ export class IntercityService {
               distanceKm >= fromKm &&
               (toKm == null || distanceKm < toKm)
             ) {
-              return fee;
+              return fee * seats;
             }
           }
         }
@@ -1006,7 +1138,7 @@ export class IntercityService {
     });
     const parsed = Number.parseFloat(setting?.value || (rub ? "0" : "500"));
     if (!Number.isFinite(parsed) || parsed < 0) return 0;
-    return parsed;
+    return parsed * seats;
   }
 
   private async chargeDriverForAcceptedIntercityRequest(

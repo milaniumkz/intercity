@@ -58,6 +58,8 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
   final _activeSheetController = DraggableScrollableController();
   bool _hasFittedMap = false;
   Map<String, dynamic>? _request;
+  List<Map<String, dynamic>> _matchingDrivers = const [];
+  final Set<String> _invitingDrivers = {};
   bool _loading = true;
   bool _actionBusy = false;
   bool _ratingDialogOpen = false;
@@ -191,6 +193,9 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
           offers.length,
         );
       });
+      if (status == 'OPEN' && request['requestType'] == 'INTERCITY') {
+        unawaited(_loadMatchingDrivers());
+      }
       _openLinkedChatIfNeeded();
       _promptRatingIfNeeded();
       unawaited(_refreshPickupEta(request));
@@ -206,6 +211,102 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
       });
     }
   }
+
+  Future<void> _loadMatchingDrivers() async {
+    try {
+      final response =
+          await _api.get('/intercity/requests/${widget.requestId}/drivers');
+      if (!mounted || _request?['status'] != 'OPEN' || response.data is! List) {
+        return;
+      }
+      final drivers = (response.data as List)
+          .whereType<Map>()
+          .map(Map<String, dynamic>.from)
+          .toList();
+      setState(() => _matchingDrivers = drivers);
+    } catch (_) {
+      // Driver suggestions are independent of the current request status.
+    }
+  }
+
+  Future<void> _inviteDriver(Map<String, dynamic> driver) async {
+    final id = '${driver['driverId']}';
+    if (_invitingDrivers.contains(id)) return;
+    setState(() => _invitingDrivers.add(id));
+    try {
+      await _api.post('/intercity/requests/${widget.requestId}/invite-driver',
+          data: {'driverId': id});
+      await _loadMatchingDrivers();
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(errorMessageRu(error))));
+      }
+    } finally {
+      if (mounted) setState(() => _invitingDrivers.remove(id));
+    }
+  }
+
+  Future<void> _raiseRequestPrice() async {
+    if (_actionBusy) return;
+    setState(() => _actionBusy = true);
+    try {
+      await _api.post('/intercity/requests/${widget.requestId}/increase-price');
+      await _loadRequest();
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(errorMessageRu(error))));
+      }
+    } finally {
+      if (mounted) setState(() => _actionBusy = false);
+    }
+  }
+
+  Widget _publishedDriverRoutes() => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('Маршруты водителей на эту дату',
+              style: TextStyle(fontWeight: FontWeight.bold)),
+          if (_matchingDrivers.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 8),
+              child: Text('Подходящих опубликованных маршрутов пока нет'),
+            ),
+          for (final driver in _matchingDrivers)
+            ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              title: Text('${driver['name'] ?? 'Водитель'}'),
+              subtitle: Text([
+                if (driver['carModel'] case final String model
+                    when model.isNotEmpty)
+                  model,
+                formatRouteDeparture(
+                    DateTime.tryParse('${driver['departureAt']}'),
+                    offsetMinutes:
+                        (driver['departureOffsetMinutes'] as num?)?.toInt()),
+                '${driver['seatsAvailable']} мест',
+              ].join(' · ')),
+              onTap: driver['status'] == null &&
+                      !_invitingDrivers.contains('${driver['driverId']}')
+                  ? () => _inviteDriver(driver)
+                  : null,
+              trailing: TextButton(
+                onPressed: driver['status'] == null &&
+                        !_invitingDrivers.contains('${driver['driverId']}')
+                    ? () => _inviteDriver(driver)
+                    : null,
+                child: Text(switch (driver['status']) {
+                  'INVITED' => 'Отправлено',
+                  'INVITE_DECLINED' => 'Отклонено',
+                  'PENDING' => 'Есть ответ',
+                  _ => 'Предложить заказ',
+                }),
+              ),
+            ),
+        ],
+      );
 
   Future<void> _passengerLeaving() async {
     if (_leavingBusy || _request?['passengerLeavingAt'] != null) return;
@@ -2025,7 +2126,9 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
         ? offers
             .where((offer) =>
                 offer['status'] == 'PENDING' &&
-                (!timedOffers || _intercityOfferSeconds(offer) > 0))
+                (!timedOffers ||
+                    offer['isDirect'] == true ||
+                    _intercityOfferSeconds(offer) > 0))
             .toList()
         : <Map<String, dynamic>>[];
 
@@ -2200,6 +2303,21 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
                         ),
                       ),
                       const SizedBox(height: 10),
+                      if (normalizedStatus == 'OPEN') ...[
+                        if (requestType == 'INTERCITY')
+                          _publishedDriverRoutes(),
+                        Row(children: [
+                          Expanded(
+                              child: Text(
+                            '${request?['noBargain'] == true ? 'Без торга · ' : ''}'
+                            '${request?['price'] ?? 0} ${rideCurrencySymbol(request)}',
+                          )),
+                          TextButton(
+                            onPressed: _actionBusy ? null : _raiseRequestPrice,
+                            child: const Text('Повысить цену'),
+                          ),
+                        ]),
+                      ],
                       if (_loading)
                         ClipRRect(
                           borderRadius: BorderRadius.circular(999),
@@ -2317,7 +2435,8 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
                       offerCount: topOffers.length,
                       itemBuilder: (_, index) => _intercityOfferTile(
                           topOffers[index],
-                          timed: timedOffers))),
+                          timed: timedOffers &&
+                              topOffers[index]['isDirect'] != true))),
           ],
         ),
       ),

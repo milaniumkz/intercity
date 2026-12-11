@@ -30,6 +30,7 @@ class IntercityRequestCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final price = request['price'];
+    final noBargain = request['noBargain'] == true;
     final distance = request['tripDistanceKm'] ??
         request['distanceKm'] ??
         request['distance'];
@@ -59,15 +60,18 @@ class IntercityRequestCard extends StatelessWidget {
                         requestTypeLabel(
                             '${request['requestType'] ?? 'INTERCITY'}'),
                         style: const TextStyle(fontWeight: FontWeight.w700)),
+                    if (noBargain) const Text('Без торга'),
                     const SizedBox(height: 8),
                     if ('${request['requestType']}'.startsWith('DELIVERY')) ...[
                       SizedBox(
                           width: double.infinity,
                           child: FilledButton(
                               onPressed: accepting ? null : onOffer,
-                              child: Text(myOffer == null
-                                  ? 'Предложить цену'
-                                  : 'Изменить предложение'))),
+                              child: Text(noBargain
+                                  ? 'Согласиться с ценой пассажира'
+                                  : myOffer == null
+                                      ? 'Предложить цену'
+                                      : 'Изменить предложение'))),
                       const SizedBox(height: 8),
                     ],
                     for (final from in [true, false])
@@ -135,9 +139,11 @@ class IntercityRequestCard extends StatelessWidget {
                           width: double.infinity,
                           child: FilledButton(
                               onPressed: accepting ? null : onOffer,
-                              child: Text(myOffer == null
-                                  ? 'Предложить цену'
-                                  : 'Изменить предложение'))),
+                              child: Text(noBargain
+                                  ? 'Согласиться с ценой пассажира'
+                                  : myOffer == null
+                                      ? 'Предложить цену'
+                                      : 'Изменить предложение'))),
                   ]))),
     );
   }

@@ -179,16 +179,18 @@ export class OrdersService {
         if (mode === 'CARGO' && (!scheduledFor || !Number.isFinite(scheduledFor.getTime()) || scheduledFor <= new Date())) throw new BadRequestException('Выберите будущую дату и время подачи грузового транспорта');
         const paymentMethod = this.normalizePaymentMethod(dto.paymentMethod);
         const isCityAuction = requestType === 'CITY_AUCTION';
+        const cargoOffer = mode === 'CARGO' && dto.desiredPrice != null;
+        const passengerPrice = isCityAuction || cargoOffer;
         if (mode === 'CITY' && !isCityAuction && !dto.vehicleClass) {
             throw new BadRequestException('Vehicle class is required for fixed city order');
         }
         const vehicleClass = mode === 'CITY'
             ? this.normalizeVehicleClass(dto.vehicleClass || 'ECONOMY')
             : null;
-        if (isCityAuction && (!Number.isFinite(dto.desiredPrice) || dto.desiredPrice! <= 0)) {
+        if (passengerPrice && (!Number.isFinite(dto.desiredPrice) || Math.round(dto.desiredPrice! * 100) <= 0)) {
             throw new BadRequestException('Укажите желаемую цену поездки');
         }
-        const useBonus = !isCityAuction && (['BONUSES', 'CASH_BONUS'].includes(paymentMethod) || dto.useBonus === true);
+        const useBonus = !passengerPrice && (['BONUSES', 'CASH_BONUS'].includes(paymentMethod) || dto.useBonus === true);
         if (mode === 'DELIVERY' && ['BONUSES', 'CASH_BONUS'].includes(paymentMethod)) {
             throw new BadRequestException('Bonuses are not available for delivery');
         }
@@ -250,9 +252,10 @@ export class OrdersService {
                     deliveryItemDescription: dto.itemDescription?.trim() || null,
                     deliveryDimensions: dto.itemDimensions?.trim() || null,
                     deliveryRecipientContact: dto.recipientContact?.trim() || null,
-                    price: isCityAuction ? dto.desiredPrice! : preview.price,
+                    price: passengerPrice ? Math.round(dto.desiredPrice! * 100) / 100 : preview.price,
+                    noBargain: passengerPrice && dto.noBargain === true,
                     currency: preview.currency,
-                    priceSource: isCityAuction ? 'DRIVER_OFFER' : 'SYSTEM',
+                    priceSource: passengerPrice ? 'DRIVER_OFFER' : 'SYSTEM',
                     paymentMethod,
                     paymentCardId,
                     vehicleClass,
@@ -262,11 +265,11 @@ export class OrdersService {
                     durationMin: preview.duration,
                     doorToDoor: dto.doorToDoor || false,
                     doorToDoorFee: dto.doorToDoor ? (preview.tariff?.doorToDoorFee || 0) : 0,
-                    status: isCityAuction ? 'SEARCHING_DRIVER' : 'CREATED',
+                    status: passengerPrice ? 'SEARCHING_DRIVER' : 'CREATED',
                     cityId: preview.cityId,
                     bonusUsedAmount,
                     paidWithBonus: bonusUsedAmount > 0,
-                    commissionAmount: !isCityAuction && preview.price > 0 ? (preview.price * commissionPercent) / 100 : 0,
+                    commissionAmount: !passengerPrice && preview.price > 0 ? (preview.price * commissionPercent) / 100 : 0,
                 },
             });
             if (bonusUsedAmount > 0 && userWalletId) {
@@ -573,7 +576,7 @@ export class OrdersService {
             await tx.$executeRaw`SELECT pg_advisory_xact_lock(741302091)`;
             const order = await tx.order.findUnique({where: {id: orderId}});
             if (!order || order.passengerId !== passengerId) throw new ForbiddenException('Нет доступа к заказу');
-            if (order.requestType !== 'CITY_AUCTION' || order.status !== 'SEARCHING_DRIVER' || order.driverId || order.price + 100 > 10000000) throw new BadRequestException('Цена этого заказа уже не может быть изменена');
+            if ((order.requestType !== 'CITY_AUCTION' && !(order.mode === 'CARGO' && order.priceSource === 'DRIVER_OFFER')) || order.status !== 'SEARCHING_DRIVER' || order.driverId || order.price + 100 > 10000000) throw new BadRequestException('Цена этого заказа уже не может быть изменена');
             await tx.orderOffer.updateMany({where: {orderId, status: 'PENDING'}, data: {status: 'EXPIRED'}});
             await tx.orderAuctionInvitation.deleteMany({where: {orderId}});
             return tx.order.update({where: {id: orderId}, data: {price: {increment: 100}, dispatchRetryAt: null}});
@@ -599,7 +602,7 @@ export class OrdersService {
         const offerPrice = Math.round(input.price * 100) / 100;
 
         const order = await this.prisma.order.findUnique({ where: { id: orderId } });
-        if (!order || order.passengerId === driverUserId || order.requestType !== 'CITY_AUCTION' || order.status !== 'SEARCHING_DRIVER') {
+        if (!order || order.passengerId === driverUserId || (order.requestType !== 'CITY_AUCTION' && !(order.mode === 'CARGO' && order.priceSource === 'DRIVER_OFFER')) || order.status !== 'SEARCHING_DRIVER') {
             throw new BadRequestException('Аукционная заявка недоступна');
         }
 
@@ -612,6 +615,7 @@ export class OrdersService {
             if (waiting) throw new BadRequestException('Дождитесь ответа на предыдущее предложение');
             const current = await tx.order.findUnique({where: {id: orderId}});
             if (current?.status !== 'SEARCHING_DRIVER' || current.driverId) throw new BadRequestException('Заказ уже недоступен');
+            if (current.noBargain && offerPrice !== current.price) throw new BadRequestException('Без торга: укажите цену пассажира');
             const invitation = await tx.orderAuctionInvitation.findUnique({
                 where: { orderId_driverId: { orderId, driverId: profile.id } },
             });

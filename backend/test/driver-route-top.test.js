@@ -82,6 +82,27 @@ test('paid route priority charges once, expires after 12 hours and broadcasts to
   await p.wallet.update({where:{id:wallets[4]},data:{money:500,lockedBonus:500}});
   await assert.rejects(service.promoteIntercityRoute(users[4].id,users[4].route.id,{...purchase,requestKey:randomUUID()}),/Недостаточно средств/);
   assert.equal((await p.wallet.findUnique({where:{id:wallets[4]}})).money,500);
+  const direct=await p.intercityRequest.create({data:{
+   passengerId:'top-test',fromCity:from,toCity:to,date:new Date(Date.now()+86400000),
+   price:7055,seats:2,noBargain:true,
+  }});ids.push(direct.id);
+  const passengerDrivers=await intercity.invitationDrivers('top-test',direct.id);
+  assert(passengerDrivers.some(entry=>entry.driverId===users[4].id));
+  await Promise.all([intercity.inviteDriver('top-test',direct.id,users[4].id),intercity.inviteDriver('top-test',direct.id,users[4].id)]);
+  assert.equal(await p.intercityOffer.count({where:{requestId:direct.id,status:'INVITED'}}),1);
+  assert((await service.getMatchingIntercityRequests(users[4].id)).find(row=>row.id===direct.id).invited);
+  await p.user.update({where:{id:users[4].id},data:{phone:'+77'+String(Math.floor(Math.random()*1e9)).padStart(9,'0')}});
+  await p.wallet.update({where:{id:wallets[4]},data:{money:3000,lockedBonus:0}});
+  await assert.rejects(intercity.createOffer(users[4].id,direct.id,{price:7100,seats:2}),/Без торга/);
+  await assert.rejects(intercity.increaseRequestPrice(users[4].id,direct.id),/не может/);
+  await intercity.increaseRequestPrice('top-test',direct.id);
+  const exactDirect=await intercity.createOffer(users[4].id,direct.id,{price:7155,seats:2});
+  await p.intercityOffer.update({where:{id:exactDirect.id},data:{updatedAt:new Date(Date.now()-300000)}});
+  await intercity.getRequest('top-test',direct.id);
+  assert.equal((await p.intercityOffer.findUnique({where:{id:exactDirect.id}})).status,'PENDING');
+  await intercity.acceptOffer('top-test',exactDirect.id);
+  assert.equal((await p.intercityRequest.findUnique({where:{id:direct.id}})).reservedSeats,2);
+  assert.equal((await p.walletTransaction.findFirst({where:{intercityRequestId:direct.id,type:'DEBIT_INTERCITY_ACCEPTED_REQUEST'}})).amount,1000);
  } finally {
   await p.intercityOffer.deleteMany({where:{requestId:{in:ids}}});await p.intercityRequest.deleteMany({where:{id:{in:ids}}});
   await p.walletTransaction.deleteMany({where:{walletId:{in:wallets}}});await p.driverIntercityRoute.deleteMany({where:{driverId:{in:drivers}}});
