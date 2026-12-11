@@ -12,7 +12,9 @@ import '../../../core/utils/phone_input_formatter.dart';
 import '../../../core/widgets/ic_premium.dart';
 
 class ForgotPasswordScreen extends StatefulWidget {
-  const ForgotPasswordScreen({super.key});
+  const ForgotPasswordScreen({super.key, this.apiClient});
+
+  final ApiClient? apiClient;
 
   @override
   State<ForgotPasswordScreen> createState() => _ForgotPasswordScreenState();
@@ -33,16 +35,9 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   String code = '';
   String password = '';
   String notice = '';
-  final api = ApiClient();
+  late final api = widget.apiClient ?? ApiClient();
 
   Future<void> advance() async {
-    if (kIsWeb) {
-      await openInterCityAccountFlow(link: false);
-      if (mounted) {
-        setState(() => notice = 'Продолжите в приложении InterCity.');
-      }
-      return;
-    }
     if (_sending || !_formKey.currentState!.validate()) return;
     setState(() {
       _sending = true;
@@ -127,7 +122,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
     }
     setState(() => _sending = true);
     try {
-      await ApiClient().post('/auth/recovery/admin-request', data: {
+      await api.post('/auth/recovery/admin-request', data: {
         'phone': normalizeKzLocalPhone(_phoneController.text.trim()),
       });
       if (mounted) {
