@@ -597,6 +597,8 @@ class _OrderSearchingPageState extends State<OrderSearchingPage> {
         return 'Заказ создан. Начинаем поиск водителя...';
       case 'SEARCHING_DRIVER':
         return 'Ищем ближайшего водителя...';
+      case 'DRIVER_QUEUED':
+        return 'Водитель завершает текущую поездку и затем выедет к вам.';
       case 'DRIVER_ASSIGNED':
         return 'Водитель назначен.';
       case 'DRIVER_EN_ROUTE':
@@ -656,6 +658,8 @@ class _OrderSearchingPageState extends State<OrderSearchingPage> {
         : null;
     final name = (user?['name'] ?? 'Водитель').toString();
     switch (status) {
+      case 'DRIVER_QUEUED':
+        return ('Водитель назначен', '$name завершает текущую поездку.');
       case 'DRIVER_ASSIGNED':
       case 'DRIVER_EN_ROUTE':
         return ('Водитель назначен', '$name принял заказ и едет к вам.');
@@ -696,6 +700,7 @@ class _OrderSearchingPageState extends State<OrderSearchingPage> {
       case 'SEARCHING_DRIVER':
       case 'CREATED':
         return 0;
+      case 'DRIVER_QUEUED':
       case 'DRIVER_ASSIGNED':
         return 1;
       case 'DRIVER_EN_ROUTE':

@@ -1,3 +1,4 @@
+import '../widgets/intercity_price_proposal_dialog.dart';
 import '../../../core/services/trip_status_sound.dart';
 import '../../../core/services/push_notifications_service.dart';
 import '../widgets/route_departure_field.dart';
@@ -916,6 +917,25 @@ class _DriverTripCreatePageState extends State<DriverTripCreatePage> {
 
   Future<void> _showOfferDialog(Map<String, dynamic> request) async {
     if (request['noBargain'] == true) {
+      if (request['requestType'] == requestTypeIntercity) {
+        await showDialog<void>(
+          context: context,
+          builder: (_) => IntercityPriceProposalDialog(
+            request: request,
+            onSubmit: (price, departureAt) async {
+              await _api
+                  .post('/intercity/requests/${request['id']}/offers', data: {
+                'price': price,
+                'seats': request['seats'] ?? 1,
+                if (departureAt != null)
+                  'departureAt': departureAt.toIso8601String(),
+              });
+            },
+          ),
+        );
+        if (mounted) await _loadDriverIntercityData(silent: true);
+        return;
+      }
       try {
         await _api.post('/intercity/requests/${request['id']}/offers', data: {
           'price': request['price'],
@@ -948,6 +968,7 @@ class _DriverTripCreatePageState extends State<DriverTripCreatePage> {
     final requiredSeats =
         ((request['seats'] as num?)?.toInt() ?? 1).clamp(1, 8);
     int seats = requiredSeats;
+    DateTime? departureAt;
     String? priceError, sendError;
     bool sending = false;
     BuildContext? offerContext;
@@ -975,6 +996,8 @@ class _DriverTripCreatePageState extends State<DriverTripCreatePage> {
         await _api.post('/intercity/requests/${request['id']}/offers', data: {
           'price': price,
           'seats': expectsSeats ? seats : 1,
+          if (departureAt != null)
+            'departureAt': departureAt!.toIso8601String(),
           'comment':
               commentCtrl.text.trim().isEmpty ? null : commentCtrl.text.trim(),
         });
@@ -1202,6 +1225,50 @@ class _DriverTripCreatePageState extends State<DriverTripCreatePage> {
                               }),
                             ),
                             if (expectsSeats) ...[
+                              if (request['price'] != null)
+                                TextButton(
+                                  onPressed: sending
+                                      ? null
+                                      : () => setDialogState(() {
+                                            priceCtrl.text =
+                                                '${request['price']}';
+                                            priceError = null;
+                                            sendError = null;
+                                          }),
+                                  child: const Text('Оставить цену пассажира'),
+                                ),
+                              TextButton.icon(
+                                icon: const Icon(Icons.schedule),
+                                onPressed: sending
+                                    ? null
+                                    : () async {
+                                        final time =
+                                            await pickIntercityDepartureTime(
+                                                context, request, departureAt);
+                                        if (context.mounted && time != null) {
+                                          setDialogState(
+                                              () => departureAt = time);
+                                        }
+                                      },
+                                label: Text(departureAt == null
+                                    ? 'Предложить время'
+                                    : formatRouteDeparture(
+                                        departureAt,
+                                        offsetMinutes:
+                                            (request['departureOffsetMinutes']
+                                                        as num?)
+                                                    ?.toInt() ??
+                                                300,
+                                      )),
+                              ),
+                              if (departureAt != null)
+                                TextButton(
+                                  onPressed: sending
+                                      ? null
+                                      : () => setDialogState(
+                                          () => departureAt = null),
+                                  child: const Text('Оставить время пассажира'),
+                                ),
                               const SizedBox(height: 12),
                               DropdownButtonFormField<int>(
                                 initialValue: seats,

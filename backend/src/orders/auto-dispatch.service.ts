@@ -1,3 +1,4 @@
+import { CITY_NOTIFICATION_RADIUS_KM, cityOfferDistanceKm } from '../common/city-order-notification';
 import { DRIVER_ORDER_FEED_RADIUS_KM } from '../common/driver-order-feed';
 import { directPaymentDriverFilter } from '../common/direct-ride-payment';
 import { CITY_AUCTION_ACCEPT_GRACE_MS, CITY_AUCTION_INVITE_MS } from './city-auction-timing';
@@ -103,10 +104,11 @@ export class AutoDispatchService implements OnModuleInit, OnModuleDestroy {
                 await tx.driverOnline.updateMany({ where: { driverId: order.dispatchDriverId }, data: { isOnline: false } });
                 timeouts.push({ driverId: order.dispatchDriverId, activityScore: stats.activityScore });
             }
-            const drivers = await this.findEligibleDrivers(order.cityId, order.fromLat, order.fromLng,
-                settings.searchRadiusKm, settings.minDriverLocationFreshSec,
+            const cityNotification = order.mode === 'CITY';
+            const drivers = await this.findEligibleDrivers(cityNotification ? undefined : order.cityId, order.fromLat, order.fromLng,
+                cityNotification ? CITY_NOTIFICATION_RADIUS_KM : settings.searchRadiusKm, settings.minDriverLocationFreshSec,
                 order.currency === 'RUB' ? settings.driverMinOnlineBalanceRub : settings.driverMinOnlineBalance,
-                order.currency, tx, undefined, order.paymentMethod);
+                order.currency, tx, undefined, order.paymentMethod, cityNotification);
             const compatible = drivers.filter((d) => order.mode === 'CARGO' ? d.driver.acceptCargo :
                 order.mode === 'DELIVERY' ? d.driver.acceptDelivery : order.requestType === 'CITY_AUCTION' ? d.driver.acceptCityAuction : d.driver.acceptCityFixed);
             const tried = new Set(order.dispatchTriedDriverIds);
@@ -160,18 +162,18 @@ export class AutoDispatchService implements OnModuleInit, OnModuleDestroy {
             undefined, order.fromLat, order.fromLng, DRIVER_ORDER_FEED_RADIUS_KM,
             settings.minDriverLocationFreshSec,
             order.currency === 'RUB' ? settings.driverMinOnlineBalanceRub : settings.driverMinOnlineBalance,
-            order.currency, tx, driverId, order.paymentMethod,
+            order.currency, tx, driverId, order.paymentMethod, order.mode === 'CITY',
         );
         return drivers.some(driver => (order.mode === 'CARGO' ? driver.driver.acceptCargo : driver.driver.acceptCityAuction) &&
             driver.driver.userId !== order.passengerId && !driver.locationFallback &&
-            driver.distanceFromPassenger <= DRIVER_ORDER_FEED_RADIUS_KM);
+            driver.distanceFromPassenger <= (driver.activeOrder ? CITY_NOTIFICATION_RADIUS_KM : DRIVER_ORDER_FEED_RADIUS_KM));
     }
 
     private async broadcastAuctionOrder(orderId: string, settings: any) {
         const invites = await this.prisma.$transaction(async tx => {
             await tx.$executeRaw`SELECT pg_advisory_xact_lock(741302091)`;
             const order = await tx.order.findUnique({where: {id: orderId}});
-            if (!order || !order.cityId || order.driverId || order.status !== 'SEARCHING_DRIVER') return [];
+            if (!order || (order.mode !== 'CITY' && !order.cityId) || order.driverId || order.status !== 'SEARCHING_DRIVER') return [];
             const previousInvites = await tx.orderAuctionInvitation.findMany({where: {orderId}});
             if (previousInvites.length && !previousInvites.some(item => item.status === 'PENDING')) {
                 const roundStartedAt = new Date(Math.min(...previousInvites.map(item => item.createdAt.getTime())));
@@ -181,11 +183,13 @@ export class AutoDispatchService implements OnModuleInit, OnModuleDestroy {
                     await tx.orderAuctionInvitation.deleteMany({where: {orderId}});
                 }
             }
-            const drivers = await this.findEligibleDrivers(order.cityId, order.fromLat, order.fromLng,
-                settings.searchRadiusKm, settings.minDriverLocationFreshSec,
-                order.currency === 'RUB' ? settings.driverMinOnlineBalanceRub : settings.driverMinOnlineBalance, order.currency, tx, undefined, order.paymentMethod);
+            const cityNotification = order.mode === 'CITY';
+            const radius = cityNotification ? CITY_NOTIFICATION_RADIUS_KM : settings.searchRadiusKm;
+            const drivers = await this.findEligibleDrivers(cityNotification ? undefined : order.cityId ?? undefined, order.fromLat, order.fromLng,
+                radius, settings.minDriverLocationFreshSec,
+                order.currency === 'RUB' ? settings.driverMinOnlineBalanceRub : settings.driverMinOnlineBalance, order.currency, tx, undefined, order.paymentMethod, cityNotification);
             const result: Array<{driverId: string; userId: string; expiresAt: Date}> = [];
-            for (const driver of drivers.filter(item => (order.mode === 'CARGO' ? item.driver.acceptCargo : item.driver.acceptCityAuction) && item.driver.userId !== order.passengerId && !item.locationFallback && item.distanceFromPassenger <= settings.searchRadiusKm)) {
+            for (const driver of drivers.filter(item => (order.mode === 'CARGO' ? item.driver.acceptCargo : item.driver.acceptCityAuction) && item.driver.userId !== order.passengerId && !item.locationFallback && item.distanceFromPassenger <= radius)) {
                 const existing = await tx.orderAuctionInvitation.findUnique({where: {orderId_driverId: {orderId, driverId: driver.driverId}}});
                 if (existing) continue;
                 const expiresAt = new Date(Date.now() + CITY_AUCTION_INVITE_MS);
@@ -211,6 +215,7 @@ export class AutoDispatchService implements OnModuleInit, OnModuleDestroy {
         db: any = this.prisma,
         candidateId?: string,
         paymentMethod = 'CASH',
+        cityOffer = false,
     ) {
         const minLocationTime = new Date(Date.now() - minFreshSec * 1000);
 
@@ -256,12 +261,19 @@ export class AutoDispatchService implements OnModuleInit, OnModuleDestroy {
                 where: {
                     driverId: onlineDriver.driverId,
                     status: {
-                        in: ['SEARCHING_DRIVER', 'DRIVER_ASSIGNED', 'DRIVER_EN_ROUTE', 'DRIVER_ARRIVED', 'IN_PROGRESS'],
+                        in: ['SEARCHING_DRIVER', 'DRIVER_ASSIGNED', 'DRIVER_EN_ROUTE', 'DRIVER_ARRIVED', 'IN_PROGRESS', 'DRIVER_QUEUED'],
                     },
                 },
+                orderBy: { createdAt: 'desc' },
             });
 
-            if (!hasActiveOrder) {
+            const cityDistance = cityOffer
+                ? cityOfferDistanceKm(onlineDriver, { fromLat: lat, fromLng: lng }, hasActiveOrder, minLocationTime)
+                : null;
+            if (cityOffer && (cityDistance == null ||
+                cityDistance > (hasActiveOrder ? CITY_NOTIFICATION_RADIUS_KM : searchRadiusKm))) continue;
+
+            if (!hasActiveOrder || cityOffer) {
                 // Check if driver has approved profile
                 if (onlineDriver.driver.status === 'ACTIVE' || onlineDriver.driver.status === 'APPROVED') {
                     if (cityId != null && onlineDriver.cityId !== cityId) continue;
@@ -320,12 +332,13 @@ export class AutoDispatchService implements OnModuleInit, OnModuleDestroy {
                     if (effectiveLat == null || effectiveLng == null) {
                         continue;
                     }
-                    const distance = this.haversine(lat, lng, effectiveLat, effectiveLng);
+                    const distance = cityDistance ?? this.haversine(lat, lng, effectiveLat, effectiveLng);
 
                     if (!hasFreshLocation || distance <= searchRadiusKm) {
                         eligibleDrivers.push({
                             ...onlineDriver,
                             distanceFromPassenger: distance,
+                            activeOrder: hasActiveOrder,
                             locationFallback: !hasFreshLocation,
                         });
                     }

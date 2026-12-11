@@ -28,7 +28,7 @@ test('the dashboard priority equals the score used to dispatch a real driver',as
 test('own profile exposes performance alongside the existing completed-trip counters',async()=>{
  const {DriverService}=require('../dist/src/driver/driver.service');
  const profile={id:'driver',rating:{ratingAvg:4.8,ratingCount:12},priorityFlags:{hasCheckers:true},serviceStats:{activityScore:97}};
- const prisma={appSettings:{findMany:async()=>[]},driverProfile:{findUnique:async()=>profile},order:{count:async()=>3},intercityRequest:{count:async()=>1},intercityOffer:{findFirst:async({where})=>{assert.equal(where.driverId,'user');assert.deepEqual(where.request,{status:'OPEN'});return {id:'market-offer',requestId:'market-request'};}}};
+ const prisma={appSettings:{findMany:async()=>[]},driverProfile:{findUnique:async()=>profile},order:{count:async()=>3,findFirst:async()=>null},intercityRequest:{count:async()=>1},intercityOffer:{findFirst:async({where})=>{assert.equal(where.driverId,'user');assert.deepEqual(where.request,{status:'OPEN'});return {id:'market-offer',requestId:'market-request'};}}};
  const result=await new DriverService(prisma,{}, {}, {}, {}).getMyProfile('user');
  assert.deepEqual(result.pendingMarketOffer,{id:'market-offer',requestId:'market-request'});
  assert.equal(result.performance.activity.score,97);assert.equal(result.performance.rating.average,4.8);

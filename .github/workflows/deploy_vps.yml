@@ -87,6 +87,7 @@ jobs:
           DATABASE_URL=postgresql://technical_test:technical_test_only@127.0.0.1:5432/dispatch_test npx prisma db push --skip-generate
           DISPATCH_TEST_DATABASE_URL=postgresql://technical_test:technical_test_only@127.0.0.1:5432/dispatch_test node --test --test-concurrency=1 test/identity-recovery.test.js test/identity-driver-documents.test.js test/vehicle-document.test.js test/admin-customer-records.test.js test/finance-attention.test.js test/kz-tax-income.test.js test/kaspi-manual-payout.test.js test/direct-ride-payments.test.js
           TARIFF_TEST_DATABASE_URL=postgresql://technical_test:technical_test_only@127.0.0.1:5432/dispatch_test node --test test/kaspi.test.js test/driver-route-schedule.test.js test/intercity-departure-duplicate.test.js test/tariff-workflows.test.js test/delivery-matching.test.js test/geo-order-persistence.test.js test/referral-validity.test.js test/referral-workflows.test.js test/referral-store-settings.test.js
+          DISPATCH_TEST_DATABASE_URL=postgresql://technical_test:technical_test_only@127.0.0.1:5432/dispatch_test node --test --test-concurrency=1 test/city-auction-flow.test.js
           RECOVERY_TEST_DATABASE_URL=postgresql://technical_test:technical_test_only@127.0.0.1:5432/dispatch_test node --test test/recovery-provider.test.js
 
       - name: Verify repeated browser permission reminders

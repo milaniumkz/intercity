@@ -1,3 +1,4 @@
+import { CITY_NOTIFICATION_RADIUS_KM, cityOfferDistanceKm } from '../common/city-order-notification';
 import { requireNoOtherDriverOffer } from '../common/pending-driver-offer';
 import { readPassengerMinPrice, requirePassengerMinPrice } from '../common/passenger-min-price';
 import { directPaymentFor, directPaymentMethods, directPaymentSelect, requireDriverDirectPayment } from '../common/direct-ride-payment';
@@ -10,7 +11,7 @@ import { passengerLeaving } from '../common/passenger-leaving';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { CardPaymentsService } from '../payments/card-payments.service';
 import { startTripVerification, finishTripVerification } from '../common/trip-verification';
-import { consumeLockedBonus } from '../common/currency';
+import { debitOrderCommission } from '../common/order-commission';
 import { ratingReviewHint, reviseDriverRating } from '../common/driver-rating-review';
 import { creditDriverDailyBonus } from '../common/driver-daily-bonus';
 import { applyDriverActivity } from '../common/driver-activity';
@@ -76,19 +77,6 @@ export class OrdersService {
             return normalized;
         }
         return 'CASH';
-    }
-
-    private normalizePhoneDigits(value?: string | null) {
-        let digits = (value || '').replace(/\D/g, '');
-        if (digits.length === 11 && digits.startsWith('8')) {
-            digits = `7${digits.slice(1)}`;
-        }
-        return digits;
-    }
-
-    private isKazakhstanPhone(value?: string | null) {
-        const digits = this.normalizePhoneDigits(value);
-        return digits.startsWith('76') || digits.startsWith('77');
     }
 
     private async resolveCityTariff(cityId: string | null) {
@@ -707,7 +695,19 @@ export class OrdersService {
             const online = await tx.driverOnline.findUnique({where: {driverId: offer.driverId}});
             const driver = await tx.driverProfile.findUnique({where: {id: offer.driverId}, include: {serviceStats: true}});
             if (!driver || !['ACTIVE','APPROVED'].includes(driver.status) || (driver.serviceStats?.activityScore ?? 100) <= 0 || (driver.serviceStats?.activityBlockedUntil && driver.serviceStats.activityBlockedUntil > now)) throw new BadRequestException('Водитель уже недоступен');
-            if (activeCity || activeIntercity || !online?.isOnline) throw new BadRequestException('Водитель уже недоступен');
+            if (activeIntercity || !online?.isOnline) throw new BadRequestException('Водитель уже недоступен');
+            let queuedAfterOrderId: string | null = null;
+            if (activeCity) {
+                const freshSeconds = Number((await tx.appSettings.findUnique({ where: { key: 'minDriverLocationFreshSec' } }))?.value ?? 60);
+                const distance = cityOfferDistanceKm(online, offer.order, activeCity, new Date(now.getTime() - freshSeconds * 1000));
+                const queued = await tx.order.findUnique({
+                    where: { queuedAfterOrderId: activeCity.id }, select: { id: true },
+                });
+                if (offer.order.mode !== 'CITY' || distance == null || distance > CITY_NOTIFICATION_RADIUS_KM || queued) {
+                    throw new BadRequestException('Водитель уже недоступен для следующего заказа');
+                }
+                queuedAfterOrderId = activeCity.id;
+            }
             const claimed = await tx.order.updateMany({
                 where: { id: offer.orderId, selectedOfferId: null, status: { in: ['CREATED', 'SEARCHING_DRIVER'] } },
                 data: { selectedOfferId: offerId },
@@ -744,7 +744,8 @@ export class OrdersService {
                     price: offer.price,
                     priceSource: 'DRIVER_OFFER',
                     commissionAmount,
-                    status: 'DRIVER_EN_ROUTE',
+                    status: queuedAfterOrderId ? 'DRIVER_QUEUED' : 'DRIVER_EN_ROUTE',
+                    queuedAfterOrderId,
                 },
                 include: {
                     driver: {
@@ -766,16 +767,17 @@ export class OrdersService {
                     },
                 },
             });
+            await debitOrderCommission(tx, order, offer.driver.userId, true);
             return { order, changed: true };
         });
 
         const updated = result.order;
         if (!result.changed) return updated;
-        if (updated.currency === 'RUB' && updated.paymentMethod === 'CARD') this.cardPayments?.startAcceptedPayment?.('CITY', updated.id);
+        if (updated.status !== 'DRIVER_QUEUED' && updated.currency === 'RUB' && updated.paymentMethod === 'CARD') this.cardPayments?.startAcceptedPayment?.('CITY', updated.id);
         await this.recordRideEventSafe({
             orderId: offer.orderId,
             fromStatus: offer.order.status,
-            toStatus: 'DRIVER_EN_ROUTE',
+            toStatus: updated.status,
             actorUserId: passengerUserId,
             actorRole: 'PASSENGER',
             source: 'PASSENGER_APP',
@@ -789,7 +791,7 @@ export class OrdersService {
             at: new Date().toISOString(),
             payload: { orderId: offer.orderId, offerId, driverId: offer.driverId },
         });
-        void this.pushService.sendOrderStatusToPassenger(offer.orderId, 'DRIVER_EN_ROUTE').catch(() => false);
+        void this.pushService.sendOrderStatusToPassenger(offer.orderId, updated.status).catch(() => false);
         return updated;
     }
 
@@ -875,7 +877,9 @@ export class OrdersService {
         }
 
         const updated = await this.prisma.$transaction(async (tx) => {
-            const changed = await tx.order.updateMany({ where: { id: orderId, status: { notIn: ['IN_PROGRESS', 'COMPLETED', 'CANCELLED'] } }, data: { status: 'CANCELLED' } });
+            await lockIncomeAccounting(tx);
+            const order = await tx.order.findUniqueOrThrow({ where: { id: orderId } });
+            const changed = await tx.order.updateMany({ where: { id: orderId, status: { notIn: ['IN_PROGRESS', 'COMPLETED', 'CANCELLED'] } }, data: { status: 'CANCELLED', queuedAfterOrderId: null } });
             if (changed.count !== 1) throw new BadRequestException('Order already completed or cancelled');
             await tx.tripVerification.updateMany({where:{id:`CITY:${orderId}`,status:'PENDING'},data:{status:'CANCELLED'}});
             if (order.bonusUsedAmount > 0) {
@@ -934,6 +938,9 @@ export class OrdersService {
         });
         if (!order) throw new NotFoundException('Order not found');
 
+        if (order.status === 'DRIVER_QUEUED') {
+            throw new BadRequestException('Следующий заказ откроется после завершения текущей поездки');
+        }
         const targetStatus = (status || '').toUpperCase();
         if (!this.isKnownOrderStatus(targetStatus)) {
             throw new BadRequestException(`Unsupported status: ${targetStatus}`);
@@ -971,7 +978,7 @@ export class OrdersService {
             updateData.completedAt = new Date();
         }
 
-        const updatedOrder = await this.prisma.$transaction(async tx => {
+        const { updatedOrder, nextOrder } = await this.prisma.$transaction(async tx => {
             if (targetStatus === 'COMPLETED') await lockIncomeAccounting(tx);
             const changed = await tx.order.updateMany({ where: { id: orderId, status: order.status }, data: updateData });
             if (changed.count !== 1) throw new BadRequestException('Order status changed. Refresh the order.');
@@ -983,7 +990,7 @@ export class OrdersService {
                 if (order.driver?.userId) {
                     if (this.cardPayments?.settleInTransaction) await this.cardPayments.settleInTransaction(tx, 'CITY', order, order.driver.userId);
                     await settleBonusRidePayment(tx, 'CITY', order, order.driver.userId, order.price);
-                    await this.applyDriverOrderCommissionDebit(order, tx);
+                    await debitOrderCommission(tx, order, order.driver.userId, false);
                 }
                 const verification = order.driver ? await finishTripVerification(tx, 'CITY', order, order.driver.id, order.driver.userId, updateData.completedAt) : 'REVIEW';
                 if (verification === 'VERIFIED') await this.applyReferralCommissionBonuses(order, tx);
@@ -993,7 +1000,16 @@ export class OrdersService {
                     if (profile) await creditDriverDailyBonus(tx, profile.id, profile.userId, order.currency, updateData.completedAt);
                 }
             }
-            return tx.order.findUniqueOrThrow({ where: { id: orderId } });
+            const next = targetStatus === 'COMPLETED' ? await tx.order.findUnique({
+                where: { queuedAfterOrderId: orderId },
+            }) : null;
+            const nextOrder = next?.status === 'DRIVER_QUEUED' && next.driverId === order.driverId
+                ? await tx.order.update({
+                    where: { id: next.id },
+                    data: { status: 'DRIVER_EN_ROUTE', queuedAfterOrderId: null },
+                })
+                : null;
+            return { updatedOrder: await tx.order.findUniqueOrThrow({ where: { id: orderId } }), nextOrder };
         });
         await this.recordRideEventSafe({
             orderId: order.id,
@@ -1017,6 +1033,18 @@ export class OrdersService {
             },
         });
         await this.pushService.sendOrderStatusToPassenger(order.id, targetStatus);
+
+        if (nextOrder) {
+            this.realtimeService.publish({
+                type: 'order.status.changed', entity: 'order', entityId: nextOrder.id,
+                at: new Date().toISOString(),
+                payload: { fromStatus: 'DRIVER_QUEUED', toStatus: 'DRIVER_EN_ROUTE', driverId: nextOrder.driverId },
+            });
+            if (nextOrder.currency === 'RUB' && nextOrder.paymentMethod === 'CARD') {
+                this.cardPayments?.startAcceptedPayment?.('CITY', nextOrder.id);
+            }
+            void this.pushService.sendOrderStatusToPassenger(nextOrder.id, 'DRIVER_EN_ROUTE').catch(() => false);
+        }
 
         // Referral bonus is paid from service commission for both sides:
         // inviter of passenger and inviter of driver.
@@ -1102,92 +1130,6 @@ export class OrdersService {
 
     private toRad(deg: number): number {
         return deg * (Math.PI / 180);
-    }
-
-    private async applyDriverOrderCommissionDebit(order: any, transaction?: Prisma.TransactionClient) {
-        const db = transaction ?? this.prisma;
-        const driverUserId = order.driver?.userId;
-        const driverId = order.driver?.id;
-        if (!driverUserId) return;
-
-        const driverUser = await db.user.findUnique({
-            where: { id: driverUserId },
-            select: { phone: true },
-        });
-        if (order.currency !== 'RUB' && !this.isKazakhstanPhone(driverUser?.phone)) {
-            if (typeof order.commissionAmount === 'number' && order.commissionAmount > 0) {
-                await db.order.update({
-                    where: { id: order.id },
-                    data: { commissionAmount: 0 },
-                }).catch(() => null);
-            }
-            return;
-        }
-
-        const settings = await db.appSettings.findMany({
-            where: { key: { in: ['orderCommissionPercent'] } },
-        });
-        const orderCommissionPercent = parseFloat(
-            settings.find((s) => s.key === 'orderCommissionPercent')?.value || '10'
-        );
-        const commissionAmount =
-            typeof order.commissionAmount === 'number' && order.commissionAmount >= 0
-                ? order.commissionAmount
-                : ((order.price || 0) * orderCommissionPercent) / 100;
-        if (!Number.isFinite(commissionAmount) || commissionAmount <= 0) return;
-
-        const idempotencyKey = `order-commission:${order.id}:driver:${driverUserId}`;
-        let balanceAfterDebit: number | null = null;
-        const charge = async (tx: Prisma.TransactionClient) => {
-            await tx.wallet.updateMany({ where: { userId: driverUserId }, data: { [moneyField(order.currency)]: { increment: 0 } } });
-            const existing = await (tx as any).walletTransaction.findFirst({
-                where: { idempotencyKey },
-                select: { id: true },
-            });
-            if (existing) return;
-
-            const wallet = await tx.wallet.findUnique({
-                where: { userId: driverUserId },
-                select: { id: true },
-            });
-            if (!wallet) return;
-
-            if (!(typeof order.commissionAmount === 'number') || order.commissionAmount <= 0) {
-                await tx.order.update({
-                    where: { id: order.id },
-                    data: { commissionAmount },
-                });
-            }
-            const updatedWallet = await tx.wallet.update({
-                where: { userId: driverUserId },
-                data: { [moneyField(order.currency)]: { decrement: commissionAmount } },
-                select: { money: true, moneyRub: true },
-            });
-            await consumeLockedBonus(tx, wallet.id, order.currency, commissionAmount);
-            balanceAfterDebit = updatedWallet[moneyField(order.currency)];
-            await (tx as any).walletTransaction.create({
-                data: {
-                    walletId: wallet.id,
-                    type: 'ORDER_COMMISSION_DEBIT',
-                    direction: 'DEBIT',
-                    balanceSource: 'MONEY',
-                    amount: commissionAmount,
-                    currency: order.currency,
-                    actorUserId: driverUserId,
-                    orderId: order.id,
-                    idempotencyKey,
-                    note: `Комиссия сервиса за выполненный заказ ${order.id}`,
-                },
-            });
-        };
-        if (transaction) {await charge(transaction); return;}
-        await this.prisma.$transaction(charge);
-        await this.disableDriverOnlineIfBalanceBelowMinimum(
-            driverUserId,
-            driverId,
-            balanceAfterDebit,
-            order.currency,
-        );
     }
 
     private parsePositiveNumber(value: string | undefined | null, fallback: number): number {

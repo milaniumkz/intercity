@@ -4,7 +4,7 @@ const {IntercityService}=require('../dist/src/intercity/intercity.service');
 const database=process.env.DISPATCH_TEST_DATABASE_URL;
 test('city auction broadcasts, delayed acceptance and missed auctions stay available',{skip:!database},async()=>{
  const url=new URL(database);assert.equal(url.hostname,'127.0.0.1');assert.equal(url.pathname,'/dispatch_test');
- const p=new PrismaClient({datasources:{db:{url:database}}});const key='auction-'+Date.now();const pushes=[];const realtime={publish:()=>{}};const push={sendToUser:async id=>{pushes.push(id);return true},sendOrderStatusToPassenger:async()=>true};let city,passenger;const drivers=[];const oldSecret=process.env.JWT_SECRET;process.env.JWT_SECRET='isolated-trip-share-test-secret';
+ const p=new PrismaClient({datasources:{db:{url:database}}});const key='auction-'+Date.now();const pushes=[];const realtime={publish:()=>{}};const push={sendToUser:async id=>{pushes.push(id);return true},sendOrderStatusToPassenger:async()=>true};let city,passenger,queuedPassenger;const drivers=[];const oldSecret=process.env.JWT_SECRET;process.env.JWT_SECRET='isolated-trip-share-test-secret';
  try{
   city=await p.city.create({data:{name:key,countryCode:'KZ',lat:49.95,lng:82.6}});
   passenger=await p.user.create({data:{phone:key+'-p',password:'test-only',name:'Passenger',refCode:key+'-p',refLink:'test-only'}});
@@ -99,11 +99,30 @@ test('city auction broadcasts, delayed acceptance and missed auctions stay avail
   const view=await service.getSharedTrip(share.token);assert.equal(view.status,'IN_PROGRESS');assert.equal(view.passengerId,undefined);assert.equal(view.driver.user,undefined);
   await assert.rejects(service.createTripShare(trip.id,'unrelated-user'));
   await assert.rejects(service.getSharedTrip(share.token+'tampered'));
-  await p.order.update({where:{id:trip.id},data:{status:'COMPLETED'}});
+  const winner=drivers.find(driver=>driver.id===trip.driverId);
+  const charged=await p.walletTransaction.findFirst({where:{orderId:trip.id,type:'ORDER_COMMISSION_DEBIT'}});
+  assert.equal(charged.amount,70);
+  queuedPassenger=await p.user.create({data:{phone:key+'-q',password:'test-only',name:'Queued Passenger',refCode:key+'-q',refLink:'test-only'}});
+  await p.driverOnline.update({where:{driverId:winner.id},data:{lastLat:49.9595,lastLng:82.61,lastLocationAt:new Date()}});
+  const makeNext=()=>service.createOrder(queuedPassenger.id,{fromLat:49.9601,fromLng:82.61,toLat:49.98,toLng:82.62,fromAddress:'Next pickup',toAddress:'Next destination',mode:'CITY',requestType:'CITY_AUCTION',desiredPrice:700,paymentMethod:'CASH'});
+  const queued=await makeNext();
+  assert.ok((await driverApi.getNearbyOrders(winner.userId)).some(item=>item.id===queued.id && item.isNextCityOffer));
+  const queuedOffer=await service.createOrderOffer(queued.id,winner.userId,{price:700});
+  assert.equal((await service.acceptOrderOffer(queuedOffer.id,queuedPassenger.id)).status,'DRIVER_QUEUED');
+  await service.cancelOrder(queued.id,queuedPassenger.id);
+  assert.equal((await p.wallet.findUnique({where:{userId:winner.userId}})).money,9860);
+  const successor=await makeNext();
+  const successorOffer=await service.createOrderOffer(successor.id,winner.userId,{price:700});
+  assert.equal((await service.acceptOrderOffer(successorOffer.id,queuedPassenger.id)).status,'DRIVER_QUEUED');
+  assert.equal((await driverApi.getActiveOrder(winner.userId)).id,trip.id);
+  await service.updateOrderStatus(trip.id,'COMPLETED',{userId:winner.userId,role:'DRIVER'});
+  assert.equal((await driverApi.getActiveOrder(winner.userId)).id,successor.id);
+  assert.equal((await p.wallet.findUnique({where:{userId:winner.userId}})).money,9790);
+
   assert.equal((await service.getSharedTrip(share.token)).driver.online,null);
  }finally{
   if(oldSecret===undefined)delete process.env.JWT_SECRET;else process.env.JWT_SECRET=oldSecret;
-  if(passenger){const ids=(await p.order.findMany({where:{passengerId:passenger.id},select:{id:true}})).map(x=>x.id);await p.rideEvent.deleteMany({where:{orderId:{in:ids}}});await p.orderOffer.deleteMany({where:{orderId:{in:ids}}});await p.order.deleteMany({where:{id:{in:ids}}});}
-  await p.driverActivityEvent.deleteMany({where:{driverId:{in:drivers.map(d=>d.id)}}});for(const d of drivers){await p.driverOnline.deleteMany({where:{driverId:d.id}});await p.driverServiceStats.deleteMany({where:{driverId:d.id}});await p.driverProfile.delete({where:{id:d.id}});await p.wallet.deleteMany({where:{userId:d.userId}});await p.user.delete({where:{id:d.userId}});}if(passenger)await p.user.delete({where:{id:passenger.id}});if(city)await p.city.delete({where:{id:city.id}});await p.$disconnect();
+  if(passenger){const ids=(await p.order.findMany({where:{passengerId:{in:[passenger.id,...(queuedPassenger?[queuedPassenger.id]:[])]}},select:{id:true}})).map(x=>x.id);await p.walletTransaction.deleteMany({where:{orderId:{in:ids}}});await p.rideEvent.deleteMany({where:{orderId:{in:ids}}});await p.orderOffer.deleteMany({where:{orderId:{in:ids}}});await p.order.deleteMany({where:{id:{in:ids}}});}
+  await p.driverActivityEvent.deleteMany({where:{driverId:{in:drivers.map(d=>d.id)}}});for(const d of drivers){await p.driverOnline.deleteMany({where:{driverId:d.id}});await p.driverServiceStats.deleteMany({where:{driverId:d.id}});await p.driverProfile.delete({where:{id:d.id}});await p.wallet.deleteMany({where:{userId:d.userId}});await p.user.delete({where:{id:d.userId}});}if(queuedPassenger)await p.user.delete({where:{id:queuedPassenger.id}});if(passenger)await p.user.delete({where:{id:passenger.id}});if(city)await p.city.delete({where:{id:city.id}});await p.$disconnect();
  }
 });
