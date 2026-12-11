@@ -14,11 +14,15 @@ class TechnicalHome extends StatelessWidget {
     required this.api,
     required this.permissions,
     required this.onSignOut,
+    this.beforeSignOut,
+    this.onSessionEnded,
   });
 
   final TechnicalApi api;
   final Set<String> permissions;
   final VoidCallback onSignOut;
+  final Future<void> Function()? beforeSignOut;
+  final VoidCallback? onSessionEnded;
 
   @override
   Widget build(BuildContext context) {
@@ -55,6 +59,7 @@ class TechnicalHome extends StatelessWidget {
             icon: const Icon(Icons.logout),
             onPressed: () async {
               try {
+                await beforeSignOut?.call();
                 await api.post('/logout', {});
               } catch (_) {
                 // End the local session even if the network is unavailable.
@@ -74,7 +79,7 @@ class TechnicalHome extends StatelessWidget {
               trailing: const Icon(Icons.chevron_right),
               onTap: () => openTechnicalSection(
                   context, api, title, path, permissions,
-                  onSessionEnded: onSignOut),
+                  onSessionEnded: onSessionEnded ?? onSignOut),
             ),
         ],
       ),
@@ -186,31 +191,8 @@ class _SectionPageState extends State<_SectionPage> {
       return '/events/${Uri.encodeComponent(id)}';
     }
     if (widget.path == '/attention' && route is String) {
-      final uri = Uri.tryParse('/$route');
-      const supported = {
-        'attention',
-        'issues',
-        'users',
-        'data',
-        'notifications',
-        'activity',
-        'events',
-        'files',
-        'identity',
-      };
-      if (uri == null ||
-          uri.hasAuthority ||
-          uri.pathSegments.isEmpty ||
-          !supported.contains(uri.pathSegments.first)) {
-        return null;
-      }
-      final record = uri.queryParameters['record'];
-      if (uri.path.startsWith('/data/') && record != null) {
-        return '${uri.path}/${Uri.encodeComponent(record)}';
-      }
-      return uri.path == '/identity'
-          ? uri.replace(path: '/identity-attempts').toString()
-          : uri.toString();
+      return technicalNotificationPath(
+          route.startsWith('/') ? route : '/$route');
     }
     if (widget.path == '/notifications' && issue is String) {
       return '/issues/${Uri.encodeComponent(issue)}';
@@ -615,4 +597,33 @@ Iterable<Widget> _fields(Map<dynamic, dynamic> values) sync* {
       yield ListTile(title: Text(label), subtitle: SelectableText('$value'));
     }
   }
+}
+
+String? technicalNotificationPath(String? path) {
+  if (path == null || !path.startsWith('/')) return null;
+  final uri = Uri.tryParse(path);
+  const supported = {
+    'attention',
+    'issues',
+    'users',
+    'data',
+    'notifications',
+    'activity',
+    'events',
+    'files',
+    'identity',
+  };
+  if (uri == null ||
+      uri.hasAuthority ||
+      uri.pathSegments.isEmpty ||
+      !supported.contains(uri.pathSegments.first)) {
+    return null;
+  }
+  final record = uri.queryParameters['record'];
+  if (uri.path.startsWith('/data/') && record != null) {
+    return '${uri.path}/${Uri.encodeComponent(record)}';
+  }
+  return uri.path == '/identity'
+      ? uri.replace(path: '/identity-attempts').toString()
+      : uri.toString();
 }

@@ -248,6 +248,9 @@ export class TechnicalController {
                 where: { accountId: req.tech.id },
                 data: { revokedAt: new Date() },
             }),
+            this.tech.prisma.panelNativePush.deleteMany({
+                where: { audience: 'TECHNICAL', actorId: req.tech.id },
+            }),
         ]);
         return { ok: true };
     }
@@ -692,6 +695,10 @@ export class TechnicalController {
             where: { id, accountId: req.tech.id },
             data: { acknowledgedAt: new Date() },
         });
+    }
+    @Post('native-push') nativePush(@Req() req: any, @Body() body: any) {
+        allow(req, 'events');
+        return this.attention.nativeSubscription('TECHNICAL', req.tech.id, body);
     }
     @Get('push-key') pushKey(@Req() req: any) {
         allow(req, 'events');

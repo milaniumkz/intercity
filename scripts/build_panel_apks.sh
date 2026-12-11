@@ -24,8 +24,8 @@ for panel in "${panels[@]}"; do
   build=3
   if [[ "$panel" == technical ]]; then
     target=lib/technical_main.dart
-    version=2.1
-    build=4
+    version=2.2
+    build=5
   fi
   flutter build apk --release --no-pub --flavor "$panel" --target "$target" \
     --dart-define="INTERCITY_API_BASE_URL=$INTERCITY_API_BASE_URL" \

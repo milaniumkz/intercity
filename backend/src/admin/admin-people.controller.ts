@@ -19,6 +19,10 @@ export class AdminPeopleController {
  @Post('attention/:id/read') async attentionRead(@Request()req,@Param('id')id:string){return this.attention.acknowledge('ADMIN',req.user.sub,id);}
  @Get('attention/push-key') async attentionKey(@Request()req){if(!await this.db.user.count({where:{id:req.user.sub,role:'ADMIN',blockedAt:null}}))throw new ForbiddenException('Требуется доступ администратора');return{publicKey:this.push.publicKey()};}
  @Post('attention/push-subscribe') async attentionSubscribe(@Request()req,@Body()body:any){await this.attentionKey(req);try{return await this.push.subscribe(req.user.sub,body);}catch{throw new BadRequestException('Не удалось подключить уведомления');}}
+ @Post('attention/native-push') async nativePush(@Request() req, @Body() body: any) {
+  await this.attentionKey(req);
+  return this.attention.nativeSubscription('ADMIN', req.user.sub, body);
+ }
  @Get('people-cities') async cities(@Request()req,@Query('search')search:string){await this.permit(req,'users.manage');return this.db.city.findMany({where:{isActive:true,name:{contains:String(search||'').slice(0,100),mode:'insensitive'}},take:30,select:{id:true,name:true,countryCode:true,region:true},orderBy:{name:'asc'}});}
  @Get('people') @Header('Cache-Control','no-store') async people(@Request()req,@Query()q:any){await this.permit(req,q.kind==='driver'?'drivers.view':'users.view');return listCustomers(this.db,q);}
  @Get('people/:id') @Header('Cache-Control','no-store')
