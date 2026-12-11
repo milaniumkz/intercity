@@ -19,8 +19,6 @@ class CityOrderComposer extends StatelessWidget {
       required this.suggestions,
       required this.onSuggestionSelected,
       required this.searching,
-      required this.vehicleClass,
-      required this.onClassSelected,
       required this.paymentMethod,
       required this.onPaymentSelected,
       required this.cardAvailable,
@@ -66,9 +64,9 @@ class CityOrderComposer extends StatelessWidget {
   final void Function(bool) onAddressSubmitted;
   final List<Map<String, dynamic>> suggestions;
   final void Function(Map<String, dynamic>) onSuggestionSelected;
-  final String vehicleClass, paymentMethod, currency, routeMeta, message;
+  final String paymentMethod, currency, routeMeta, message;
   final String? price;
-  final ValueChanged<String> onClassSelected, onPaymentSelected;
+  final ValueChanged<String> onPaymentSelected;
   final VoidCallback onOrder, onRetry;
   final VoidCallback? onBack;
   final Widget? cardPanel;
@@ -226,33 +224,6 @@ class CityOrderComposer extends StatelessWidget {
                               value: noBargain,
                               onChanged: busy ? null : onNoBargainChanged,
                             ),
-                          const Text('Тариф',
-                              style: TextStyle(
-                                  fontSize: 12, fontWeight: FontWeight.w700)),
-                          const SizedBox(height: 6),
-                          Row(children: [
-                            for (final value in const [
-                              vehicleClassEconomy,
-                              vehicleClassOptimal,
-                              vehicleClassComfort,
-                              vehicleClassBusiness
-                            ])
-                              Expanded(
-                                  child: Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 2),
-                                      child: _option(context,
-                                          key: ValueKey('city-class-$value'),
-                                          label: vehicleClassLabel(value),
-                                          icon: value == vehicleClassBusiness
-                                              ? Icons.workspace_premium_rounded
-                                              : Icons.directions_car_rounded,
-                                          selected: vehicleClass == value,
-                                          onTap: busy
-                                              ? null
-                                              : () => onClassSelected(value))))
-                          ]),
-                          const SizedBox(height: 8),
                           Row(children: [
                             const Expanded(
                                 child: Text('Оплата',

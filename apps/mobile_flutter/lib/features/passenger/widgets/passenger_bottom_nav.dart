@@ -7,11 +7,9 @@ class PassengerBottomNav extends StatelessWidget {
   const PassengerBottomNav({
     super.key,
     required this.currentIndex,
-    this.onHome,
   });
 
   final int currentIndex;
-  final VoidCallback? onHome;
 
   @override
   Widget build(BuildContext context) {
@@ -47,25 +45,25 @@ class PassengerBottomNav extends StatelessWidget {
               _PassengerNavItem(
                 index: 0,
                 currentIndex: currentIndex,
-                icon: Icons.home_outlined,
-                selectedIcon: Icons.home_rounded,
-                label: 'Главная',
+                icon: Icons.local_taxi_outlined,
+                selectedIcon: Icons.local_taxi_rounded,
+                label: 'Город',
                 onTap: () => _go(context, 0),
               ),
               _PassengerNavItem(
                 index: 1,
                 currentIndex: currentIndex,
-                icon: Icons.local_taxi_outlined,
-                selectedIcon: Icons.local_taxi_rounded,
-                label: 'Поездки',
+                icon: Icons.route_outlined,
+                selectedIcon: Icons.route_rounded,
+                label: 'Межгород',
                 onTap: () => _go(context, 1),
               ),
               _PassengerNavItem(
                 index: 2,
                 currentIndex: currentIndex,
-                icon: Icons.stars_outlined,
-                selectedIcon: Icons.stars_rounded,
-                label: 'Бонусы',
+                icon: Icons.inventory_2_outlined,
+                selectedIcon: Icons.inventory_2_rounded,
+                label: 'Доставка',
                 onTap: () => _go(context, 2),
               ),
               _PassengerNavItem(
@@ -84,20 +82,15 @@ class PassengerBottomNav extends StatelessWidget {
   }
 
   void _go(BuildContext context, int index) {
-    if (index == 0 && onHome != null) {
-      onHome!();
-      return;
-    }
-    if (index == currentIndex) return;
     switch (index) {
       case 0:
-        context.go('/order');
+        context.go('/order/auction');
         break;
       case 1:
-        context.go('/orders-history');
+        context.go('/order/intercity_start');
         break;
       case 2:
-        context.go('/wallet');
+        context.go('/order/delivery');
         break;
       case 3:
         context.go('/profile');
@@ -132,6 +125,7 @@ class _PassengerNavItem extends StatelessWidget {
         isDark ? Colors.white.withValues(alpha: 0.68) : const Color(0xFF7D7892);
     return Expanded(
       child: InkWell(
+        key: ValueKey('passenger-nav-$index'),
         onTap: onTap,
         borderRadius: BorderRadius.circular(22),
         child: AnimatedContainer(

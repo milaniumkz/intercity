@@ -801,7 +801,12 @@ class _OrderSearchingPageState extends State<OrderSearchingPage> {
         RidePaymentInstructions(trip: _order),
         VtbTripPaymentPanel(
             api: _api, kind: 'CITY', tripId: widget.orderId, trip: _order),
-        const PassengerBottomNav(currentIndex: 0),
+        PassengerBottomNav(
+          currentIndex:
+              _order?['mode'] == 'CARGO' || _order?['mode'] == 'DELIVERY'
+                  ? 2
+                  : 0,
+        ),
       ]),
       backgroundColor: isDark ? AppTheme.darkBackground : AppTheme.lightSurface,
       resizeToAvoidBottomInset: !showAuctionOffers,
@@ -1077,7 +1082,12 @@ class _OrderSearchingPageState extends State<OrderSearchingPage> {
         RidePaymentInstructions(trip: _order),
         VtbTripPaymentPanel(
             api: _api, kind: 'CITY', tripId: widget.orderId, trip: _order),
-        const PassengerBottomNav(currentIndex: 0),
+        PassengerBottomNav(
+          currentIndex:
+              _order?['mode'] == 'CARGO' || _order?['mode'] == 'DELIVERY'
+                  ? 2
+                  : 0,
+        ),
       ]),
       backgroundColor: isDark ? AppTheme.darkBackground : AppTheme.lightSurface,
       body: SafeArea(
@@ -1351,7 +1361,12 @@ class _OrderSearchingPageState extends State<OrderSearchingPage> {
         RidePaymentInstructions(trip: _order),
         VtbTripPaymentPanel(
             api: _api, kind: 'CITY', tripId: widget.orderId, trip: _order),
-        const PassengerBottomNav(currentIndex: 0),
+        PassengerBottomNav(
+          currentIndex:
+              _order?['mode'] == 'CARGO' || _order?['mode'] == 'DELIVERY'
+                  ? 2
+                  : 0,
+        ),
       ]),
       backgroundColor: isDark ? AppTheme.darkBackground : AppTheme.lightSurface,
       body: SafeArea(

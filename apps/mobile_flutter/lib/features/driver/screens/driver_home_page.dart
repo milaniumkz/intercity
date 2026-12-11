@@ -115,6 +115,7 @@ class _DriverHomePageState extends State<DriverHomePage>
   int _feedTab = 0;
   int _deliveryFeedTab = 0;
   List<Map<String, dynamic>> _cityFeedOrders = const [];
+  int _cityFeedRequestId = 0;
   final _homeControlsKey = GlobalKey();
   bool _showHomeWithActiveTrip = false;
   String? _openedIntercityTripFromFeed;
@@ -1093,9 +1094,6 @@ class _DriverHomePageState extends State<DriverHomePage>
     final fromAddress = (order['fromAddress'] ?? 'Точка подачи').toString();
     final toAddress = (order['toAddress'] ?? 'Точка назначения').toString();
     final paymentLabel = paymentMethodLabel(order['paymentMethod']?.toString());
-    final vehicleLabel = vehicleClassLabel(
-      order['vehicleClass']?.toString() ?? '',
-    );
     final auctionPriceController = TextEditingController();
     final suggestedOfferPrices = _buildAuctionOfferPriceSuggestions(order);
     var completed = false;
@@ -1446,13 +1444,6 @@ class _DriverHomePageState extends State<DriverHomePage>
                                         _offerInfoChip(
                                           icon: Icons.credit_card_rounded,
                                           label: 'Оплата: $paymentLabel',
-                                        ),
-                                      if ((order['vehicleClass'] ?? '')
-                                          .toString()
-                                          .isNotEmpty)
-                                        _offerInfoChip(
-                                          icon: Icons.event_seat_rounded,
-                                          label: 'Класс: $vehicleLabel',
                                         ),
                                       if (order['distanceKm'] is num)
                                         _offerInfoChip(
@@ -3205,7 +3196,8 @@ class _DriverHomePageState extends State<DriverHomePage>
     });
     if (_isOnline && _activeOrder == null) {
       _startNearbyPolling();
-      unawaited(_loadNearby(silent: true));
+      unawaited(_refreshCityFeed());
+      unawaited(_loadNearby(silent: true, urgent: true));
     }
   }
 
@@ -4411,9 +4403,12 @@ class _DriverHomePageState extends State<DriverHomePage>
   }
 
   Future<void> _refreshCityFeed() async {
+    final requestId = ++_cityFeedRequestId;
     try {
       final orders = await _loadOpenAuctions();
-      if (mounted) setState(() => _cityFeedOrders = orders);
+      if (mounted && requestId == _cityFeedRequestId) {
+        setState(() => _cityFeedOrders = orders);
+      }
     } catch (_) {
       // Keep the feed available during a temporary network failure.
     }
@@ -4623,7 +4618,7 @@ class _DriverHomePageState extends State<DriverHomePage>
                 (index) => setState(() => _feedTab = index)),
             if (_feedTab == 1)
               TextButton.icon(
-                onPressed: () => context.push('/driver/trip-create'),
+                onPressed: () => context.push('/driver/trip-create?publish=1'),
                 icon: const Icon(Icons.add),
                 label: const Text('Опубликовать маршрут'),
               ),
@@ -4721,20 +4716,43 @@ class _DriverHomePageState extends State<DriverHomePage>
       if (distance.isFinite) '${distance.toStringAsFixed(1)} км до подачи',
       if (order['myOffer'] is Map)
         'Моё предложение: ${(order['myOffer'] as Map)['price']}',
-      if (order['price'] != null)
-        '${order['price']} ${rideCurrencySymbol(order)}',
     ].join(' · ');
-    return ListTile(
-      key: ValueKey('driver-feed-order-${order['id']}'),
-      dense: true,
-      visualDensity: VisualDensity.compact,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 6),
-      title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
-      subtitle: subtitle.isEmpty
-          ? null
-          : Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis),
-      trailing: const Icon(Icons.chevron_right),
-      onTap: () => _openFeedOrder(order),
+    final colors = Theme.of(context).colorScheme;
+    final border = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(12),
+      side: BorderSide(
+        color: invited ? colors.primary : colors.outlineVariant,
+      ),
+    );
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Material(
+        color: invited ? colors.primaryContainer : colors.surfaceContainerLow,
+        shape: border,
+        clipBehavior: Clip.antiAlias,
+        child: ListTile(
+          key: ValueKey('driver-feed-order-${order['id']}'),
+          dense: true,
+          minVerticalPadding: 0,
+          visualDensity: VisualDensity.compact,
+          contentPadding: const EdgeInsets.symmetric(horizontal: 10),
+          title: Text(title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontWeight: FontWeight.w700)),
+          subtitle: subtitle.isEmpty
+              ? null
+              : Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis),
+          trailing: order['price'] == null
+              ? const Icon(Icons.chevron_right)
+              : Text(
+                  '${formatWalletAmount(order['price'])} ${rideCurrencySymbol(order)}',
+                  style: TextStyle(
+                      color: colors.primary, fontWeight: FontWeight.w800),
+                ),
+          onTap: () => _openFeedOrder(order),
+        ),
+      ),
     );
   }
 
@@ -4946,7 +4964,6 @@ class _DriverHomePageState extends State<DriverHomePage>
     final to = (order?['toAddress'] ?? 'Точка назначения').toString();
     final price = _formatDriverMoney(order?['price']);
     final payment = paymentMethodLabel(order?['paymentMethod']?.toString());
-    final vehicleClass = vehicleClassLabel(order?['vehicleClass']?.toString());
     final distance = (order?['distanceKm'] as num?)?.toStringAsFixed(0);
     final duration = order?['durationMinutes'] is num
         ? '~ ${(order!['durationMinutes'] as num).toStringAsFixed(0)} мин'
@@ -5013,13 +5030,6 @@ class _DriverHomePageState extends State<DriverHomePage>
                       to: to,
                     ),
                     const SizedBox(height: 12),
-                    _boardDriverInfoRow(
-                      icon: Icons.directions_car_filled_rounded,
-                      title: 'Класс',
-                      value: vehicleClass,
-                      trailing: vehicleClass,
-                    ),
-                    const SizedBox(height: 8),
                     _boardDriverInfoRow(
                       icon: Icons.credit_card_rounded,
                       title: 'Оплата',
@@ -5387,7 +5397,6 @@ class _DriverHomePageState extends State<DriverHomePage>
     final to = (order?['toAddress'] ?? 'Точка назначения').toString();
     final price = _formatDriverMoney(order?['price']);
     final payment = paymentMethodLabel(order?['paymentMethod']?.toString());
-    final vehicleClass = vehicleClassLabel(order?['vehicleClass']?.toString());
     final dateText =
         (order?['scheduledAt'] ?? order?['createdAt'] ?? 'Дата уточняется')
             .toString();
@@ -5467,13 +5476,6 @@ class _DriverHomePageState extends State<DriverHomePage>
                       ],
                     ),
                     const SizedBox(height: 10),
-                    _boardDriverInfoRow(
-                      icon: Icons.directions_car_filled_rounded,
-                      title: 'Класс',
-                      value: vehicleClass,
-                      trailing: '',
-                    ),
-                    const SizedBox(height: 8),
                     _boardDriverInfoRow(
                       icon: Icons.credit_card_rounded,
                       title: 'Оплата',
@@ -5778,7 +5780,6 @@ class _DriverHomePageState extends State<DriverHomePage>
           Row(
             children: [
               Expanded(child: _boardMiniInfoPlain('Пассажир', '1')),
-              Expanded(child: _boardMiniInfoPlain('Класс', 'Комфорт')),
             ],
           ),
         ],

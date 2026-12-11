@@ -60,43 +60,50 @@ class _LocationApi extends ApiClient {
 
 void main() {
   testWidgets(
-      'Home returns from delivery and cargo forms to mode choice 20 times without clearing addresses',
+      'passenger menu opens city, intercity, delivery and profile directly',
       (tester) async {
     FlutterSecureStorage.setMockInitialValues({});
     tester.view.physicalSize = const Size(393, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     addTearDown(AppPreferences.clearOrderDraft);
-    await AppPreferences.setOrderDraft(
-        jsonEncode({'modeIndex': 0, 'fromText': 'QA исходный адрес'}));
     final api = _LocationApi()..mapHomeEnabled = true;
     final router = GoRouter(initialLocation: '/order', routes: [
       GoRoute(
           path: '/order',
           builder: (_, __) => OrderScreen(
-              apiClient: api, autoLocateOnStart: false, enableLiveMap: false))
+              apiClient: api, autoLocateOnStart: false, enableLiveMap: false)),
+      GoRoute(
+          path: '/order/:stage',
+          builder: (_, state) => OrderScreen(
+              key: ValueKey(state.uri.path),
+              routeStage: state.pathParameters['stage'],
+              apiClient: api,
+              autoLocateOnStart: false,
+              enableLiveMap: false)),
+      GoRoute(
+          path: '/profile', builder: (_, __) => const Text('Профиль открыт')),
     ]);
     addTearDown(router.dispose);
     await tester.pumpWidget(MaterialApp.router(routerConfig: router));
     await tester.pumpAndSettle();
-    for (var round = 0; round < 20; round++) {
-      for (final mode in ['По городу', 'Грузовые']) {
-        await tester.tap(find.text('Доставка').first);
-        await tester.pumpAndSettle();
-        await tester.ensureVisible(find.text(mode));
-        await tester.tap(find.text(mode));
-        await tester.pumpAndSettle();
-        expect(find.text('Далее'), findsOneWidget,
-            reason: '$mode opened, round $round');
-        await tester.tap(find.text('Главная'));
-        await tester.pumpAndSettle();
-        expect(find.text('Выберите режим'), findsOneWidget,
-            reason: 'Home from $mode, round $round');
-        final draft = jsonDecode((await AppPreferences.getOrderDraft())!);
-        expect(draft['fromText'], 'QA исходный адрес');
-        expect(tester.takeException(), isNull);
+    for (final (index, path) in [
+      (0, '/order/auction'),
+      (1, '/order/intercity_start'),
+      (2, '/order/delivery'),
+      (3, '/profile'),
+    ]) {
+      await tester.tap(find.byKey(ValueKey('passenger-nav-$index')));
+      await tester.pumpAndSettle();
+      expect(router.routeInformationProvider.value.uri.path, path);
+      if (index == 0) {
+        expect(
+            find.byKey(const ValueKey('taxi-passenger-price')), findsOneWidget);
+      } else if (index == 2) {
+        expect(find.text('Выберите тип доставки'), findsOneWidget);
       }
     }
+    expect(find.text('Профиль открыт'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -209,7 +216,7 @@ void main() {
       expect(find.text('Выберите режим'), findsOneWidget);
       expect(find.text('Указать куда'), findsNothing);
       expect(find.text('Моё местоположение'), findsNothing);
-      await tester.tap(find.text(entry.key));
+      await tester.tap(find.text(entry.key).first);
       await tester.pumpAndSettle();
       expect(router.routeInformationProvider.value.uri.path, entry.value);
       if (entry.key == 'Доставка') {

@@ -1736,6 +1736,16 @@ class _ProfilePageState extends ConsumerState<ProfilePage>
                           onTap: _openPaymentInfo,
                         ),
                         _profileActionTile(
+                          icon: Icons.stars_outlined,
+                          title: LocalizationService.translate(
+                              'Бонусы', 'Бонустар'),
+                          subtitle: LocalizationService.translate(
+                            'Баланс и операции',
+                            'Теңгерім мен операциялар',
+                          ),
+                          onTap: () => _openAndRefresh('/wallet'),
+                        ),
+                        _profileActionTile(
                           icon: Icons.history_rounded,
                           title: LocalizationService.translate(
                             'История поездок',

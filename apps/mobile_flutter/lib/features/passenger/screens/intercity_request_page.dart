@@ -59,6 +59,10 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
   bool _hasFittedMap = false;
   Map<String, dynamic>? _request;
   List<Map<String, dynamic>> _matchingDrivers = const [];
+  final _driversFeedKey = GlobalKey();
+  bool _matchingDriversLoading = false;
+  bool _matchingDriversLoaded = false;
+  String? _matchingDriversError;
   final Set<String> _invitingDrivers = {};
   bool _loading = true;
   bool _actionBusy = false;
@@ -213,19 +217,36 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
   }
 
   Future<void> _loadMatchingDrivers() async {
+    if (_matchingDriversLoading) return;
+    setState(() => _matchingDriversLoading = true);
     try {
       final response =
           await _api.get('/intercity/requests/${widget.requestId}/drivers');
-      if (!mounted || _request?['status'] != 'OPEN' || response.data is! List) {
-        return;
-      }
+      if (!mounted || _request?['status'] != 'OPEN') return;
       final drivers = (response.data as List)
           .whereType<Map>()
           .map(Map<String, dynamic>.from)
           .toList();
-      setState(() => _matchingDrivers = drivers);
-    } catch (_) {
-      // Driver suggestions are independent of the current request status.
+      setState(() {
+        _matchingDrivers = drivers;
+        _matchingDriversLoaded = true;
+        _matchingDriversError = null;
+      });
+    } catch (error) {
+      if (mounted)
+        setState(() => _matchingDriversError = errorMessageRu(error));
+    } finally {
+      if (mounted) setState(() => _matchingDriversLoading = false);
+    }
+  }
+
+  Future<void> _showDriverRoutes() async {
+    unawaited(_loadMatchingDrivers());
+    if (!_sheetController.isAttached) return;
+    await _sheetController.animateTo(0.88,
+        duration: const Duration(milliseconds: 220), curve: Curves.easeOut);
+    if (_driversFeedKey.currentContext case final context?) {
+      await Scrollable.ensureVisible(context);
     }
   }
 
@@ -236,6 +257,13 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
     try {
       await _api.post('/intercity/requests/${widget.requestId}/invite-driver',
           data: {'driverId': id});
+      if (!mounted) return;
+      setState(() {
+        _matchingDrivers = [
+          for (final entry in _matchingDrivers)
+            entry['driverId'] == id ? {...entry, 'status': 'INVITED'} : entry,
+        ];
+      });
       await _loadMatchingDrivers();
     } catch (error) {
       if (mounted) {
@@ -264,11 +292,23 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
   }
 
   Widget _publishedDriverRoutes() => Column(
+        key: _driversFeedKey,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const Text('Маршруты водителей на эту дату',
               style: TextStyle(fontWeight: FontWeight.bold)),
-          if (_matchingDrivers.isEmpty)
+          if (_matchingDriversError != null)
+            TextButton.icon(
+              onPressed: _loadMatchingDrivers,
+              icon: const Icon(Icons.refresh),
+              label: const Text('Не удалось загрузить маршруты. Повторить'),
+            )
+          else if (!_matchingDriversLoaded)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 8),
+              child: Text('Загружаем маршруты водителей…'),
+            )
+          else if (_matchingDrivers.isEmpty)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 8),
               child: Text('Подходящих опубликованных маршрутов пока нет'),
@@ -288,19 +328,29 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
                         (driver['departureOffsetMinutes'] as num?)?.toInt()),
                 '${driver['seatsAvailable']} мест',
               ].join(' · ')),
-              onTap: driver['status'] == null &&
+              onTap: !const [
+                        'INVITED',
+                        'INVITE_DECLINED',
+                        'PENDING',
+                        'ACCEPTED'
+                      ].contains(driver['status']) &&
                       !_invitingDrivers.contains('${driver['driverId']}')
                   ? () => _inviteDriver(driver)
                   : null,
               trailing: TextButton(
-                onPressed: driver['status'] == null &&
+                onPressed: !const [
+                          'INVITED',
+                          'INVITE_DECLINED',
+                          'PENDING',
+                          'ACCEPTED'
+                        ].contains(driver['status']) &&
                         !_invitingDrivers.contains('${driver['driverId']}')
                     ? () => _inviteDriver(driver)
                     : null,
                 child: Text(switch (driver['status']) {
                   'INVITED' => 'Отправлено',
                   'INVITE_DECLINED' => 'Отклонено',
-                  'PENDING' => 'Есть ответ',
+                  'PENDING' || 'ACCEPTED' => 'Есть ответ',
                   _ => 'Предложить заказ',
                 }),
               ),
@@ -2120,6 +2170,7 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
             hasUnconfirmedLocation(request, isFrom: false));
     final normalizedStatus = status.toUpperCase();
     final timedOffers = requestType == 'INTERCITY';
+    final showDriverRoutes = timedOffers && normalizedStatus == 'OPEN';
     final useTopOffers = (timedOffers || requestType.startsWith('DELIVERY')) &&
         normalizedStatus == 'OPEN';
     final topOffers = useTopOffers
@@ -2153,7 +2204,9 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
             kind: 'INTERCITY',
             tripId: widget.requestId,
             trip: _request),
-        const PassengerBottomNav(currentIndex: 1),
+        PassengerBottomNav(
+            currentIndex:
+                _isDeliveryRequestType(_requestTypeOf(_request)) ? 2 : 1),
       ]),
       body: SafeArea(
         child: Stack(
@@ -2215,16 +2268,37 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
                             ),
                           ),
                           const SizedBox(height: 2),
-                          Text(
-                            status.isEmpty
-                                ? 'Загружаем...'
-                                : status == 'OPEN'
-                                    ? 'Поиск водителя'
-                                    : 'Статус: $status',
-                            style: const TextStyle(
-                              color: Colors.white70,
-                              fontSize: 12,
-                            ),
+                          Row(
+                            children: [
+                              Expanded(
+                                  child: Text(
+                                status.isEmpty
+                                    ? 'Загружаем...'
+                                    : status == 'OPEN'
+                                        ? 'Поиск водителя'
+                                        : 'Статус: $status',
+                                style: const TextStyle(
+                                  color: Colors.white70,
+                                  fontSize: 12,
+                                ),
+                              )),
+                              if (showDriverRoutes)
+                                TextButton(
+                                  key: const ValueKey(
+                                      'passenger-matching-drivers'),
+                                  onPressed: _showDriverRoutes,
+                                  style: TextButton.styleFrom(
+                                    foregroundColor: Colors.white,
+                                    minimumSize: const Size(0, 30),
+                                    tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                    visualDensity: VisualDensity.compact,
+                                  ),
+                                  child: Text(_matchingDriversLoaded
+                                      ? 'Водители (${_matchingDrivers.length})'
+                                      : 'Водители'),
+                                ),
+                            ],
                           ),
                         ],
                       ),
@@ -2262,11 +2336,13 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
             Positioned.fill(
               child: DraggableScrollableSheet(
                 controller: _sheetController,
-                initialChildSize: topOffers.isNotEmpty ? 0.32 : 0.50,
+                initialChildSize: topOffers.isNotEmpty
+                    ? 0.32
+                    : (showDriverRoutes ? 0.64 : 0.50),
                 minChildSize: 0.18,
                 maxChildSize: 0.90,
                 snap: true,
-                snapSizes: const [0.18, 0.32, 0.50, 0.90],
+                snapSizes: const [0.18, 0.32, 0.50, 0.64, 0.90],
                 builder: (context, scrollController) => Container(
                   decoration: BoxDecoration(
                     color: isDark
@@ -2527,7 +2603,9 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
             kind: 'INTERCITY',
             tripId: widget.requestId,
             trip: _request),
-        const PassengerBottomNav(currentIndex: 1),
+        PassengerBottomNav(
+            currentIndex:
+                _isDeliveryRequestType(_requestTypeOf(_request)) ? 2 : 1),
       ]),
       body: SafeArea(
         child: Stack(

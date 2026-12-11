@@ -14,10 +14,16 @@ test('city auction broadcasts, delayed acceptance and missed auctions stay avail
   const dispatch=new AutoDispatchService(p,realtime,push);const geo={reverseGeocode:async()=>({cityId:city.id,currency:'KZT'}),getRoute:async()=>({distance:2.1,duration:4})};const service=new OrdersService(p,geo,dispatch,realtime,push,{state:async()=>null});const driverApi=new DriverService(p,{},realtime,push,dispatch);
   const create=()=>service.createOrder(passenger.id,{fromLat:49.95,fromLng:82.6,toLat:49.96,toLng:82.61,fromAddress:'A',toAddress:'B',mode:'CITY',requestType:'CITY_AUCTION',desiredPrice:700,vehicleClass:'ECONOMY',paymentMethod:'CASH'});
   const score=async d=>(await p.driverServiceStats.findUnique({where:{driverId:d.id}})).activityScore;
-  const order=await create();assert.equal(order.price,700);assert.equal(order.vehicleClass,'ECONOMY');assert.equal(order.distanceKm,2.1);assert.equal(pushes.length,4);
+  const order=await create();assert.equal(order.price,700);assert.equal(order.vehicleClass,null);assert.equal(order.distanceKm,2.1);assert.equal(pushes.length,4);
   for(const d of drivers)assert.ok((await driverApi.getNearbyOrders(d.userId)).some(o=>o.id===order.id));
   const offer=await service.createOrderOffer(order.id,drivers[0].userId,{price:700});assert.ok(offer.expiresAt-new Date()>55000 && offer.expiresAt-new Date()<=60000);assert.equal((await p.order.findUnique({where:{id:order.id}})).driverId,null);
-  assert.deepEqual(await driverApi.getNearbyOrders(drivers[0].userId),[]);await service.rejectOrderOffer(offer.id,passenger.id);assert.equal(await score(drivers[0]),82);await assert.rejects(service.acceptOrderOffer(offer.id,passenger.id));
+  const another=await p.order.create({data:{passengerId:passenger.id,cityId:city.id,mode:'CITY',requestType:'CITY_AUCTION',fromLat:49.95,fromLng:82.6,toLat:49.96,toLng:82.61,fromAddress:'Other A',toAddress:'Other B',price:750,priceSource:'DRIVER_OFFER',status:'SEARCHING_DRIVER',paymentMethod:'CASH'}});
+  assert.ok((await driverApi.getNearbyOrders(drivers[0].userId,true)).some(item=>item.id===another.id));
+  assert.deepEqual(await driverApi.getNearbyOrders(drivers[0].userId),[]);
+  await service.rejectOrderOffer(offer.id,passenger.id);
+  assert.ok((await driverApi.getNearbyOrders(drivers[0].userId,true)).some(item=>item.id===another.id));
+  await p.order.delete({where:{id:another.id}});
+  assert.equal(await score(drivers[0]),82);await assert.rejects(service.acceptOrderOffer(offer.id,passenger.id));
   const rejectedView=await service.getOrder(order.id,{userId:drivers[0].userId,role:'PASSENGER'});assert.equal(rejectedView.offers.find(item=>item.id===offer.id).status,'REJECTED');await assert.rejects(service.getOrder(order.id,{userId:'unrelated-user',role:'PASSENGER'}));
   const expired=await service.createOrderOffer(order.id,drivers[1].userId,{price:800});await p.orderOffer.update({where:{id:expired.id},data:{expiresAt:new Date(Date.now()-16000)}});await assert.rejects(service.acceptOrderOffer(expired.id,passenger.id));
   await driverApi.rejectOrder(drivers[2].userId,order.id);assert.equal(await score(drivers[2]),79);

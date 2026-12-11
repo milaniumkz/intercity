@@ -284,6 +284,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('Ждём подтверждения пассажира'), findsOneWidget);
     expect(events.hasListener, isTrue);
+    expect(api.feedLoads, greaterThan(0));
+    api.showNewOrder = true;
     events.add({
       'event': 'order-event',
       'data': {
@@ -299,6 +301,8 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(find.text('Ждём подтверждения пассажира'), findsNothing);
+    expect(
+        find.byKey(const ValueKey('driver-feed-order-next')), findsOneWidget);
     api.pending.complete(Response(
         requestOptions: RequestOptions(path: '/orders/auction'),
         data: {
@@ -460,11 +464,26 @@ class _AuctionBoardApi extends _HomeApi {
 }
 
 class _WaitingApi extends _HomeApi {
+  int feedLoads = 0;
+  bool showNewOrder = false;
   final pending = Completer<Response<dynamic>>();
   @override
   Future<Response<dynamic>> get(String path,
       {Map<String, dynamic>? queryParameters, Options? options}) async {
     if (path == '/orders/auction') return pending.future;
+    if (path == '/driver/orders/auction') {
+      feedLoads++;
+      return Response(requestOptions: RequestOptions(path: path), data: [
+        if (showNewOrder)
+          {
+            'id': 'next',
+            'requestType': 'CITY_AUCTION',
+            'fromAddress': 'Точка подачи',
+            'toAddress': 'Назначение',
+            'price': 950,
+          },
+      ]);
+    }
     final response = await super
         .get(path, queryParameters: queryParameters, options: options);
     if (path == '/driver/profile') {

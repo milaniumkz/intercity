@@ -29,13 +29,6 @@ import { PushService } from '../notifications/push.service';
 
 @Injectable()
 export class OrdersService {
-    private static readonly FIXED_CITY_VEHICLE_CLASSES = [
-        'ECONOMY',
-        'OPTIMAL',
-        'COMFORT',
-        'BUSINESS',
-    ] as const;
-
     constructor(
         private prisma: PrismaService,
         private geoService: GeoService,
@@ -84,18 +77,6 @@ export class OrdersService {
         return 'CASH';
     }
 
-    private normalizeVehicleClass(raw?: string | null) {
-        const normalized = (raw || '').trim().toUpperCase();
-        if (
-            OrdersService.FIXED_CITY_VEHICLE_CLASSES.includes(
-                normalized as (typeof OrdersService.FIXED_CITY_VEHICLE_CLASSES)[number],
-            )
-        ) {
-            return normalized;
-        }
-        return 'ECONOMY';
-    }
-
     private normalizePhoneDigits(value?: string | null) {
         let digits = (value || '').replace(/\D/g, '');
         if (digits.length === 11 && digits.startsWith('8')) {
@@ -109,31 +90,28 @@ export class OrdersService {
         return digits.startsWith('76') || digits.startsWith('77');
     }
 
-    private async resolveCityTariff(cityId: string | null, vehicleClass = 'ECONOMY') {
+    private async resolveCityTariff(cityId: string | null) {
         const tariffs = cityId ? await this.prisma.tariffCity.findMany({
             where: { cityId, isActive: true },
             orderBy: { basePrice: 'asc' },
         }) : [];
         if (tariffs.length === 0) {
-            if (!cityId) return { tariff: null as any, multiplier: 1 };
-            const tariff = await this.prisma.$transaction(async tx => {
+            if (!cityId) return null;
+            return this.prisma.$transaction(async tx => {
                 await tx.$queryRaw`SELECT id FROM "City" WHERE id=${cityId} FOR UPDATE`;
                 const city = await tx.city.findUnique({where:{id:cityId}});
                 if (!city?.isActive || !CITY_TARIFF_DEFAULTS[city.countryCode]) return null;
                 const existing = await tx.tariffCity.findMany({where:{cityId},orderBy:{basePrice:'asc'}});
-                const active = existing.find(rate => rate.isActive);
+                const active = existing.find(rate => rate.isActive && rate.vehicleClass === 'ECONOMY')
+                    ?? existing.find(rate => rate.isActive);
                 if (active) return active;
                 // Explicitly disabled tariffs must stay disabled.
                 if (existing.length) return null;
-                return tx.tariffCity.create({data:{cityId,name:'Эконом — базовый тариф',...await cityTariffDefaults(tx, city.countryCode)}});
+                return tx.tariffCity.create({data:{cityId,name:'Городской тариф',...await cityTariffDefaults(tx, city.countryCode)}});
             });
-            return { tariff: tariff && (tariff.vehicleClass || 'ECONOMY') === vehicleClass ? tariff : null, multiplier: 1 };
         }
 
-        return {
-            tariff: tariffs.find(rate => (rate.vehicleClass || 'ECONOMY') === vehicleClass),
-            multiplier: 1,
-        };
+        return tariffs.find(rate => rate.vehicleClass === 'ECONOMY') ?? tariffs[0];
     }
 
     async previewOrder(dto: PreviewOrderDto) {
@@ -182,12 +160,6 @@ export class OrdersService {
         const isCityAuction = requestType === 'CITY_AUCTION';
         const cargoOffer = mode === 'CARGO' && dto.desiredPrice != null;
         const passengerPrice = isCityAuction || cargoOffer;
-        if (mode === 'CITY' && !isCityAuction && !dto.vehicleClass) {
-            throw new BadRequestException('Vehicle class is required for fixed city order');
-        }
-        const vehicleClass = mode === 'CITY'
-            ? this.normalizeVehicleClass(dto.vehicleClass || 'ECONOMY')
-            : null;
         if (passengerPrice && (!Number.isFinite(dto.desiredPrice) || Math.round(dto.desiredPrice! * 100) <= 0)) {
             throw new BadRequestException('Укажите желаемую цену поездки');
         }
@@ -261,7 +233,6 @@ export class OrdersService {
                     priceSource: passengerPrice ? 'DRIVER_OFFER' : 'SYSTEM',
                     paymentMethod,
                     paymentCardId,
-                    vehicleClass,
                     comment: dto.comment?.trim() || null,
                     hasUnconfirmedLocation: false,
                     distanceKm: preview.distance,
@@ -349,16 +320,12 @@ export class OrdersService {
         cityId = geoResult?.cityId;
 
         if (mode === 'CITY') {
-            const resolved = await this.resolveCityTariff(cityId, this.normalizeVehicleClass(dto.vehicleClass || 'ECONOMY'));
-            tariff = resolved.tariff;
-            if (!tariff) throw new BadRequestException('City tariff is not configured for selected vehicle class');
-            if (tariff) {
-                const multiplier = resolved.multiplier || 1;
-                price = Math.max(
-                    tariff.minPrice * multiplier,
-                    (tariff.basePrice + (route.distance * tariff.pricePerKm) + (route.duration * tariff.pricePerMin)) * multiplier
-                );
-            }
+            tariff = await this.resolveCityTariff(cityId);
+            if (!tariff) throw new BadRequestException('Для города не настроен тариф');
+            price = Math.max(
+                tariff.minPrice,
+                tariff.basePrice + route.distance * tariff.pricePerKm + route.duration * tariff.pricePerMin,
+            );
         } else if (mode === 'CARGO') {
             tariff = await this.prisma.tariffCargo.findFirst({
                 where: { isActive: true, countryCode: geoResult.currency === 'RUB' ? 'RU' : 'KZ' },

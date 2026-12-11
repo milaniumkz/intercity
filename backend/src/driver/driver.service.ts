@@ -480,20 +480,22 @@ export class DriverService {
             throw new BadRequestException('Driver activity is zero');
         }
 
-        const waitingAuctionOffer = await (this.prisma as any).orderOffer.findFirst({
-            where: {
-                driverId: profile.id,
-                status: 'PENDING',
-                expiresAt: { gt: new Date() },
-                order: {
-                    requestType: 'CITY_AUCTION',
-                    status: 'SEARCHING_DRIVER',
+        if (!auctionBoard) {
+            const waitingAuctionOffer = await (this.prisma as any).orderOffer.findFirst({
+                where: {
+                    driverId: profile.id,
+                    status: 'PENDING',
+                    expiresAt: { gt: new Date() },
+                    order: {
+                        requestType: 'CITY_AUCTION',
+                        status: 'SEARCHING_DRIVER',
+                    },
                 },
-            },
-            select: { id: true },
-        });
-        if (waitingAuctionOffer) {
-            return [];
+                select: { id: true },
+            });
+            if (waitingAuctionOffer) {
+                return [];
+            }
         }
 
         if (auctionBoard && (!['ACTIVE', 'APPROVED'].includes(profile.status) || (!profile.acceptCityAuction && !profile.acceptCargo) || !profile.online.cityId ||
@@ -624,7 +626,6 @@ export class DriverService {
             price: order.price,
             currency: order.currency,
             paymentMethod: order.paymentMethod,
-            vehicleClass: order.vehicleClass,
             fromAddress: order.fromAddress,
             toAddress: order.toAddress,
             distanceKm: order.distanceKm,

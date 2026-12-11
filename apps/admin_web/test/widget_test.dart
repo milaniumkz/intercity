@@ -109,7 +109,7 @@ void main() {
     expect(find.widgetWithText(TextField, 'ID водителя'), findsNothing);
     await tester.tap(find.widgetWithText(ListTile, 'Олег'));
     await tester.pumpAndSettle();
-    final settings = find.text('Класс и настройки');
+    final settings = find.text('Настройки водителя');
     await tester.ensureVisible(settings);
     await tester.tap(settings);
     await tester.pumpAndSettle();

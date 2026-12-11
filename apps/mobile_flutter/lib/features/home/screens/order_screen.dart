@@ -500,13 +500,13 @@ class _OrderScreenState extends State<OrderScreen> {
   bool _noBargain = false;
   int _deliveryModeIndex = 0; // 0 city, 1 intercity, 2 rf
   int? _mapHomeSelectedIndex = 1;
+  int get _passengerNavIndex => _modeIndex == 3 ? 2 : _modeIndex;
   int _orderStep = 0; // 0 mode, 1 route, 2 options, 3 confirm
   String _paymentMethod = paymentMethodCash;
   bool _savedCardReady = false;
   bool _showOnlineCards = true;
   Map<dynamic, dynamic>? _passengerBalances;
   String? _savedCardLast4;
-  String _vehicleClass = vehicleClassEconomy;
   bool _intercityWholeCabin = false;
   int _intercitySeats = 1;
   int _intercityBaggage = 1;
@@ -610,20 +610,6 @@ class _OrderScreenState extends State<OrderScreen> {
     return DateTime(now.year, now.month, now.day + 1, 9);
   }
 
-  void _returnToModeSelection() {
-    if (widget.routeStage != null) {
-      context.go('/order?step=0');
-      return;
-    }
-    setState(() {
-      _modeIndex = 0;
-      _deliveryModeIndex = 0;
-      _mapHomeSelectedIndex = null;
-      _resetOrderStep();
-    });
-    unawaited(_saveBoardDraft());
-  }
-
   void _resetOrderStep() {
     _orderStep = 0;
   }
@@ -706,9 +692,7 @@ class _OrderScreenState extends State<OrderScreen> {
       case 1:
         return _createActionHint;
       case 2:
-        return _requestType() == requestTypeCityFixed
-            ? 'Выберите класс автомобиля и способ оплаты.'
-            : 'Проверьте параметры и способ оплаты.';
+        return 'Проверьте параметры и способ оплаты.';
       default:
         return _createActionHint;
     }
@@ -718,6 +702,7 @@ class _OrderScreenState extends State<OrderScreen> {
   void initState() {
     super.initState();
     if (widget.routeStage == 'fixed') _cityModeIndex = 0;
+    if (widget.routeStage == 'delivery') _modeIndex = 2;
     _searchNetwork =
         networkRecoveryEvents().listen((_) => _recoverAddressSearch());
     _locationLifecycle = AppLifecycleListener(onResume: () {
@@ -915,7 +900,6 @@ class _OrderScreenState extends State<OrderScreen> {
     final from = _fromLocation;
     final to = _toLocation;
     final draft = <String, dynamic>{
-      'vehicleClass': _vehicleClass,
       'auctionPrice': _auctionPriceController.text,
       'comment': _commentController.text,
       'itemDescription': _deliveryItemController.text,
@@ -993,7 +977,11 @@ class _OrderScreenState extends State<OrderScreen> {
           _intercityTripDate = chosenDate;
           _intercityDateConfirmed = true;
         }
-        _modeIndex = (draft['modeIndex'] as num?)?.toInt() ?? _modeIndex;
+        _modeIndex = switch (widget.routeStage) {
+          'auction' || 'fixed' => 0,
+          'delivery' => 2,
+          _ => (draft['modeIndex'] as num?)?.toInt() ?? _modeIndex,
+        };
         _cityModeIndex = widget.routeStage == 'fixed' ? 0 : 1;
         _noBargain = draft['noBargain'] == true;
         _deliveryModeIndex =
@@ -1007,7 +995,6 @@ class _OrderScreenState extends State<OrderScreen> {
                         : _cityModeIndex == 1
                             ? 1
                             : 0);
-        _vehicleClass = (draft['vehicleClass'] ?? _vehicleClass).toString();
         _auctionPriceController.text = (draft['auctionPrice'] ?? '').toString();
         _commentController.text = (draft['comment'] ?? '').toString();
         _deliveryItemController.text =
@@ -1420,17 +1407,6 @@ class _OrderScreenState extends State<OrderScreen> {
     return parts.isEmpty ? 'После выбора точек' : parts.join(' · ');
   }
 
-  Future<void> _selectVehicleClassAndContinue(String value) async {
-    setState(() {
-      _vehicleClass = value;
-      _boardPrice = null;
-      _boardRequestId++;
-    });
-    _ensureBoardPickupPoint();
-    await _goOrderBoard(_toLocation == null ? 'address' : 'fixed');
-    if (mounted) _scheduleAutoBoard();
-  }
-
   void _selectPaymentAndContinue(String value) {
     if (value == paymentMethodCard && _rideCurrency == 'RUB') {
       unawaited(_selectVtbTripCard());
@@ -1700,7 +1676,7 @@ class _OrderScreenState extends State<OrderScreen> {
       return _boardRoutePriceScreen();
     }
     if (_routeStage('class')) {
-      return _boardClassChoiceScreen();
+      return _boardAuctionCreateScreen();
     }
     if (_routeStage('payment')) {
       return _boardPaymentMethodScreen();
@@ -1775,8 +1751,7 @@ class _OrderScreenState extends State<OrderScreen> {
         !_loading;
 
     return Scaffold(
-      bottomNavigationBar:
-          PassengerBottomNav(currentIndex: 0, onHome: _returnToModeSelection),
+      bottomNavigationBar: PassengerBottomNav(currentIndex: _passengerNavIndex),
       backgroundColor:
           isDark ? AppTheme.darkBackground : AppTheme.lightBackground,
       body: ICPremiumBackground(
@@ -1880,8 +1855,7 @@ class _OrderScreenState extends State<OrderScreen> {
   Widget _boardOfflineScreen() {
     final theme = _boardUtilityTheme();
     return Scaffold(
-      bottomNavigationBar:
-          PassengerBottomNav(currentIndex: 0, onHome: _returnToModeSelection),
+      bottomNavigationBar: PassengerBottomNav(currentIndex: _passengerNavIndex),
       backgroundColor: theme.scaffoldBackgroundColor,
       body: ICPremiumBackground(
         padding: EdgeInsets.zero,
@@ -2016,8 +1990,7 @@ class _OrderScreenState extends State<OrderScreen> {
   Widget _boardAddressNotFoundScreen() {
     final theme = _boardUtilityTheme();
     return Scaffold(
-      bottomNavigationBar:
-          PassengerBottomNav(currentIndex: 0, onHome: _returnToModeSelection),
+      bottomNavigationBar: PassengerBottomNav(currentIndex: _passengerNavIndex),
       backgroundColor: theme.scaffoldBackgroundColor,
       body: ICPremiumBackground(
         padding: EdgeInsets.zero,
@@ -2356,8 +2329,7 @@ class _OrderScreenState extends State<OrderScreen> {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     return Scaffold(
-      bottomNavigationBar:
-          PassengerBottomNav(currentIndex: 0, onHome: _returnToModeSelection),
+      bottomNavigationBar: PassengerBottomNav(currentIndex: _passengerNavIndex),
       backgroundColor:
           isDark ? AppTheme.darkBackground : AppTheme.lightBackground,
       body: SafeArea(
@@ -2608,8 +2580,7 @@ class _OrderScreenState extends State<OrderScreen> {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     return Scaffold(
-      bottomNavigationBar:
-          PassengerBottomNav(currentIndex: 0, onHome: _returnToModeSelection),
+      bottomNavigationBar: PassengerBottomNav(currentIndex: _passengerNavIndex),
       backgroundColor:
           isDark ? AppTheme.darkBackground : AppTheme.lightBackground,
       body: ICPremiumBackground(
@@ -2807,8 +2778,7 @@ class _OrderScreenState extends State<OrderScreen> {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     return Scaffold(
-      bottomNavigationBar:
-          PassengerBottomNav(currentIndex: 0, onHome: _returnToModeSelection),
+      bottomNavigationBar: PassengerBottomNav(currentIndex: _passengerNavIndex),
       backgroundColor: isDark ? AppTheme.darkBackground : AppTheme.lightSurface,
       body: ICPremiumBackground(
         padding: EdgeInsets.zero,
@@ -3061,8 +3031,7 @@ class _OrderScreenState extends State<OrderScreen> {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     return Scaffold(
-      bottomNavigationBar:
-          PassengerBottomNav(currentIndex: 0, onHome: _returnToModeSelection),
+      bottomNavigationBar: PassengerBottomNav(currentIndex: _passengerNavIndex),
       backgroundColor: isDark ? AppTheme.darkBackground : AppTheme.lightSurface,
       body: SafeArea(
         child: Stack(
@@ -3282,118 +3251,114 @@ class _OrderScreenState extends State<OrderScreen> {
         !resolving &&
         !_loading;
     return Scaffold(
+        bottomNavigationBar:
+            _cityModeIndex == 1 && MediaQuery.viewInsetsOf(context).bottom == 0
+                ? const PassengerBottomNav(currentIndex: 0)
+                : null,
         body: SafeArea(
             child: CityOrderComposer(
-      map: _cityBookingMap(),
-      auctionPriceController:
-          _cityModeIndex == 1 ? _auctionPriceController : null,
-      minimumPriceHint: _minimumPriceHint,
-      noBargain: _noBargain,
-      onNoBargainChanged: _setNoBargain,
-      onAuctionPriceChanged: (_) {
-        setState(() {});
-        unawaited(_saveBoardDraft());
-      },
-      fromController: _fromController,
-      toController: _toController,
-      commentController: _commentController,
-      isFrom: _cityMapFieldIsFrom,
-      onFieldSelected: (value) => setState(() => _cityMapFieldIsFrom = value),
-      onAddressChanged: (value, from) {
-        setState(() => _cityMapFieldIsFrom = from);
-        _onAddressChanged(value, isFrom: from);
-      },
-      onAddressSubmitted: (from) =>
-          _searchAndSetAddress(isFrom: from, navigateAfterApply: false),
-      suggestions: suggestions,
-      onSuggestionSelected: (item) async {
-        final from = _cityMapFieldIsFrom;
-        await _applySuggestion(item, isFrom: from);
-        if (mounted && from) {
-          setState(() => _cityMapFieldIsFrom = false);
-        }
-      },
-      searching: resolving ||
-          (_cityMapFieldIsFrom ? _fromAddressSearching : _toAddressSearching),
-      vehicleClass: _vehicleClass,
-      onClassSelected: (value) {
-        if (value == _vehicleClass) return;
-        setState(() {
-          _vehicleClass = value;
-          _boardPrice = null;
-          _boardRequestId++;
-        });
-        unawaited(_saveBoardDraft());
-        _scheduleAutoBoard();
-      },
-      paymentMethod: _paymentMethod,
-      onPaymentSelected: (value) {
-        if (value == paymentMethodCard && _rideCurrency == 'RUB') {
-          unawaited(_selectVtbTripCard());
-          return;
-        }
-        if (value == paymentMethodCard && !_savedCardReady) {
-          setState(() => _cityCardsExpanded = !_cityCardsExpanded);
-          return;
-        }
-        if (!_paymentMethodEnabled(value)) return;
-        setState(() {
-          _paymentMethod = value;
-          _boardPrice = null;
-          _boardRequestId++;
-        });
-        unawaited(_saveBoardDraft());
-        _scheduleAutoBoard();
-      },
-      showOnlineCards: _showOnlineCards,
-      allowBonus: _canPayWithBonus,
-      allowFullBonus: _canPayFullBonus,
-      cardAvailable:
-          _savedCardReady || (_rideCurrency == 'RUB' && _vtbTripAvailable),
-      currency: _rideCurrency,
-      price: _cityModeIndex == 1
-          ? (_passengerAuctionPrice == null
-              ? null
-              : '${_passengerAuctionPrice!.toStringAsFixed(0)} ${rideCurrencySymbol({
-                      'currency': _rideCurrency
-                    })}')
-          : (_boardPrice == null ? null : _displayPrice),
-      routeMeta: _displayRouteMeta,
-      busy: _citySubmitting,
-      calculating: _loading || resolving,
-      canOrder: canOrder,
-      onOrder: () async {
-        if (!canOrder || _citySubmitting) return;
-        setState(() => _citySubmitting = true);
-        try {
-          await _create();
-        } finally {
-          if (mounted) setState(() => _citySubmitting = false);
-        }
-      },
-      message: _statusText == 'Стоимость рассчитана автоматически.'
-          ? ''
-          : _statusText,
-      onRetry: _fromLocation == null
-          ? () => _initMapCenterByLocation(forceCurrentLocation: true)
-          : _scheduleAutoBoard,
-      commentExpanded: _cityCommentExpanded,
-      onCommentToggle: () =>
-          setState(() => _cityCommentExpanded = !_cityCommentExpanded),
-      cardPanel: _showOnlineCards && _cityCardsExpanded
-          ? SavedPaymentCards(
-              apiClient: _api,
-              onReadyChanged: (ready, last4) {
-                if (mounted) {
-                  setState(() {
-                    _savedCardReady = ready;
-                    _savedCardLast4 = last4;
-                  });
-                }
-              })
-          : null,
-      onBack: () => context.go('/order'),
-    )));
+          map: _cityBookingMap(),
+          auctionPriceController:
+              _cityModeIndex == 1 ? _auctionPriceController : null,
+          minimumPriceHint: _minimumPriceHint,
+          noBargain: _noBargain,
+          onNoBargainChanged: _setNoBargain,
+          onAuctionPriceChanged: (_) {
+            setState(() {});
+            unawaited(_saveBoardDraft());
+          },
+          fromController: _fromController,
+          toController: _toController,
+          commentController: _commentController,
+          isFrom: _cityMapFieldIsFrom,
+          onFieldSelected: (value) =>
+              setState(() => _cityMapFieldIsFrom = value),
+          onAddressChanged: (value, from) {
+            setState(() => _cityMapFieldIsFrom = from);
+            _onAddressChanged(value, isFrom: from);
+          },
+          onAddressSubmitted: (from) =>
+              _searchAndSetAddress(isFrom: from, navigateAfterApply: false),
+          suggestions: suggestions,
+          onSuggestionSelected: (item) async {
+            final from = _cityMapFieldIsFrom;
+            await _applySuggestion(item, isFrom: from);
+            if (mounted && from) {
+              setState(() => _cityMapFieldIsFrom = false);
+            }
+          },
+          searching: resolving ||
+              (_cityMapFieldIsFrom
+                  ? _fromAddressSearching
+                  : _toAddressSearching),
+          paymentMethod: _paymentMethod,
+          onPaymentSelected: (value) {
+            if (value == paymentMethodCard && _rideCurrency == 'RUB') {
+              unawaited(_selectVtbTripCard());
+              return;
+            }
+            if (value == paymentMethodCard && !_savedCardReady) {
+              setState(() => _cityCardsExpanded = !_cityCardsExpanded);
+              return;
+            }
+            if (!_paymentMethodEnabled(value)) return;
+            setState(() {
+              _paymentMethod = value;
+              _boardPrice = null;
+              _boardRequestId++;
+            });
+            unawaited(_saveBoardDraft());
+            _scheduleAutoBoard();
+          },
+          showOnlineCards: _showOnlineCards,
+          allowBonus: _canPayWithBonus,
+          allowFullBonus: _canPayFullBonus,
+          cardAvailable:
+              _savedCardReady || (_rideCurrency == 'RUB' && _vtbTripAvailable),
+          currency: _rideCurrency,
+          price: _cityModeIndex == 1
+              ? (_passengerAuctionPrice == null
+                  ? null
+                  : '${_passengerAuctionPrice!.toStringAsFixed(0)} ${rideCurrencySymbol({
+                          'currency': _rideCurrency
+                        })}')
+              : (_boardPrice == null ? null : _displayPrice),
+          routeMeta: _displayRouteMeta,
+          busy: _citySubmitting,
+          calculating: _loading || resolving,
+          canOrder: canOrder,
+          onOrder: () async {
+            if (!canOrder || _citySubmitting) return;
+            setState(() => _citySubmitting = true);
+            try {
+              await _create();
+            } finally {
+              if (mounted) setState(() => _citySubmitting = false);
+            }
+          },
+          message: _statusText == 'Стоимость рассчитана автоматически.'
+              ? ''
+              : _statusText,
+          onRetry: _fromLocation == null
+              ? () => _initMapCenterByLocation(forceCurrentLocation: true)
+              : _scheduleAutoBoard,
+          commentExpanded: _cityCommentExpanded,
+          onCommentToggle: () =>
+              setState(() => _cityCommentExpanded = !_cityCommentExpanded),
+          cardPanel: _showOnlineCards && _cityCardsExpanded
+              ? SavedPaymentCards(
+                  apiClient: _api,
+                  onReadyChanged: (ready, last4) {
+                    if (mounted) {
+                      setState(() {
+                        _savedCardReady = ready;
+                        _savedCardLast4 = last4;
+                      });
+                    }
+                  })
+              : null,
+          onBack: () => context.go('/order'),
+        )));
   }
 
   Widget _cityBookingMap() {
@@ -3608,8 +3573,7 @@ class _OrderScreenState extends State<OrderScreen> {
     final isDark = theme.brightness == Brightness.dark;
     final hasRoute = _fromLocation != null && _toLocation != null;
     return Scaffold(
-      bottomNavigationBar:
-          PassengerBottomNav(currentIndex: 0, onHome: _returnToModeSelection),
+      bottomNavigationBar: PassengerBottomNav(currentIndex: _passengerNavIndex),
       backgroundColor: isDark ? AppTheme.darkBackground : AppTheme.lightSurface,
       body: SafeArea(
         child: Column(
@@ -3746,7 +3710,7 @@ class _OrderScreenState extends State<OrderScreen> {
                       const SizedBox(width: 10),
                       Expanded(
                         child: Text(
-                          '${vehicleClassLabel(_vehicleClass)} · $_displayRouteMeta',
+                          _displayRouteMeta,
                           style: TextStyle(
                             color: theme.colorScheme.onSurfaceVariant,
                             fontSize: 12,
@@ -3777,8 +3741,7 @@ class _OrderScreenState extends State<OrderScreen> {
     final hasDestination =
         _toLocation != null && _toController.text.trim().isNotEmpty;
     return Scaffold(
-      bottomNavigationBar:
-          PassengerBottomNav(currentIndex: 0, onHome: _returnToModeSelection),
+      bottomNavigationBar: PassengerBottomNav(currentIndex: _passengerNavIndex),
       backgroundColor: isDark ? AppTheme.darkBackground : AppTheme.lightSurface,
       body: SafeArea(
         child: Column(
@@ -3912,109 +3875,10 @@ class _OrderScreenState extends State<OrderScreen> {
                       _goOrderBoard('address');
                       return;
                     }
-                    _goOrderBoard('class');
+                    _goOrderBoard('payment');
                   },
                 ),
               ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _boardClassChoiceScreen() {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    return Scaffold(
-      bottomNavigationBar:
-          PassengerBottomNav(currentIndex: 0, onHome: _returnToModeSelection),
-      backgroundColor: isDark ? AppTheme.darkBackground : AppTheme.lightSurface,
-      body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
-          children: [
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _homeIconButton(Icons.arrow_back_rounded),
-                const SizedBox(height: 28),
-                Text(
-                  'Выберите класс',
-                  style: theme.textTheme.headlineSmall?.copyWith(
-                    fontWeight: FontWeight.w900,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  'Выберите уровень комфорта',
-                  style: TextStyle(
-                    color: theme.colorScheme.onSurfaceVariant,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 22),
-                _boardClassRow(
-                  'Эконом',
-                  'Для повседневных поездок',
-                  'После выбора адреса',
-                  Icons.local_taxi_rounded,
-                  _vehicleClass == vehicleClassEconomy,
-                  onTap: () =>
-                      _selectVehicleClassAndContinue(vehicleClassEconomy),
-                ),
-                const SizedBox(height: 12),
-                _boardClassRow(
-                  'Оптимал',
-                  'Больше пространства и комфорта',
-                  'После выбора адреса',
-                  Icons.directions_car_filled_rounded,
-                  _vehicleClass == vehicleClassOptimal,
-                  onTap: () =>
-                      _selectVehicleClassAndContinue(vehicleClassOptimal),
-                ),
-                const SizedBox(height: 12),
-                _boardClassRow(
-                  'Комфорт',
-                  'Максимальный комфорт в каждой детали',
-                  'После выбора адреса',
-                  Icons.check_circle_rounded,
-                  _vehicleClass == vehicleClassComfort,
-                  onTap: () =>
-                      _selectVehicleClassAndContinue(vehicleClassComfort),
-                ),
-                const SizedBox(height: 12),
-                _boardClassRow(
-                  'Бизнес',
-                  'Премиальный уровень и сервис',
-                  'После выбора адреса',
-                  Icons.workspace_premium_rounded,
-                  _vehicleClass == vehicleClassBusiness,
-                  onTap: () =>
-                      _selectVehicleClassAndContinue(vehicleClassBusiness),
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    const Icon(
-                      Icons.verified_user_outlined,
-                      color: AppTheme.primaryColor,
-                      size: 20,
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        'Фиксированная цена · Без скрытых платежей',
-                        style: TextStyle(
-                          color: theme.colorScheme.onSurfaceVariant,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
             ),
           ],
         ),
@@ -4026,8 +3890,7 @@ class _OrderScreenState extends State<OrderScreen> {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     return Scaffold(
-      bottomNavigationBar:
-          PassengerBottomNav(currentIndex: 0, onHome: _returnToModeSelection),
+      bottomNavigationBar: PassengerBottomNav(currentIndex: _passengerNavIndex),
       backgroundColor: isDark ? AppTheme.darkBackground : AppTheme.lightSurface,
       body: SafeArea(
         child: ListView(
@@ -4116,7 +3979,6 @@ class _OrderScreenState extends State<OrderScreen> {
                 Text(_displayPrice,
                     style: theme.textTheme.headlineSmall
                         ?.copyWith(fontWeight: FontWeight.w900)),
-                Text(vehicleClassLabel(_vehicleClass)),
                 const SizedBox(height: 16),
                 const Text(
                     'Нажимая «Заказать», вы принимаете условия пользовательского соглашения.',
@@ -4164,8 +4026,7 @@ class _OrderScreenState extends State<OrderScreen> {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     return Scaffold(
-      bottomNavigationBar:
-          PassengerBottomNav(currentIndex: 0, onHome: _returnToModeSelection),
+      bottomNavigationBar: PassengerBottomNav(currentIndex: _passengerNavIndex),
       backgroundColor: isDark ? AppTheme.darkBackground : AppTheme.lightSurface,
       body: SafeArea(
         child: ListView(
@@ -4214,11 +4075,6 @@ class _OrderScreenState extends State<OrderScreen> {
               ),
             ),
             const SizedBox(height: 18),
-            _boardConfirmRow(
-              'Класс',
-              vehicleClassLabel(_vehicleClass),
-              Icons.event_seat_rounded,
-            ),
             _boardConfirmRow(
               'Способ оплаты',
               paymentMethodLabel(_paymentMethod),
@@ -4291,8 +4147,7 @@ class _OrderScreenState extends State<OrderScreen> {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     return Scaffold(
-      bottomNavigationBar:
-          PassengerBottomNav(currentIndex: 0, onHome: _returnToModeSelection),
+      bottomNavigationBar: PassengerBottomNav(currentIndex: _passengerNavIndex),
       backgroundColor: isDark ? AppTheme.darkBackground : AppTheme.lightSurface,
       body: SafeArea(
         child: Stack(
@@ -4398,11 +4253,6 @@ class _OrderScreenState extends State<OrderScreen> {
                     const SizedBox(height: 14),
                     Row(
                       children: [
-                        _boardSearchStat(
-                          vehicleClassLabel(_vehicleClass),
-                          Icons.event_seat_rounded,
-                        ),
-                        const SizedBox(width: 10),
                         _boardSearchStat(_displayPrice, Icons.payments_rounded),
                       ],
                     ),
@@ -4432,12 +4282,12 @@ class _OrderScreenState extends State<OrderScreen> {
   }
 
   Widget _boardAuctionCreateScreen() {
+    _modeIndex = 0;
     _cityModeIndex = 1;
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     return Scaffold(
-      bottomNavigationBar:
-          PassengerBottomNav(currentIndex: 0, onHome: _returnToModeSelection),
+      bottomNavigationBar: PassengerBottomNav(currentIndex: _passengerNavIndex),
       backgroundColor: isDark ? AppTheme.darkBackground : AppTheme.lightSurface,
       body: SafeArea(
         child: ListView(
@@ -4735,8 +4585,7 @@ class _OrderScreenState extends State<OrderScreen> {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     return Scaffold(
-      bottomNavigationBar:
-          PassengerBottomNav(currentIndex: 0, onHome: _returnToModeSelection),
+      bottomNavigationBar: PassengerBottomNav(currentIndex: _passengerNavIndex),
       backgroundColor: isDark ? AppTheme.darkBackground : AppTheme.lightSurface,
       body: SafeArea(
         child: ListView(
@@ -5274,8 +5123,7 @@ class _OrderScreenState extends State<OrderScreen> {
       double rating
     })>[];
     return Scaffold(
-      bottomNavigationBar:
-          PassengerBottomNav(currentIndex: 0, onHome: _returnToModeSelection),
+      bottomNavigationBar: PassengerBottomNav(currentIndex: _passengerNavIndex),
       backgroundColor: isDark ? AppTheme.darkBackground : AppTheme.lightSurface,
       body: SafeArea(
         child: Padding(
@@ -5554,8 +5402,7 @@ class _OrderScreenState extends State<OrderScreen> {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     return Scaffold(
-      bottomNavigationBar:
-          PassengerBottomNav(currentIndex: 0, onHome: _returnToModeSelection),
+      bottomNavigationBar: PassengerBottomNav(currentIndex: _passengerNavIndex),
       backgroundColor: isDark ? AppTheme.darkBackground : AppTheme.lightSurface,
       body: SafeArea(
         child: ListView(
@@ -5805,8 +5652,7 @@ class _OrderScreenState extends State<OrderScreen> {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     return Scaffold(
-      bottomNavigationBar:
-          PassengerBottomNav(currentIndex: 0, onHome: _returnToModeSelection),
+      bottomNavigationBar: PassengerBottomNav(currentIndex: _passengerNavIndex),
       backgroundColor: isDark ? AppTheme.darkBackground : AppTheme.lightSurface,
       body: SafeArea(
         child: ListView(
@@ -6074,8 +5920,7 @@ class _OrderScreenState extends State<OrderScreen> {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     return Scaffold(
-      bottomNavigationBar:
-          PassengerBottomNav(currentIndex: 0, onHome: _returnToModeSelection),
+      bottomNavigationBar: PassengerBottomNav(currentIndex: _passengerNavIndex),
       backgroundColor:
           isDark ? AppTheme.darkBackground : AppTheme.lightBackground,
       body: SafeArea(
@@ -6401,8 +6246,7 @@ class _OrderScreenState extends State<OrderScreen> {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     return Scaffold(
-      bottomNavigationBar:
-          PassengerBottomNav(currentIndex: 0, onHome: _returnToModeSelection),
+      bottomNavigationBar: PassengerBottomNav(currentIndex: _passengerNavIndex),
       backgroundColor:
           isDark ? AppTheme.darkBackground : AppTheme.lightBackground,
       body: SafeArea(
@@ -6756,8 +6600,7 @@ class _OrderScreenState extends State<OrderScreen> {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     return Scaffold(
-      bottomNavigationBar:
-          PassengerBottomNav(currentIndex: 0, onHome: _returnToModeSelection),
+      bottomNavigationBar: PassengerBottomNav(currentIndex: _passengerNavIndex),
       backgroundColor:
           isDark ? AppTheme.darkBackground : AppTheme.lightBackground,
       body: SafeArea(
@@ -7188,90 +7031,6 @@ class _OrderScreenState extends State<OrderScreen> {
               ),
             ),
             const Icon(Icons.chevron_right_rounded, color: Color(0xFF7C7590)),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _boardClassRow(
-    String title,
-    String subtitle,
-    String price,
-    IconData icon,
-    bool selected, {
-    VoidCallback? onTap,
-  }) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(16),
-      child: Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: isDark ? const Color(0xFF171426) : Colors.white,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: selected
-                ? AppTheme.primaryColor
-                : AppTheme.primaryColor.withValues(alpha: isDark ? 0.18 : 0.12),
-            width: selected ? 1.4 : 1,
-          ),
-        ),
-        child: Row(
-          children: [
-            Container(
-              width: 46,
-              height: 46,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: selected
-                    ? AppTheme.primaryColor
-                    : AppTheme.primaryColor.withValues(alpha: 0.10),
-              ),
-              child: Icon(
-                icon,
-                color: selected ? Colors.white : AppTheme.primaryColor,
-              ),
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w900,
-                    ),
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    subtitle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: theme.colorScheme.onSurfaceVariant,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            SizedBox(
-                width: 90,
-                child: Text(
-                  price,
-                  maxLines: 2,
-                  textAlign: TextAlign.right,
-                  style: const TextStyle(
-                    color: AppTheme.primaryColor,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w900,
-                  ),
-                )),
           ],
         ),
       ),
@@ -8799,8 +8558,7 @@ class _OrderScreenState extends State<OrderScreen> {
         _intercityReadyTripsCard(),
         const SizedBox(height: 12),
       ],
-      if (_supportsVehicleClass) ...[
-        _vehicleClassCard(),
+      if (_requestType() == requestTypeCityFixed) ...[
         const SizedBox(height: 12),
         _priceCard(),
         const SizedBox(height: 12),
@@ -8954,9 +8712,6 @@ class _OrderScreenState extends State<OrderScreen> {
           if (_mode() == 'CARGO')
             _confirmDetailRow('Дата и время подачи',
                 formatRouteDeparture(_cargoDepartureAt), Icons.event_rounded),
-          if (_supportsVehicleClass)
-            _confirmDetailRow('Класс', vehicleClassLabel(_vehicleClass),
-                Icons.airline_seat_recline_extra_rounded),
           if (_mode() == 'CARGO' || _mode() == 'DELIVERY') ...[
             _confirmDetailRow('Груз', _deliveryItemController.text.trim(),
                 Icons.inventory_2_outlined),
@@ -10268,252 +10023,6 @@ class _OrderScreenState extends State<OrderScreen> {
       case requestTypeDeliveryCity:
       default:
         return 'Курьерская доставка по городу';
-    }
-  }
-
-  Widget _vehicleClassCard() {
-    final theme = Theme.of(context);
-    const options = [
-      vehicleClassEconomy,
-      vehicleClassOptimal,
-      vehicleClassComfort,
-      vehicleClassBusiness,
-    ];
-    return _surfaceCard(
-      padding: const EdgeInsets.all(12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'Выберите класс',
-            style: theme.textTheme.titleLarge?.copyWith(
-              fontWeight: FontWeight.w900,
-            ),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            'Выберите уровень комфорта',
-            style: TextStyle(
-              color: theme.colorScheme.onSurfaceVariant,
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          const SizedBox(height: 12),
-          ...options.map((item) {
-            final selected = _vehicleClass == item;
-            return Padding(
-              padding: EdgeInsets.only(bottom: item == options.last ? 0 : 10),
-              child: _vehicleClassListTile(
-                vehicleClass: item,
-                selected: selected,
-                onTap: () {
-                  setState(() => _vehicleClass = item);
-                  _scheduleAutoBoard();
-                },
-              ),
-            );
-          }),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              const Icon(
-                Icons.verified_user_rounded,
-                color: AppTheme.primaryColor,
-                size: 18,
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  'Фиксированная цена без скрытых платежей',
-                  style: TextStyle(
-                    color: theme.colorScheme.onSurfaceVariant,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _vehicleClassListTile({
-    required String vehicleClass,
-    required bool selected,
-    required VoidCallback onTap,
-  }) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    final price = selected && _boardPrice != null
-        ? '${_boardPrice!.toStringAsFixed(0)} $_currencySymbol'
-        : 'После расчёта';
-    final subtitle = switch (vehicleClass) {
-      vehicleClassEconomy => 'Для повседневных поездок',
-      vehicleClassOptimal => 'Больше пространства и комфорта',
-      vehicleClassComfort => 'Максимальный комфорт в каждой детали',
-      vehicleClassBusiness => 'Премиальный уровень и сервис',
-      _ => 'Комфортная поездка',
-    };
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(16),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 160),
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: selected
-              ? AppTheme.primaryColor.withValues(alpha: isDark ? 0.18 : 0.08)
-              : isDark
-                  ? Colors.white.withValues(alpha: 0.04)
-                  : const Color(0xFFFBF9FF),
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: selected
-                ? AppTheme.primaryColor
-                : AppTheme.primaryColor.withValues(alpha: 0.12),
-            width: selected ? 1.5 : 1,
-          ),
-        ),
-        child: Row(
-          children: [
-            Container(
-              width: 40,
-              height: 40,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: selected
-                    ? const LinearGradient(
-                        colors: [
-                          AppTheme.secondaryColor,
-                          AppTheme.primaryColor,
-                        ],
-                      )
-                    : null,
-                color: selected
-                    ? null
-                    : AppTheme.primaryColor.withValues(alpha: 0.12),
-              ),
-              child: Icon(
-                _vehicleClassIcon(vehicleClass),
-                color: selected ? Colors.white : AppTheme.primaryColor,
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    vehicleClassLabel(vehicleClass),
-                    style: TextStyle(
-                      color: theme.colorScheme.onSurface,
-                      fontWeight: FontWeight.w900,
-                      fontSize: 14,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    subtitle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: theme.colorScheme.onSurfaceVariant,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Text(
-              price,
-              style: const TextStyle(
-                color: AppTheme.primaryColor,
-                fontWeight: FontWeight.w900,
-                fontSize: 14,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  // ignore: unused_element
-  Widget _compactVehicleClassTile({
-    required String vehicleClass,
-    required bool selected,
-    required VoidCallback onTap,
-  }) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(14),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 160),
-        height: 72,
-        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 7),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(14),
-          gradient: selected
-              ? const LinearGradient(
-                  colors: [AppTheme.secondaryColor, AppTheme.primaryColor],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                )
-              : null,
-          color: selected
-              ? null
-              : isDark
-                  ? Colors.white.withValues(alpha: 0.04)
-                  : const Color(0xFFF8F6FF),
-          border: Border.all(
-            color: selected
-                ? Colors.white.withValues(alpha: 0.24)
-                : AppTheme.primaryColor.withValues(alpha: 0.12),
-          ),
-        ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              _vehicleClassIcon(vehicleClass),
-              color: selected ? Colors.white : AppTheme.primaryColor,
-              size: 18,
-            ),
-            const SizedBox(height: 5),
-            Text(
-              vehicleClassLabel(vehicleClass),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                color: selected ? Colors.white : theme.colorScheme.onSurface,
-                fontWeight: FontWeight.w900,
-                fontSize: 10.5,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  IconData _vehicleClassIcon(String vehicleClass) {
-    switch (vehicleClass) {
-      case vehicleClassBusiness:
-        return Icons.workspace_premium_rounded;
-      case vehicleClassComfort:
-        return Icons.verified_rounded;
-      case vehicleClassOptimal:
-        return Icons.directions_car_filled_rounded;
-      case vehicleClassEconomy:
-      default:
-        return Icons.local_taxi_rounded;
     }
   }
 
@@ -12126,8 +11635,7 @@ class _OrderScreenState extends State<OrderScreen> {
       requiresConfirmedCoordinates(_requestType());
   bool get _supportsSystemPrice =>
       supportsSystemPriceForRequestType(_requestType());
-  bool get _supportsVehicleClass =>
-      supportsVehicleClassForRequestType(_requestType());
+
   bool get _isMarketRequest =>
       _requestType() != requestTypeCityAuction &&
       isMarketRequestType(_effectiveCreateRequestType());
@@ -12185,7 +11693,6 @@ class _OrderScreenState extends State<OrderScreen> {
       _intercityReadyTrips = const [];
       _intercityReadyTripsLoading = false;
       _paymentMethod = paymentMethodCash;
-      _vehicleClass = vehicleClassEconomy;
       _deliveryItemController.clear();
       _deliveryWeightController.clear();
       _deliveryDimensionsController.clear();
@@ -13580,7 +13087,6 @@ class _OrderScreenState extends State<OrderScreen> {
       'mode': mode,
       'requestType': _requestType(),
       'paymentMethod': _paymentMethod,
-      'vehicleClass': _supportsVehicleClass ? _vehicleClass : null,
       if (_mode() == 'CARGO')
         'itemWeightKg': double.tryParse(
             _deliveryWeightController.text.replaceAll(',', '.')),
@@ -13795,7 +13301,6 @@ class _OrderScreenState extends State<OrderScreen> {
     final modeSnapshot = _mode();
     final requestTypeSnapshot = _requestType();
     final paymentMethodSnapshot = _paymentMethod;
-    final vehicleClassSnapshot = _vehicleClass;
     final weightSnapshot = _deliveryWeightController.text;
     setState(() => _loading = true);
     try {
@@ -13856,7 +13361,6 @@ class _OrderScreenState extends State<OrderScreen> {
           _toLocation != toSnapshot ||
           _mode() != modeSnapshot ||
           _paymentMethod != paymentMethodSnapshot ||
-          _vehicleClass != vehicleClassSnapshot ||
           (modeSnapshot == 'CARGO' &&
               _deliveryWeightController.text != weightSnapshot) ||
           _requestType() != requestTypeSnapshot) {
@@ -13953,7 +13457,6 @@ class _OrderScreenState extends State<OrderScreen> {
               'desiredPrice': _passengerAuctionPrice,
             'noBargain': _noBargain,
             'paymentMethod': _paymentMethod,
-            'vehicleClass': _mode() == 'CITY' ? _vehicleClass : null,
             if (_mode() == 'CARGO') ...{
               'scheduledFor': _cargoDepartureAt!.toUtc().toIso8601String(),
               'itemWeightKg': double.tryParse(

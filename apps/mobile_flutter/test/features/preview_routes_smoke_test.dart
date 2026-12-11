@@ -277,12 +277,6 @@ void main() {
       tester,
       startRoute: '/order/routeprice',
       tapText: 'Далее',
-      expectedText: 'Выберите класс',
-    );
-    await tapTextAndExpect(
-      tester,
-      startRoute: '/order/class',
-      tapText: 'Комфорт',
       expectedText: 'Способ оплаты',
     );
     await tapTextAndExpect(

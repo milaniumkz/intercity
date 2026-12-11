@@ -19,7 +19,6 @@ import '../../../core/utils/app_mode_manager.dart';
 import '../../../core/utils/driver_access.dart';
 import '../../../core/utils/error_message_ru.dart';
 import '../../../core/utils/navigation_back.dart';
-import '../../../core/utils/request_flow_utils.dart' show vehicleClassLabel;
 import '../../../core/widgets/car_selector_fields.dart';
 import '../../../core/widgets/database_city_field.dart';
 import '../../../core/widgets/ic_premium.dart';
@@ -610,14 +609,6 @@ class _DriverProfilePageState extends State<DriverProfilePage> {
                             ),
                           ),
                           const SizedBox(height: 10),
-                          ListTile(
-                            contentPadding: EdgeInsets.zero,
-                            title: const Text('Класс автомобиля'),
-                            subtitle: Text(_profile?['vehicleClass'] == null
-                                ? 'Назначается администратором'
-                                : vehicleClassLabel(
-                                    _profile!['vehicleClass'].toString())),
-                          ),
                           _driverCityWorkCard(),
                           const SizedBox(height: 10),
                           _driverIntercityRoutesCard(),
@@ -627,7 +618,8 @@ class _DriverProfilePageState extends State<DriverProfilePage> {
                             ListTile(
                               title: const Text('Реквизиты для оплаты'),
                               subtitle: const Text('Kaspi, Halyk и Kaspi Pay'),
-                              onTap: () => showDriverPaymentDetails(context, _api),
+                              onTap: () =>
+                                  showDriverPaymentDetails(context, _api),
                             ),
                           const SizedBox(height: 14),
                           ICGradientButton(

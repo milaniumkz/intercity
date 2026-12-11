@@ -16,11 +16,6 @@ const String paymentMethodCashBonus = 'CASH_BONUS';
 const String paymentMethodKaspi = 'KASPI_TRANSFER';
 const String paymentMethodHalyk = 'HALYK_TRANSFER';
 
-const String vehicleClassEconomy = 'ECONOMY';
-const String vehicleClassOptimal = 'OPTIMAL';
-const String vehicleClassComfort = 'COMFORT';
-const String vehicleClassBusiness = 'BUSINESS';
-
 List<String> paymentMethodsForRequestType(String requestType) {
   switch (requestType) {
     case requestTypeCityFixed:
@@ -62,10 +57,6 @@ bool supportsManualAddressForRequestType(String requestType) {
 
 bool requiresConfirmedCoordinates(String requestType) {
   return requestType == requestTypeCityFixed || requestType == requestTypeCargo;
-}
-
-bool supportsVehicleClassForRequestType(String requestType) {
-  return requestType == requestTypeCityFixed;
 }
 
 bool supportsSystemPriceForRequestType(String requestType) {
@@ -142,18 +133,4 @@ String ridePaymentSummary(Map<dynamic, dynamic>? ride) {
   final currency = ride['currency'] == 'RUB' ? '₽' : '₸';
   String money(num amount) => amount.toStringAsFixed(amount % 1 == 0 ? 0 : 2);
   return 'Бонусами ${money(bonus)} $currency · Наличными ${money(cash)} $currency';
-}
-
-String vehicleClassLabel(String? vehicleClass) {
-  switch ((vehicleClass ?? '').toUpperCase()) {
-    case vehicleClassOptimal:
-      return LocalizationService.translate('Оптимал', 'Оптимал');
-    case vehicleClassComfort:
-      return LocalizationService.translate('Комфорт', 'Комфорт');
-    case vehicleClassBusiness:
-      return LocalizationService.translate('Бизнес', 'Бизнес');
-    case vehicleClassEconomy:
-    default:
-      return LocalizationService.translate('Эконом', 'Эконом');
-  }
 }
