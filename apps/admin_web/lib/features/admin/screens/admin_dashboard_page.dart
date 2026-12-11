@@ -1292,6 +1292,7 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
   List<dynamic> _settings = [];
   final _keyCtrl = TextEditingController(text: 'searchRadiusKm');
   final _valueCtrl = TextEditingController(text: '5');
+  final _minimumPriceCtrl = TextEditingController(text: '500');
   String _message = '';
   bool _loading = false;
   bool _saving = false;
@@ -1306,6 +1307,7 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
   void dispose() {
     _keyCtrl.dispose();
     _valueCtrl.dispose();
+    _minimumPriceCtrl.dispose();
     super.dispose();
   }
 
@@ -1316,6 +1318,11 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
       if (!mounted) return;
       setState(() {
         _settings = List<dynamic>.from(res.data as List);
+        _minimumPriceCtrl.text = _settings
+                .where((row) => row['key'] == 'passengerMinPriceKzt')
+                .map((row) => row['value'].toString())
+                .firstOrNull ??
+            '500';
         _message = 'Загружено настроек: ${_settings.length}';
       });
     } catch (e) {
@@ -1328,12 +1335,12 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
     }
   }
 
-  Future<void> _save() async {
+  Future<void> _save({String? key, String? value}) async {
     setState(() => _saving = true);
     try {
       await AdminApiClient.instance.post('/admin/settings', data: {
-        'key': _keyCtrl.text.trim(),
-        'value': _valueCtrl.text.trim(),
+        'key': key ?? _keyCtrl.text.trim(),
+        'value': value ?? _valueCtrl.text.trim(),
       });
       await _load();
     } catch (e) {
@@ -1408,6 +1415,33 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
                     const Text(
                         'Исторические начисления и удержания сохраняются. Перечисления в государственные системы не включаются этим переключателем.'),
                   ])),
+          const SizedBox(height: 16),
+          _SectionCard(
+            title: 'Минимальная цена заказа',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  controller: _minimumPriceCtrl,
+                  enabled: !_loading && !_saving,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'Минимальная цена пассажира',
+                    suffixText: '₸',
+                  ),
+                ),
+                const SizedBox(height: 12),
+                FilledButton(
+                  onPressed: _loading || _saving
+                      ? null
+                      : () => _save(
+                          key: 'passengerMinPriceKzt',
+                          value: _minimumPriceCtrl.text.trim()),
+                  child: const Text('Сохранить минимум'),
+                ),
+              ],
+            ),
+          ),
           const SizedBox(height: 16),
           const DriverRouteTopSettingsCard(),
           const SizedBox(height: 16),

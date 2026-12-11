@@ -75,7 +75,7 @@ export class AutoDispatchService implements OnModuleInit, OnModuleDestroy {
     async assignCityOrder(orderId: string) {
         const settings = await this.getSettings();
         const draft = await this.prisma.order.findUnique({where: {id: orderId}});
-        if (draft?.requestType === 'CITY_AUCTION') return this.broadcastAuctionOrder(orderId, settings);
+        if (draft?.requestType === 'CITY_AUCTION' || (draft?.mode === 'CARGO' && draft.priceSource === 'DRIVER_OFFER')) return this.broadcastAuctionOrder(orderId, settings);
         const timeouts: Array<{driverId: string; activityScore: number}> = [];
         const offer = await this.prisma.$transaction(async (tx) => {
             // One dispatcher across every API worker. Acceptance/rejection use conditional writes.
@@ -161,7 +161,7 @@ export class AutoDispatchService implements OnModuleInit, OnModuleDestroy {
             order.currency === 'RUB' ? settings.driverMinOnlineBalanceRub : settings.driverMinOnlineBalance,
             order.currency, tx, driverId, order.paymentMethod,
         );
-        return drivers.some(driver => driver.driver.acceptCityAuction &&
+        return drivers.some(driver => (order.mode === 'CARGO' ? driver.driver.acceptCargo : driver.driver.acceptCityAuction) &&
             driver.driver.userId !== order.passengerId && !driver.locationFallback &&
             driver.distanceFromPassenger <= settings.searchRadiusKm);
     }
@@ -184,7 +184,7 @@ export class AutoDispatchService implements OnModuleInit, OnModuleDestroy {
                 settings.searchRadiusKm, settings.minDriverLocationFreshSec,
                 order.currency === 'RUB' ? settings.driverMinOnlineBalanceRub : settings.driverMinOnlineBalance, order.currency, tx, undefined, order.paymentMethod);
             const result: Array<{driverId: string; userId: string; expiresAt: Date}> = [];
-            for (const driver of drivers.filter(item => item.driver.acceptCityAuction && item.driver.userId !== order.passengerId && !item.locationFallback && item.distanceFromPassenger <= settings.searchRadiusKm)) {
+            for (const driver of drivers.filter(item => (order.mode === 'CARGO' ? item.driver.acceptCargo : item.driver.acceptCityAuction) && item.driver.userId !== order.passengerId && !item.locationFallback && item.distanceFromPassenger <= settings.searchRadiusKm)) {
                 const existing = await tx.orderAuctionInvitation.findUnique({where: {orderId_driverId: {orderId, driverId: driver.driverId}}});
                 if (existing) continue;
                 const expiresAt = new Date(Date.now() + CITY_AUCTION_INVITE_MS);

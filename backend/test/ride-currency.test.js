@@ -56,7 +56,7 @@ test('city preview uses only configured city rates and returns its currency', as
 
 test('intercity requests preserve departure currency including cross-border trips', async () => {
     const tx = { $executeRaw: async () => 0, intercityRoutePriorityWindow: { findUnique: async () => ({routeIds:[],activeDriverIds:[],expiresAt:new Date(0)}) }, $queryRaw: async () => [{ id: 'passenger' }], order: { findFirst: async () => null }, intercityRequest: { findMany: async () => [], findFirst: async () => null, create: async ({ data }) => data } };
-    const service = new IntercityService({ $transaction: async run => run(tx) }, {
+    const service = new IntercityService({ $transaction: async run => run(tx), appSettings: { findUnique: async () => null } }, {
         departureCurrency: async (_lat, _lng, city) => city === 'Москва' ? 'RUB' : 'KZT',
     });
     const date = new Date(Date.now() + 86400000).toISOString();
@@ -121,9 +121,9 @@ test('RUB intercity commissions use their own configuration, without KZT fees', 
         } },
     }, {});
     const request = { currency: 'RUB', price: 2000 };
-    assert.equal(await service.getIntercityAcceptedRequestFee(request, 'driver'), 0);
+    assert.equal(await service.getIntercityAcceptedRequestFee(request), 0);
     rubFee = 30;
-    assert.equal(await service.getIntercityAcceptedRequestFee(request, 'driver'), 30);
+    assert.equal(await service.getIntercityAcceptedRequestFee(request), 30);
     assert.ok(keys.every(key => key.endsWith('Rub')));
 });
 

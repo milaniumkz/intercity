@@ -1003,7 +1003,10 @@ class _OrderSearchingPageState extends State<OrderSearchingPage> {
                             ],
                           ],
                         ),
-                        if (_order?['requestType'] == 'CITY_AUCTION' &&
+                        if ((_order?['requestType'] == 'CITY_AUCTION' ||
+                                (_order?['mode'] == 'CARGO' &&
+                                    _order?['priceSource'] ==
+                                        'DRIVER_OFFER')) &&
                             canCancelOrder) ...[
                           const SizedBox(height: 10),
                           _auctionPriceIncreaseButton(),
@@ -1209,7 +1212,9 @@ class _OrderSearchingPageState extends State<OrderSearchingPage> {
                       const SizedBox(height: 16),
                       _boardRouteLine(from, to),
                       const SizedBox(height: 16),
-                      if (_order?['requestType'] == 'CITY_AUCTION' &&
+                      if ((_order?['requestType'] == 'CITY_AUCTION' ||
+                              (_order?['mode'] == 'CARGO' &&
+                                  _order?['priceSource'] == 'DRIVER_OFFER')) &&
                           canCancel) ...[
                         _auctionPriceIncreaseButton(),
                         const SizedBox(height: 10),

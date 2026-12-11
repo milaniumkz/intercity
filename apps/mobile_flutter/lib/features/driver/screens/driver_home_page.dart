@@ -112,8 +112,12 @@ class _DriverHomePageState extends State<DriverHomePage>
   bool _loadingNearby = false;
   bool _nearbyRefreshQueued = false;
   bool _auctionBoardOpen = false;
+  int _feedTab = 0;
+  int _deliveryFeedTab = 0;
+  List<Map<String, dynamic>> _cityFeedOrders = const [];
   final _homeControlsKey = GlobalKey();
   bool _showHomeWithActiveTrip = false;
+  String? _openedIntercityTripFromFeed;
   final Set<String> _notifiedDeliveryIds = {};
   bool _updatingLocation = false;
   final Set<String> _declinedNextOfferIds = <String>{};
@@ -197,6 +201,11 @@ class _DriverHomePageState extends State<DriverHomePage>
         .listen((payload) async {
       if (!mounted) return;
       final type = (payload['type'] ?? '').toString().toLowerCase();
+      if (type == 'intercity_invitation') {
+        setState(() => _feedTab = 1);
+        await _loadIntercityMainState();
+        return;
+      }
       if (type != 'driver_offer' && type != 'order_offer') return;
       final orderId = (payload['orderId'] ?? '').toString();
       if (orderId.isEmpty) return;
@@ -267,6 +276,10 @@ class _DriverHomePageState extends State<DriverHomePage>
             _routeStage('fixed'))) {
       _seedBoardDriverHome();
       return;
+    }
+    if (Uri.tryParse(currentRouteText(context))?.queryParameters['feed'] ==
+        'intercity') {
+      _feedTab = 1;
     }
     await _loadDriverProfileState();
     unawaited(_loadDriverWallet());
@@ -798,7 +811,8 @@ class _DriverHomePageState extends State<DriverHomePage>
     await Future.wait([
       loadActive(),
       loadList('/ridesharing/trips/my', true),
-      loadList('/driver/intercity/matching', false)
+      loadList('/driver/intercity/matching', false),
+      if (_isOnline) _refreshCityFeed(),
     ]);
   }
 
@@ -809,6 +823,7 @@ class _DriverHomePageState extends State<DriverHomePage>
     setState(() => _acceptingIntercityRequests.add(id));
     try {
       await _api.post('/intercity/requests/$id/accept-passenger-price');
+      if (mounted) setState(() => _showHomeWithActiveTrip = true);
       await _loadActiveIntercityById(id);
       if (_activeOrder != null) _startActiveOrderPolling(id);
       await _loadIntercityMainState();
@@ -1034,11 +1049,14 @@ class _DriverHomePageState extends State<DriverHomePage>
     if (!mounted || _offerDialogOpen || _activeOrder != null || !_isOnline) {
       return;
     }
-    if ((order['requestType'] ?? '').toString().toUpperCase() ==
-            'CITY_AUCTION' &&
-        (order['sourceType'] ?? '').toString().toUpperCase() !=
-            'INTERCITY_REQUEST') {
-      await _showTaxiPriceOffer(order);
+    if ((order['requestType'] == 'CITY_AUCTION' ||
+            order['priceSource'] == 'DRIVER_OFFER') &&
+        order['sourceType'] != 'INTERCITY_REQUEST') {
+      if (order['noBargain'] == true) {
+        await _agreeWithPassengerPrice(order);
+      } else {
+        await _showTaxiPriceOffer(order);
+      }
       return;
     }
     final orderId = (order['id'] ?? '').toString();
@@ -4037,6 +4055,8 @@ class _DriverHomePageState extends State<DriverHomePage>
       onTap: () async {
         setState(() {
           _activeOrder = request;
+          _showHomeWithActiveTrip = false;
+          _openedIntercityTripFromFeed = '${request['id']}';
           _message = 'Заказ открыт.';
         });
         _notifyPassengerLeaving(request);
@@ -4151,7 +4171,12 @@ class _DriverHomePageState extends State<DriverHomePage>
           (_activeOrder?['status'] ?? '').toString().toUpperCase();
       final hasActiveOrder = _activeOrder != null &&
           !const ['COMPLETED', 'CANCELLED'].contains(activeOrderStatus);
-      return hasActiveOrder
+      final openedPassenger = Uri.tryParse(currentRouteText(context))
+          ?.queryParameters['intercityRequestId'];
+      return hasActiveOrder &&
+              (!_activeOrderIsIntercity ||
+                  _openedIntercityTripFromFeed == '${_activeOrder?['id']}' ||
+                  openedPassenger == '${_activeOrder?['id']}')
           ? _activeDriverTripScaffold(activeOrderStatus)
           : _boardDriverHomeScreen();
     }
@@ -4385,71 +4410,19 @@ class _DriverHomePageState extends State<DriverHomePage>
         .toList();
   }
 
-  Future<void> _showAuctionBoard() async {
+  Future<void> _refreshCityFeed() async {
+    try {
+      final orders = await _loadOpenAuctions();
+      if (mounted) setState(() => _cityFeedOrders = orders);
+    } catch (_) {
+      // Keep the feed available during a temporary network failure.
+    }
+  }
+
+  Future<void> _openCityFeedOrder(Map<String, dynamic> order) async {
     if (_auctionBoardOpen) return;
     _auctionBoardOpen = true;
-    Future<List<Map<String, dynamic>>>? orders =
-        _isOnline ? _loadOpenAuctions() : null;
     try {
-      final order = await showDialog<Map<String, dynamic>>(
-        context: context,
-        builder: (dialog) => StatefulBuilder(
-          builder: (context, update) => AlertDialog(
-            title: const Text('Аукционные заказы'),
-            content: SizedBox(
-              width: 430,
-              child: orders == null
-                  ? const Text(
-                      'Выйдите на линию, чтобы увидеть доступные заказы.')
-                  : FutureBuilder<List<Map<String, dynamic>>>(
-                      future: orders,
-                      builder: (_, snapshot) {
-                        if (snapshot.connectionState != ConnectionState.done) {
-                          return const Center(
-                              child: CircularProgressIndicator());
-                        }
-                        if (snapshot.hasError) {
-                          return Text(errorMessageRu(snapshot.error!));
-                        }
-                        final available = snapshot.data ?? [];
-                        if (available.isEmpty) {
-                          return const Text(
-                              'Пока нет открытых аукционов рядом.');
-                        }
-                        return SingleChildScrollView(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              for (final item in available)
-                                ListTile(
-                                  title: Text(
-                                      '${item['fromAddress']} → ${item['toAddress']}'),
-                                  subtitle: Text(
-                                      '${item['price']} ${rideCurrencySymbol(item)}'),
-                                  trailing: const Icon(Icons.chevron_right),
-                                  onTap: () => Navigator.pop(dialog, item),
-                                ),
-                            ],
-                          ),
-                        );
-                      },
-                    ),
-            ),
-            actions: [
-              if (orders != null)
-                TextButton(
-                  onPressed: () => update(() => orders = _loadOpenAuctions()),
-                  child: const Text('Обновить'),
-                ),
-              TextButton(
-                onPressed: () => Navigator.pop(dialog),
-                child: const Text('Закрыть'),
-              ),
-            ],
-          ),
-        ),
-      );
-      if (!mounted || order == null) return;
       final price = await showDialog<double>(
         context: context,
         builder: (dialog) => TaxiPriceOfferDialog(
@@ -4463,10 +4436,10 @@ class _DriverHomePageState extends State<DriverHomePage>
       if (mounted && price != null) {
         _stopOfferAlarmIfMatches('${order['id']}');
         await _sendAuctionOffer('${order['id']}', price.toString());
+        await _refreshCityFeed();
       }
     } finally {
       _auctionBoardOpen = false;
-      if (mounted) unawaited(_showPendingOfferDialogIfNeeded());
     }
   }
 
@@ -4511,6 +4484,12 @@ class _DriverHomePageState extends State<DriverHomePage>
                             onPressed: () => Navigator.pop(ctx),
                             icon: const Icon(Icons.close_rounded)),
                       ]),
+                      DriverDailyBonusCard(
+                        bonus: _driverProfile?['dailyBonus'] is Map
+                            ? Map<String, dynamic>.from(
+                                _driverProfile!['dailyBonus'] as Map)
+                            : null,
+                      ),
                       _driverDashboardMetrics(onBalance: () {
                         Navigator.pop(ctx);
                         context.push('/driver/wallet');
@@ -4547,242 +4526,314 @@ class _DriverHomePageState extends State<DriverHomePage>
     );
   }
 
+  double _feedDistance(Map<String, dynamic> order) {
+    final distance = order['distanceKm'];
+    if (distance is num && distance.isFinite && distance >= 0) {
+      return distance.toDouble();
+    }
+    final lat = order['fromLat'];
+    final lng = order['fromLng'];
+    final position = _lastGpsPoint;
+    if (position != null &&
+        lat is num &&
+        lng is num &&
+        lat.isFinite &&
+        lng.isFinite) {
+      return _distanceKm(position.latitude, position.longitude, lat.toDouble(),
+          lng.toDouble());
+    }
+    return double.infinity;
+  }
+
+  List<Map<String, dynamic>> _feedOrders() {
+    final byId = <String, Map<String, dynamic>>{};
+    final source = [
+      ..._nearby.whereType<Map>().map(Map<String, dynamic>.from),
+      ..._matchingIntercityRequests
+          .map((order) => {'requestType': 'INTERCITY', ...order}),
+      if (_isOnline) ..._cityFeedOrders,
+    ];
+    for (final order in source) {
+      final type = '${order['requestType'] ?? order['mode'] ?? ''}';
+      final belongs = switch (_feedTab) {
+        0 => ['CITY_AUCTION', 'CITY_FIXED', 'CITY'].contains(type),
+        1 => type == 'INTERCITY',
+        _ => switch (_deliveryFeedTab) {
+            0 => ['DELIVERY_CITY', 'DELIVERY'].contains(type),
+            1 => ['DELIVERY_INTERCITY', 'DELIVERY_RF'].contains(type),
+            _ => type == 'CARGO',
+          },
+      };
+      if (belongs) byId['${order['id']}'] = order;
+    }
+    return byId.values.toList()
+      ..sort((a, b) {
+        final priority = (b['invited'] == true ? 1 : 0)
+            .compareTo(a['invited'] == true ? 1 : 0);
+        if (priority != 0) return priority;
+        final distance = _feedDistance(a).compareTo(_feedDistance(b));
+        return distance != 0 ? distance : '${a['id']}'.compareTo('${b['id']}');
+      });
+  }
+
+  Widget _feedTabs(List<String> labels, int index, ValueChanged<int> select) =>
+      Row(children: [
+        for (var i = 0; i < labels.length; i++)
+          Expanded(
+            child: TextButton(
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 2),
+                backgroundColor: index == i
+                    ? Theme.of(context).colorScheme.secondaryContainer
+                    : null,
+              ),
+              onPressed: () => select(i),
+              child: Text(labels[i], textAlign: TextAlign.center),
+            ),
+          ),
+      ]);
+
   Widget _boardDriverHomeScreen() {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    final displayOnline = _pendingOnlineValue ?? _isOnline;
+    final orders = _feedOrders();
+    final online = _pendingOnlineValue ?? _isOnline;
     return Scaffold(
-      extendBody: true,
-      bottomNavigationBar: SafeArea(
-          top: false,
-          child: ClipRRect(
-              borderRadius:
-                  const BorderRadius.vertical(top: Radius.circular(24)),
-              child: _boardDriverBottomNav(isDark, 0))),
-      body: Stack(fit: StackFit.expand, children: [
-        Positioned.fill(child: _boardDriverSoftMap(isDark)),
-        SafeArea(
-            child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
+      bottomNavigationBar: const DriverBottomNav(currentIndex: 0),
+      body: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: Column(children: [
             Row(key: _homeControlsKey, children: [
               Expanded(
-                  child: Material(
-                color: displayOnline
-                    ? AppTheme.primaryColor
-                    : theme.colorScheme.surface,
-                elevation: 4,
-                shadowColor: Colors.black12,
-                borderRadius: BorderRadius.circular(28),
-                child: InkWell(
+                child: OutlinedButton.icon(
                   key: const ValueKey('driver-online-toggle'),
-                  borderRadius: BorderRadius.circular(28),
-                  onTap: _switchBusy ? null : () => _setOnline(!_isOnline),
-                  child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 18, vertical: 16),
-                      child: Row(children: [
-                        Icon(Icons.circle,
-                            size: 10,
-                            color: displayOnline
-                                ? Colors.white
-                                : theme.colorScheme.onSurfaceVariant),
-                        const SizedBox(width: 10),
-                        Expanded(
-                            child: Text(
-                                displayOnline ? 'На линии' : 'Выйти на линию',
-                                style: TextStyle(
-                                    fontWeight: FontWeight.w800,
-                                    fontSize: 15,
-                                    color: displayOnline
-                                        ? Colors.white
-                                        : theme.colorScheme.onSurface))),
-                        if (_switchBusy)
-                          SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: displayOnline
-                                      ? Colors.white
-                                      : AppTheme.primaryColor))
-                        else
-                          Icon(Icons.power_settings_new_rounded,
-                              color: displayOnline
-                                  ? Colors.white
-                                  : theme.colorScheme.onSurface),
-                      ])),
+                  onPressed: _switchBusy ? null : () => _setOnline(!_isOnline),
+                  icon: const Icon(Icons.power_settings_new_rounded),
+                  label: Text(online ? 'На линии' : 'Выйти на линию'),
                 ),
-              )),
-              const SizedBox(width: 10),
-              Material(
-                color: theme.colorScheme.surface,
-                shape: const CircleBorder(),
-                elevation: 4,
-                shadowColor: Colors.black12,
-                child: Builder(
-                    builder: (anchorContext) => IconButton(
+              ),
+              Builder(
+                  builder: (anchor) => IconButton(
                         key: const ValueKey('driver-metrics-popover-button'),
                         tooltip: 'Показатели водителя',
-                        padding: const EdgeInsets.all(14),
+                        onPressed: () => _showDashboardPopover(anchor),
                         icon: const Icon(Icons.dashboard_outlined),
-                        onPressed: () => _showDashboardPopover(anchorContext))),
-              ),
-              const SizedBox(width: 8),
-              Material(
-                color: theme.colorScheme.surface,
-                shape: const CircleBorder(),
-                elevation: 4,
-                child: IconButton(
-                  key: const ValueKey('driver-auction-board-button'),
-                  tooltip: 'Аукционные заказы',
-                  padding: const EdgeInsets.all(14),
-                  icon: const Icon(Icons.list_alt_rounded),
-                  onPressed: _showAuctionBoard,
-                ),
+                      )),
+              IconButton(
+                tooltip: 'Мои заказы и маршруты',
+                onPressed: () => context.push('/driver/trip-create'),
+                icon: const Icon(Icons.route_outlined),
               ),
             ]),
-            if (_showHomeWithActiveTrip && _activeOrder != null)
-              Card(
-                  child: ListTile(
-                title: const Text('Забронированная поездка'),
-                subtitle: Text(
-                    '${_activeOrder!['fromAddress'] ?? ''} → ${_activeOrder!['toAddress'] ?? ''}'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => setState(() => _showHomeWithActiveTrip = false),
-              )),
-            if (_isWaitingAuctionDecision) ...[
-              const SizedBox(height: 12),
-              Container(
-                key: const ValueKey('driver-auction-response-wait'),
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                    color: theme.colorScheme.surface,
-                    borderRadius: BorderRadius.circular(18)),
-                child: Column(mainAxisSize: MainAxisSize.min, children: [
-                  Row(children: [
-                    const Icon(Icons.hourglass_top_rounded,
-                        color: AppTheme.primaryColor),
-                    const SizedBox(width: 10),
-                    const Expanded(
-                        child: Text('Ждём подтверждения пассажира',
-                            style: TextStyle(fontWeight: FontWeight.w700))),
-                    Text('$_auctionWaitSecondsLeft с'),
-                  ]),
-                  const SizedBox(height: 10),
-                  LinearProgressIndicator(value: _auctionWaitSecondsLeft / 60),
-                ]),
+            _feedTabs(['Город', 'Межгород', 'Доставка'], _feedTab,
+                (index) => setState(() => _feedTab = index)),
+            if (_feedTab == 1)
+              TextButton.icon(
+                onPressed: () => context.push('/driver/trip-create'),
+                icon: const Icon(Icons.add),
+                label: const Text('Опубликовать маршрут'),
               ),
-            ],
-            const SizedBox(height: 12),
-            DriverDailyBonusCard(
-                bonus: _driverProfile?['dailyBonus'] is Map
-                    ? Map<String, dynamic>.from(
-                        _driverProfile!['dailyBonus'] as Map)
-                    : null),
+            if (_feedTab == 2)
+              _feedTabs(['По городу', 'Межгород', 'Грузовые'], _deliveryFeedTab,
+                  (index) => setState(() => _deliveryFeedTab = index)),
+            if (_activeIntercityRequests.isNotEmpty || _activeOrderIsIntercity)
+              TextButton.icon(
+                icon: const Icon(Icons.people_outline),
+                label:
+                    Text('Мои пассажиры (${_activeIntercityRequests.length})'),
+                onPressed: () {
+                  showModalBottomSheet<void>(
+                    context: context,
+                    builder: (sheet) => SafeArea(
+                      child: ListView(
+                        shrinkWrap: true,
+                        padding: const EdgeInsets.all(12),
+                        children: [
+                          for (final trip in _activeIntercityRequests)
+                            ListTile(
+                              title: Text(
+                                  '${(trip['passenger'] as Map?)?['name'] ?? 'Пассажир'}'),
+                              subtitle: Text(
+                                  '${trip['fromAddress'] ?? trip['fromCity']} → ${trip['toAddress'] ?? trip['toCity']}'),
+                              trailing: const Icon(Icons.chevron_right),
+                              onTap: () {
+                                Navigator.pop(sheet);
+                                setState(() {
+                                  _activeOrder = trip;
+                                  _showHomeWithActiveTrip = false;
+                                  _openedIntercityTripFromFeed =
+                                      '${trip['id']}';
+                                });
+                                _startActiveOrderPolling('${trip['id']}');
+                                unawaited(_syncActiveRoutePolyline(trip));
+                              },
+                            ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            if (_isWaitingAuctionDecision)
+              ListTile(
+                key: const ValueKey('driver-auction-response-wait'),
+                dense: true,
+                title: const Text('Ждём подтверждения пассажира'),
+                trailing: Text('$_auctionWaitSecondsLeft с'),
+              ),
+            Expanded(
+              child: LayoutBuilder(builder: (context, constraints) {
+                final extent = (constraints.maxHeight / 5).clamp(48.0, 72.0);
+                return RefreshIndicator(
+                  onRefresh: () async {
+                    await _loadIntercityMainState();
+                    if (_isOnline) await _loadNearby(silent: true);
+                  },
+                  child: orders.isEmpty
+                      ? ListView(
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          children: [
+                            ListTile(
+                                title: Text(online
+                                    ? 'В этом разделе пока нет заказов'
+                                    : 'Выйдите на линию, чтобы получать заказы')),
+                          ],
+                        )
+                      : ListView.builder(
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          itemExtent: extent,
+                          itemCount: orders.length,
+                          itemBuilder: (_, index) =>
+                              _feedOrderTile(orders[index]),
+                        ),
+                );
+              }),
+            ),
           ]),
-        )),
-        if (_matchingIntercityRequests.isNotEmpty)
-          Positioned(
-              left: 16,
-              right: 16,
-              bottom: 12,
-              child: SafeArea(
-                  top: false,
-                  child: ConstrainedBox(
-                      constraints: BoxConstraints(
-                          maxHeight: MediaQuery.sizeOf(context).height * .50),
-                      child: ListView(shrinkWrap: true, children: [
-                        for (final request in _matchingIntercityRequests)
-                          IntercityRequestCard(
-                              request: request,
-                              accepting: _acceptingIntercityRequests
-                                  .contains('${request['id']}'),
-                              onAccept: request['requestType'] == 'INTERCITY'
-                                  ? () => _acceptMatchedPassengerPrice(request)
-                                  : null,
-                              onOffer: () =>
-                                  _showMatchedIntercityOffer(request)),
-                      ])))),
-      ]),
+        ),
+      ),
     );
   }
 
-  Widget _boardDriverBottomNav(bool isDark, int index) {
-    final items = [
-      (Icons.home_rounded, 'Главная'),
-      (Icons.local_taxi_rounded, 'Заказы'),
-      (Icons.chat_bubble_outline_rounded, 'Сообщения'),
-      (Icons.person_outline_rounded, 'Профиль'),
-    ];
-    return Container(
-      height: 72,
-      decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF0B0D1A) : Colors.white,
-        border: Border(
-          top: BorderSide(
-            color: isDark ? Colors.white12 : const Color(0xFFE8E3F6),
-          ),
-        ),
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceAround,
-        children: [
-          for (var i = 0; i < items.length; i++)
-            Expanded(
-              child: InkWell(
-                onTap: () => _handleBoardDriverBottomNav(i),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(
-                      items[i].$1,
-                      color: i == index
-                          ? AppTheme.primaryColor
-                          : (isDark ? Colors.white54 : const Color(0xFF8B8A9D)),
-                      size: 22,
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      items[i].$2,
-                      style: TextStyle(
-                        color: i == index
-                            ? AppTheme.primaryColor
-                            : (isDark
-                                ? Colors.white54
-                                : const Color(0xFF8B8A9D)),
-                        fontWeight: FontWeight.w700,
-                        fontSize: 10,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
+  Widget _feedOrderTile(Map<String, dynamic> order) {
+    final distance = _feedDistance(order);
+    final title =
+        '${order['fromAddress'] ?? order['fromManualAddress'] ?? order['fromAddressLabel'] ?? order['fromCity'] ?? 'Подача'} → '
+        '${order['toAddress'] ?? order['toManualAddress'] ?? order['toAddressLabel'] ?? order['toCity'] ?? 'Назначение'}';
+    final invited = order['invited'] == true;
+    final subtitle = [
+      if (invited) 'Предложено вам',
+      if (order['noBargain'] == true) 'Без торга',
+      if (distance.isFinite) '${distance.toStringAsFixed(1)} км до подачи',
+      if (order['myOffer'] is Map)
+        'Моё предложение: ${(order['myOffer'] as Map)['price']}',
+      if (order['price'] != null)
+        '${order['price']} ${rideCurrencySymbol(order)}',
+    ].join(' · ');
+    return ListTile(
+      key: ValueKey('driver-feed-order-${order['id']}'),
+      dense: true,
+      visualDensity: VisualDensity.compact,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 6),
+      title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+      subtitle: subtitle.isEmpty
+          ? null
+          : Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: () => _openFeedOrder(order),
+    );
+  }
+
+  Future<void> _agreeWithPassengerPrice(Map<String, dynamic> order) async {
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Без торга'),
+        content: Text(
+            'Цена пассажира: ${order['price']} ${rideCurrencySymbol(order)}'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(dialog),
+              child: const Text('Отмена')),
+          FilledButton(
+              onPressed: () => Navigator.pop(dialog, true),
+              child: const Text('Согласиться')),
         ],
       ),
     );
+    if (mounted && accepted == true) {
+      await _sendAuctionOffer('${order['id']}', '${order['price']}');
+    }
   }
 
-  void _handleBoardDriverBottomNav(int index) {
-    switch (index) {
-      case 0:
-        return;
-      case 1:
-        context.go('/driver/trip-create');
-        return;
-      case 2:
-        if (_activeOrder == null) {
-          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-            content: Text('Сообщения доступны после принятия заказа.'),
-          ));
-          return;
+  Future<void> _openFeedOrder(Map<String, dynamic> order) async {
+    final isRequest =
+        _matchingIntercityRequests.any((row) => row['id'] == order['id']);
+    if (!isRequest) {
+      if (order['requestType'] == 'CITY_AUCTION' ||
+          order['priceSource'] == 'DRIVER_OFFER') {
+        if (order['noBargain'] == true) {
+          await _agreeWithPassengerPrice(order);
+        } else {
+          await _openCityFeedOrder(order);
         }
-        _openActiveOrderChat(_activeOrder!);
-        return;
-      case 3:
-        context.go('/driver/profile');
-        return;
+      } else {
+        await _showOfferAcceptDialog(order);
+      }
+      return;
+    }
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheet) => SafeArea(
+        child: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+          IntercityRequestCard(
+            request: order,
+            accepting: _acceptingIntercityRequests.contains('${order['id']}'),
+            onAccept: order['requestType'] == 'INTERCITY' &&
+                    order['noBargain'] != true &&
+                    (order['price'] as num? ?? 0) > 0
+                ? () => Navigator.pop(sheet, 'accept')
+                : null,
+            onOffer: () => Navigator.pop(
+                sheet, order['noBargain'] == true ? 'exact' : 'offer'),
+          ),
+          if (order['invited'] == true)
+            TextButton(
+              onPressed: () => Navigator.pop(sheet, 'decline'),
+              child: const Text('Отклонить'),
+            ),
+        ])),
+      ),
+    );
+    if (!mounted) return;
+    if (action == 'offer') await _showMatchedIntercityOffer(order);
+    if (action == 'exact') {
+      try {
+        await _api.post('/intercity/requests/${order['id']}/offers', data: {
+          'price': order['price'],
+          'seats': order['seats'] ?? 1,
+        });
+        await _loadIntercityMainState();
+      } catch (error) {
+        if (mounted) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(SnackBar(content: Text(errorMessageRu(error))));
+        }
+      }
+    }
+    if (action == 'accept') await _acceptMatchedPassengerPrice(order);
+    if (action == 'decline') {
+      try {
+        await _api
+            .post('/intercity/requests/${order['id']}/decline-invitation');
+        await _loadIntercityMainState();
+      } catch (error) {
+        if (mounted) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(SnackBar(content: Text(errorMessageRu(error))));
+        }
+      }
     }
   }
 

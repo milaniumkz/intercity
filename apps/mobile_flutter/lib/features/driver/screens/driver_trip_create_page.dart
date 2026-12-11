@@ -915,6 +915,24 @@ class _DriverTripCreatePageState extends State<DriverTripCreatePage> {
   }
 
   Future<void> _showOfferDialog(Map<String, dynamic> request) async {
+    if (request['noBargain'] == true) {
+      try {
+        await _api.post('/intercity/requests/${request['id']}/offers', data: {
+          'price': request['price'],
+          'seats': request['seats'] ?? 1,
+        });
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('Согласие отправлено пассажиру')));
+        }
+      } catch (error) {
+        if (mounted) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(SnackBar(content: Text(errorMessageRu(error))));
+        }
+      }
+      return;
+    }
     unawaited(TripStatusSound.prepare());
     unawaited(PushNotificationsService.instance.enableDriverNotifications());
     _offerCurrencySymbol = rideCurrencySymbol(request);
@@ -3043,7 +3061,7 @@ class _DriverTripCreatePageState extends State<DriverTripCreatePage> {
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(
-                        'Списание комиссии происходит сразу после принятия заявки. Средства будут заблокированы на вашем балансе.',
+                        'Комиссия списывается с баланса за каждое место при подтверждении заказа. После этого открывается чат с пассажиром.',
                         style: TextStyle(
                           color: theme.colorScheme.onSurfaceVariant,
                           fontWeight: FontWeight.w700,
@@ -3568,11 +3586,20 @@ class _DriverTripCreatePageState extends State<DriverTripCreatePage> {
           (_boardTypeFilter == 'Межгород' && isIntercity) ||
           (_boardTypeFilter == 'По городу' && !isIntercity);
       final paymentOk = _boardPaymentFilter == 'Все' ||
-          (_boardPaymentFilter == 'Наличные' && [paymentMethodCash, paymentMethodCashBonus].contains(payment)) ||
+          (_boardPaymentFilter == 'Наличные' &&
+              [paymentMethodCash, paymentMethodCashBonus].contains(payment)) ||
           (_boardPaymentFilter == 'Карта' &&
-              [paymentMethodCardTransfer, paymentMethodKaspi, paymentMethodHalyk].contains(payment)) ||
+              [
+                paymentMethodCardTransfer,
+                paymentMethodKaspi,
+                paymentMethodHalyk
+              ].contains(payment)) ||
           (_boardPaymentFilter == 'Безнал' &&
-              [paymentMethodCardTransfer, paymentMethodKaspi, paymentMethodHalyk].contains(payment));
+              [
+                paymentMethodCardTransfer,
+                paymentMethodKaspi,
+                paymentMethodHalyk
+              ].contains(payment));
       return typeOk && paymentOk;
     }).toList();
   }
@@ -3632,7 +3659,7 @@ class _DriverTripCreatePageState extends State<DriverTripCreatePage> {
     try {
       await _api
           .post('/intercity/requests/${request['id']}/accept-passenger-price');
-      if (mounted) context.go('/driver/home');
+      await _loadDriverIntercityData(silent: true);
     } catch (error) {
       if (mounted) setState(() => _message = errorMessageRu(error));
       await _loadDriverIntercityData(silent: true);
@@ -3645,7 +3672,8 @@ class _DriverTripCreatePageState extends State<DriverTripCreatePage> {
       IntercityRequestCard(
         request: order,
         accepting: _loading,
-        onAccept: order['requestType'] == requestTypeIntercity
+        onAccept: order['requestType'] == requestTypeIntercity &&
+                order['noBargain'] != true
             ? () => _acceptPassengerPrice(order)
             : null,
         onOffer: () => _showOfferDialog(order),

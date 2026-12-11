@@ -496,7 +496,7 @@ export class DriverService {
             return [];
         }
 
-        if (auctionBoard && (!['ACTIVE', 'APPROVED'].includes(profile.status) || !profile.acceptCityAuction || !profile.online.cityId ||
+        if (auctionBoard && (!['ACTIVE', 'APPROVED'].includes(profile.status) || (!profile.acceptCityAuction && !profile.acceptCargo) || !profile.online.cityId ||
             profile.online.lastLat == null || profile.online.lastLng == null)) return [];
         if (auctionBoard) {
             const [activeCity, activeIntercity] = await Promise.all([
@@ -534,8 +534,10 @@ export class DriverService {
 
         const cityWhere: any = auctionBoard ? {
             status: 'SEARCHING_DRIVER',
-            mode: 'CITY',
-            requestType: 'CITY_AUCTION',
+            OR: [
+                ...(profile.acceptCityAuction ? [{mode:'CITY',requestType:'CITY_AUCTION'}] : []),
+                ...(profile.acceptCargo ? [{mode:'CARGO',priceSource:'DRIVER_OFFER'}] : []),
+            ],
             cityId: profile.online.cityId,
             driverId: null,
             passengerId: { not: driverUserId },
@@ -547,7 +549,7 @@ export class DriverService {
             status: 'SEARCHING_DRIVER',
             OR: orderModeFilters,
             AND: [{ OR: [
-                {requestType: 'CITY_AUCTION', auctionInvitations: {some: {driverId: profile.id, status: 'PENDING', expiresAt: {gt: new Date()}}}},
+                {priceSource: 'DRIVER_OFFER', auctionInvitations: {some: {driverId: profile.id, status: 'PENDING', expiresAt: {gt: new Date()}}}},
                 { dispatchDriverId: profile.id, dispatchExpiresAt: { gt: new Date() } },
             ] }],
         };
@@ -610,12 +612,15 @@ export class DriverService {
         });
 
         const nearbyOrders = withDistance
-            .filter((order) => order.requestType !== 'CITY_AUCTION' || order.hasUnconfirmedLocation || order.distanceKm <= searchRadiusKm)
+            .filter((order) => order.priceSource !== 'DRIVER_OFFER' || order.hasUnconfirmedLocation || order.distanceKm <= searchRadiusKm)
             .sort((a, b) => b.rankScore - a.rankScore);
 
         if (auctionBoard) return nearbyOrders.map(order => ({
             id: order.id,
             requestType: order.requestType,
+            mode: order.mode,
+            priceSource: order.priceSource,
+            noBargain: order.noBargain,
             price: order.price,
             currency: order.currency,
             paymentMethod: order.paymentMethod,
@@ -656,15 +661,22 @@ export class DriverService {
         const paymentDetails = await this.prisma.driverPaymentDetails.findUnique({ where: { driverId: profile.id } });
         const requests = await this.prisma.intercityRequest.findMany({
             where: { status: 'OPEN', OR: filters, paymentMethod: { notIn: unavailableDirectPaymentMethods(paymentDetails) } },
-            include: { offers: { where: { driverId: driverUserId, status: 'PENDING', updatedAt: {gt: new Date(Date.now()-30000)} },
+            include: { offers: { where: { driverId: driverUserId, OR: [{status:'INVITED'}, {status:'PENDING',isDirect:true}, {status:'PENDING',updatedAt:{gt:new Date(Date.now()-30000)}}] },
                 select: { id: true, price: true, seats: true, status: true } } },
-            orderBy: [{ date: 'asc' }, { createdAt: 'desc' }], take: 100,
+            orderBy: [{ date: 'asc' }, { createdAt: 'desc' }],
         });
         const visible=[];
         for(const {offers,...request} of requests) {
-            const window=await this.prisma.$transaction(tx=>ensureRouteTopWindow(tx,request));
-            if(canSeePriorityRequest(window,profile.id)) visible.push({...request,myOffer:offers[0] ?? null,
-                priorityAccessUntil:window?.activeDriverIds?.includes(profile.id) && window.expiresAt>new Date()?window.expiresAt:null});
+            const invited = offers.some(offer => offer.status === 'INVITED');
+            const window = invited ? null : await this.prisma.$transaction(tx => ensureRouteTopWindow(tx, request));
+            if (invited || canSeePriorityRequest(window, profile.id)) {
+                const { lastLat, lastLng } = profile.online ?? {};
+                const distanceKm = lastLat != null && lastLng != null && request.fromLat != null && request.fromLng != null
+                    ? this.haversine(lastLat, lastLng, request.fromLat, request.fromLng)
+                    : null;
+                visible.push({...request, ...(request.requestType === 'INTERCITY' ? { comment: null, recipientContact: null } : {}), ...(distanceKm == null ? {} : {distanceKm}), invited, myOffer:offers.find(offer => offer.status === 'PENDING') ?? null,
+                    priorityAccessUntil:window?.activeDriverIds?.includes(profile.id) && window.expiresAt>new Date()?window.expiresAt:null});
+            }
         }
         return visible;
     }
@@ -701,6 +713,10 @@ export class DriverService {
         return acceptedRequests.map((request: any) => {
             const offer = Array.isArray(request.offers) ? request.offers[0] : null;
             const seats = Number(offer?.seats ?? request.seats ?? 1);
+            const passenger = passengersById.get(request.passengerId);
+            const passengerDetails = passenger && request.requestType === 'INTERCITY'
+                ? { id: passenger.id, name: passenger.name }
+                : passenger;
             return {
                 id: request.id,
                 sourceType: 'INTERCITY_REQUEST',
@@ -726,7 +742,7 @@ export class DriverService {
                 seats,
                 price: offer?.price ?? request.price ?? null,
                 currency: request.currency,
-                passenger: passengersById.get(request.passengerId) ?? null,
+                passenger: passengerDetails ?? null,
                 acceptedAt: request.acceptedAt,
             };
         });
@@ -800,7 +816,7 @@ export class DriverService {
                     toAddress: request.toManualAddress ?? request.toAddressLabel ?? request.toCity,
                     hasUnconfirmedLocation: !hasCoords || request.hasUnconfirmedLocation === true,
                     paymentMethod: request.paymentMethod,
-                    comment: request.comment,
+                    comment: request.requestType === 'INTERCITY' ? null : request.comment,
                     price: null,
                     currency: request.currency,
                     seats: request.seats ?? 1,

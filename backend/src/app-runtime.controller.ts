@@ -1,3 +1,4 @@
+import { PASSENGER_MIN_PRICE_KZT_KEY, passengerMinPriceKzt } from './common/passenger-min-price';
 import { Controller, Get, NotFoundException, Param, Req, Res } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
@@ -39,12 +40,13 @@ export class AppRuntimeController {
     @Get('runtime-settings')
     @ApiOperation({ summary: 'Get public runtime settings for mobile apps' })
     async getRuntimeSettings() {
-        const keys = ['passengerMapHomeEnabled', 'appStoreUrl', 'googlePlayUrl', 'testFlightUrl', 'iosDistributionMode', 'driverTaxIntegrationPaused', 'androidInstallReferrerEnabled', 'iosDeferredReferralEnabled'];
+        const keys = [PASSENGER_MIN_PRICE_KZT_KEY, 'passengerMapHomeEnabled', 'appStoreUrl', 'googlePlayUrl', 'testFlightUrl', 'iosDistributionMode', 'driverTaxIntegrationPaused', 'androidInstallReferrerEnabled', 'iosDeferredReferralEnabled'];
         const settings = await this.prisma.appSettings.findMany({
             where: { key: { in: keys } },
         });
         const byKey = new Map(settings.map((item) => [item.key, item.value]));
         return {
+            passengerMinPriceKzt: passengerMinPriceKzt(byKey.get(PASSENGER_MIN_PRICE_KZT_KEY)),
             androidInstallReferrerEnabled: byKey.get('androidInstallReferrerEnabled') === 'true',
             iosDeferredReferralEnabled: byKey.get('iosDeferredReferralEnabled') === 'true',
             driverTaxIntegrationPaused: byKey.get('driverTaxIntegrationPaused') === 'true',

@@ -435,6 +435,10 @@ class _OrderScreenState extends State<OrderScreen> {
   final TextEditingController _toController = TextEditingController();
   final TextEditingController _commentController = TextEditingController();
   final _auctionPriceController = TextEditingController();
+  int _passengerMinPriceKzt = 500;
+  String? get _minimumPriceHint =>
+      _currencySymbol == '₸' ? 'Минимум $_passengerMinPriceKzt ₸' : null;
+
   double? get _passengerAuctionPrice {
     final value =
         double.tryParse(_auctionPriceController.text.replaceAll(",", "."));
@@ -492,9 +496,10 @@ class _OrderScreenState extends State<OrderScreen> {
   bool _toAddressSearching = false;
   bool _locating = false;
   int _modeIndex = 0; // 0 city, 1 intercity, 2 delivery, 3 cargo
-  int _cityModeIndex = 0; // 0 fixed, 1 auction
+  int _cityModeIndex = 1; // Legacy fixed orders still use index 0.
+  bool _noBargain = false;
   int _deliveryModeIndex = 0; // 0 city, 1 intercity, 2 rf
-  int? _mapHomeSelectedIndex = 0;
+  int? _mapHomeSelectedIndex = 1;
   int _orderStep = 0; // 0 mode, 1 route, 2 options, 3 confirm
   String _paymentMethod = paymentMethodCash;
   bool _savedCardReady = false;
@@ -588,7 +593,7 @@ class _OrderScreenState extends State<OrderScreen> {
       return 'Маршрут и стоимость готовы. Можно создавать заказ.';
     }
     if (_requestType() == requestTypeCityAuction) {
-      return 'Маршрут или ручные адреса готовы. Можно публиковать аукцион по городу.';
+      return 'Маршрут или ручные адреса готовы. Можно опубликовать заказ по городу.';
     }
     if (_requestType() == requestTypeIntercity) {
       if (!_hasIntercitySearchCity(isFrom: true) ||
@@ -610,7 +615,13 @@ class _OrderScreenState extends State<OrderScreen> {
       context.go('/order?step=0');
       return;
     }
-    setState(_resetOrderStep);
+    setState(() {
+      _modeIndex = 0;
+      _deliveryModeIndex = 0;
+      _mapHomeSelectedIndex = null;
+      _resetOrderStep();
+    });
+    unawaited(_saveBoardDraft());
   }
 
   void _resetOrderStep() {
@@ -690,7 +701,7 @@ class _OrderScreenState extends State<OrderScreen> {
     switch (_orderStep) {
       case 0:
         return _mode() == 'CITY'
-            ? 'Выберите фиксированный тариф или аукцион.'
+            ? 'Укажите цену поездки.'
             : 'Выберите направление заказа.';
       case 1:
         return _createActionHint;
@@ -706,6 +717,7 @@ class _OrderScreenState extends State<OrderScreen> {
   @override
   void initState() {
     super.initState();
+    if (widget.routeStage == 'fixed') _cityModeIndex = 0;
     _searchNetwork =
         networkRecoveryEvents().listen((_) => _recoverAddressSearch());
     _locationLifecycle = AppLifecycleListener(onResume: () {
@@ -761,7 +773,8 @@ class _OrderScreenState extends State<OrderScreen> {
     if (!_vtbTripAvailable) return;
     setState(() {
       _paymentMethod = paymentMethodCard;
-      _statusText = 'ВТБ: оплата согласованной стоимости заказа. В банке сумма в тенге по курсу 1 ₽ = 7 ₸.';
+      _statusText =
+          'ВТБ: оплата согласованной стоимости заказа. В банке сумма в тенге по курсу 1 ₽ = 7 ₸.';
     });
     await _saveBoardDraft();
   }
@@ -769,8 +782,12 @@ class _OrderScreenState extends State<OrderScreen> {
   void _resumeVtbPayment() {
     if (_vtbReturnHandled) return;
     _vtbReturnHandled = true;
-    final id = Uri.tryParse(currentRouteText(context))?.queryParameters['vtbSandboxPaymentId'];
-    if (id == null || !RegExp(r'^[a-f0-9-]{36}$', caseSensitive: false).hasMatch(id)) return;
+    final id = Uri.tryParse(currentRouteText(context))
+        ?.queryParameters['vtbSandboxPaymentId'];
+    if (id == null ||
+        !RegExp(r'^[a-f0-9-]{36}$', caseSensitive: false).hasMatch(id)) {
+      return;
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       await _draftReady;
       if (!mounted) return;
@@ -782,11 +799,17 @@ class _OrderScreenState extends State<OrderScreen> {
           _paymentMethod = paymentMethodCard;
           _statusText = VtbSandboxCheckout.message(result);
         });
-        await showDialog<void>(context: context, builder: (ctx) => AlertDialog(
-          title: const Text('Результат тестовой оплаты ВТБ'),
-          content: Text(VtbSandboxCheckout.message(result)),
-          actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Закрыть'))],
-        ));
+        await showDialog<void>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+                  title: const Text('Результат тестовой оплаты ВТБ'),
+                  content: Text(VtbSandboxCheckout.message(result)),
+                  actions: [
+                    TextButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        child: const Text('Закрыть'))
+                  ],
+                ));
       } catch (e) {
         if (mounted) setState(() => _statusText = errorMessageRu(e));
       }
@@ -806,8 +829,8 @@ class _OrderScreenState extends State<OrderScreen> {
   num? get _passengerBonusBalance =>
       (_passengerBalances?[_rideCurrency] as Map?)?['bonus'] as num?;
 
-  bool get _canPayWithBonus => _passengerBonusBalance == null ||
-      _passengerBonusBalance! > 0;
+  bool get _canPayWithBonus =>
+      _passengerBonusBalance == null || _passengerBonusBalance! > 0;
 
   bool get _canPayFullBonus {
     final bonus = _passengerBonusBalance;
@@ -844,6 +867,8 @@ class _OrderScreenState extends State<OrderScreen> {
       final data = res.data;
       if (!mounted || data is! Map) return;
       setState(() {
+        final minimum = data['passengerMinPriceKzt'];
+        if (minimum is int && minimum > 0) _passengerMinPriceKzt = minimum;
         _passengerMapHomeEnabled = data['passengerMapHomeEnabled'] != false;
         _passengerMapHomeSettingsLoaded = true;
       });
@@ -901,6 +926,7 @@ class _OrderScreenState extends State<OrderScreen> {
       'mapHomeSelectedIndex': _mapHomeSelectedIndex,
       'modeIndex': _modeIndex,
       'cityModeIndex': _cityModeIndex,
+      'noBargain': _noBargain,
       'deliveryModeIndex': _deliveryModeIndex,
       'fromAddress': _fromAddress,
       'toAddress': _toAddress,
@@ -968,8 +994,8 @@ class _OrderScreenState extends State<OrderScreen> {
           _intercityDateConfirmed = true;
         }
         _modeIndex = (draft['modeIndex'] as num?)?.toInt() ?? _modeIndex;
-        _cityModeIndex =
-            (draft['cityModeIndex'] as num?)?.toInt() ?? _cityModeIndex;
+        _cityModeIndex = widget.routeStage == 'fixed' ? 0 : 1;
+        _noBargain = draft['noBargain'] == true;
         _deliveryModeIndex =
             (draft['deliveryModeIndex'] as num?)?.toInt() ?? _deliveryModeIndex;
         _mapHomeSelectedIndex =
@@ -1069,7 +1095,7 @@ class _OrderScreenState extends State<OrderScreen> {
 
   void _selectBoardEntry({
     required int modeIndex,
-    int cityModeIndex = 0,
+    int cityModeIndex = 1,
     int deliveryModeIndex = 0,
     required String route,
   }) {
@@ -1077,7 +1103,7 @@ class _OrderScreenState extends State<OrderScreen> {
       _modeIndex = modeIndex;
       _cityModeIndex = cityModeIndex;
       _deliveryModeIndex = deliveryModeIndex;
-      _orderStep = route == 'order' ? 1 : 0;
+      _orderStep = route == 'order' && modeIndex != 2 ? 1 : 0;
       _boardPrice = null;
       _boardDistance = null;
       _boardDuration = null;
@@ -1102,7 +1128,7 @@ class _OrderScreenState extends State<OrderScreen> {
               : index == 3
                   ? 2
                   : 0;
-      _cityModeIndex = index == 1 ? 1 : 0;
+      _cityModeIndex = 1;
       _deliveryModeIndex = 0;
       _orderStep = 1;
       _boardPrice = null;
@@ -1716,6 +1742,7 @@ class _OrderScreenState extends State<OrderScreen> {
       return _boardManualAddressScreen();
     }
     if (_passengerMapHomeEnabled &&
+        _modeIndex == 0 &&
         _orderStep == 0 &&
         !_routeStage('address') &&
         !_routeStage('routeprice') &&
@@ -2442,7 +2469,7 @@ class _OrderScreenState extends State<OrderScreen> {
           ),
           const SizedBox(height: 12),
           SizedBox(
-            height: 316,
+            height: 210,
             child: GridView.count(
               crossAxisCount: 2,
               mainAxisExtent: 96,
@@ -2450,14 +2477,8 @@ class _OrderScreenState extends State<OrderScreen> {
               physics: const NeverScrollableScrollPhysics(),
               children: [
                 _mapHomeFareCard(
-                  index: 0,
-                  title: 'Город',
-                  subtitle: 'Фиксированная цена',
-                  icon: Icons.apartment_rounded,
-                ),
-                _mapHomeFareCard(
                   index: 1,
-                  title: 'Аукцион',
+                  title: 'Город',
                   subtitle: 'Цену выбираете вы',
                   icon: Icons.local_taxi_rounded,
                 ),
@@ -2473,11 +2494,6 @@ class _OrderScreenState extends State<OrderScreen> {
                   subtitle: 'Посылки и грузы',
                   icon: Icons.inventory_2_rounded,
                 ),
-                _mapHomeFareCard(
-                    index: 4,
-                    title: 'Грузовые',
-                    subtitle: 'По весу и расстоянию',
-                    icon: Icons.local_shipping_rounded),
               ],
             ),
           ),
@@ -2656,17 +2672,6 @@ class _OrderScreenState extends State<OrderScreen> {
                   children: [
                     _boardEntryCard(
                       title: 'Город',
-                      subtitle: 'Обычное такси',
-                      icon: Icons.local_taxi_rounded,
-                      selected: true,
-                      onTap: () => _selectBoardEntry(
-                        modeIndex: 0,
-                        cityModeIndex: 0,
-                        route: 'address',
-                      ),
-                    ),
-                    _boardEntryCard(
-                      title: 'Аукцион',
                       subtitle: 'Цену выбираете вы',
                       icon: Icons.gavel_rounded,
                       onTap: () => _selectBoardEntry(
@@ -2692,12 +2697,6 @@ class _OrderScreenState extends State<OrderScreen> {
                             modeIndex: 2,
                             deliveryModeIndex: 0,
                             route: 'order')),
-                    _boardEntryCard(
-                        title: 'Грузовые',
-                        subtitle: 'По весу и расстоянию',
-                        icon: Icons.local_shipping_rounded,
-                        onTap: () =>
-                            _selectBoardEntry(modeIndex: 3, route: 'order')),
                   ],
                 ),
                 const SizedBox(height: 18),
@@ -2706,8 +2705,8 @@ class _OrderScreenState extends State<OrderScreen> {
                   icon: Icons.arrow_forward_rounded,
                   onPressed: () => _selectBoardEntry(
                     modeIndex: 0,
-                    cityModeIndex: 0,
-                    route: 'address',
+                    cityModeIndex: 1,
+                    route: 'auction',
                   ),
                 ),
               ],
@@ -3288,6 +3287,9 @@ class _OrderScreenState extends State<OrderScreen> {
       map: _cityBookingMap(),
       auctionPriceController:
           _cityModeIndex == 1 ? _auctionPriceController : null,
+      minimumPriceHint: _minimumPriceHint,
+      noBargain: _noBargain,
+      onNoBargainChanged: _setNoBargain,
       onAuctionPriceChanged: (_) {
         setState(() {});
         unawaited(_saveBoardDraft());
@@ -3346,7 +3348,8 @@ class _OrderScreenState extends State<OrderScreen> {
       showOnlineCards: _showOnlineCards,
       allowBonus: _canPayWithBonus,
       allowFullBonus: _canPayFullBonus,
-      cardAvailable: _savedCardReady || (_rideCurrency == 'RUB' && _vtbTripAvailable),
+      cardAvailable:
+          _savedCardReady || (_rideCurrency == 'RUB' && _vtbTripAvailable),
       currency: _rideCurrency,
       price: _cityModeIndex == 1
           ? (_passengerAuctionPrice == null
@@ -4087,14 +4090,16 @@ class _OrderScreenState extends State<OrderScreen> {
                     subtitle: 'Тестовая оплата · 1 ₽ = 7 ₸',
                     icon: Icons.credit_card_rounded,
                     selected: _paymentMethod == paymentMethodCard,
-                    onTap: () =>
-                        _selectPaymentAndContinue(paymentMethodCard),
+                    onTap: () => _selectPaymentAndContinue(paymentMethodCard),
                   ),
                   const SizedBox(height: 12),
                 ],
                 for (final method in [
-                  if (_rideCurrency == 'KZT') ...[paymentMethodKaspi, paymentMethodHalyk]
-                  else paymentMethodCardTransfer,
+                  if (_rideCurrency == 'KZT') ...[
+                    paymentMethodKaspi,
+                    paymentMethodHalyk
+                  ] else
+                    paymentMethodCardTransfer,
                   if (_canPayFullBonus) paymentMethodBonus,
                   if (_canPayWithBonus) paymentMethodCashBonus,
                 ]) ...[
@@ -4446,7 +4451,7 @@ class _OrderScreenState extends State<OrderScreen> {
                     _homeIconButton(Icons.arrow_back_rounded),
                     const Expanded(
                       child: Text(
-                        'Новый аукцион',
+                        'Новый заказ',
                         textAlign: TextAlign.center,
                         style: TextStyle(fontWeight: FontWeight.w900),
                       ),
@@ -6222,6 +6227,7 @@ class _OrderScreenState extends State<OrderScreen> {
                   ],
                 ),
                 const SizedBox(height: 18),
+                _passengerPricePreferences(),
                 _boardOptionTitle('Комментарий для водителей'),
                 TextField(
                   controller: _commentController,
@@ -7859,17 +7865,7 @@ class _OrderScreenState extends State<OrderScreen> {
   List<Widget> _orderStepContent() {
     switch (_orderStep) {
       case 0:
-        return [
-          _modeSelector(),
-          if (_mode() == 'CITY') ...[
-            const SizedBox(height: 10),
-            _cityFlowCard(),
-          ],
-          if (_mode() == 'DELIVERY') ...[
-            const SizedBox(height: 10),
-            _deliveryTypeCard(),
-          ],
-        ];
+        return [_mode() == 'DELIVERY' ? _deliveryTypeCard() : _modeSelector()];
       case 1:
         return _routeStepContent();
       case 2:
@@ -8833,6 +8829,31 @@ class _OrderScreenState extends State<OrderScreen> {
     ];
   }
 
+  void _setNoBargain(bool value) {
+    setState(() => _noBargain = value);
+    unawaited(_saveBoardDraft());
+  }
+
+  Widget _passengerPricePreferences() => Column(children: [
+        const SizedBox(height: 8),
+        TextField(
+          key: const ValueKey('passenger-feed-price'),
+          controller: _auctionPriceController,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          decoration: InputDecoration(
+              labelText: 'Ваша цена',
+              helperText: _minimumPriceHint,
+              suffixText: _currencySymbol),
+          onChanged: (_) => unawaited(_saveBoardDraft()),
+        ),
+        SwitchListTile(
+          title: const Text('Без торга'),
+          subtitle: const Text('Водитель может ответить по вашей цене'),
+          value: _noBargain,
+          onChanged: _setNoBargain,
+        ),
+      ]);
+
   List<Widget> _confirmStepContent() {
     return [
       if (_mode() == 'CARGO' && !_cargoDepartureReady) ...[
@@ -8840,6 +8861,7 @@ class _OrderScreenState extends State<OrderScreen> {
         const SizedBox(height: 12),
       ],
       _confirmOrderCard(),
+      _passengerPricePreferences(),
       if (_mode() == 'DELIVERY') _scheduleCard(),
       const SizedBox(height: 12),
       _commentCard(),
@@ -9069,7 +9091,7 @@ class _OrderScreenState extends State<OrderScreen> {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final modeTitle = switch (_mode()) {
-      'CITY' => _cityModeIndex == 0 ? 'Город • Легковой' : 'Город • Аукцион',
+      'CITY' => 'Город',
       'INTERCITY' => 'Межгород',
       'CARGO' => 'Грузовые',
       _ => 'Доставка',
@@ -9575,7 +9597,7 @@ class _OrderScreenState extends State<OrderScreen> {
       {
         'chip': 'ГОРОД',
         'title': 'Город',
-        'subtitle': 'Легковой по городу или аукцион',
+        'subtitle': 'Поездки по городу',
         'icon': 'taxi',
       },
       {
@@ -9587,14 +9609,8 @@ class _OrderScreenState extends State<OrderScreen> {
       {
         'chip': 'ДОСТАВКА',
         'title': 'Доставка',
-        'subtitle': 'По городу, межгород, РФ',
+        'subtitle': 'По городу, межгород и грузовая',
         'icon': 'delivery',
-      },
-      {
-        'chip': 'ГРУЗОВЫЕ',
-        'title': 'Грузовые',
-        'subtitle': 'По весу и расстоянию',
-        'icon': 'cargo'
       },
     ];
     return Column(
@@ -9623,7 +9639,7 @@ class _OrderScreenState extends State<OrderScreen> {
                 ),
               ),
               child: Text(
-                items[_modeIndex]['title']!,
+                items[_modeIndex == 3 ? 2 : _modeIndex]['title']!,
                 style: const TextStyle(
                   color: AppTheme.primaryColor,
                   fontWeight: FontWeight.w900,
@@ -9655,7 +9671,6 @@ class _OrderScreenState extends State<OrderScreen> {
                 final icon = switch (items[i]['icon']) {
                   'route' => Icons.route_rounded,
                   'delivery' => Icons.inventory_2_rounded,
-                  'cargo' => Icons.local_shipping_rounded,
                   _ => Icons.local_taxi_rounded,
                 };
                 return GestureDetector(
@@ -9770,7 +9785,7 @@ class _OrderScreenState extends State<OrderScreen> {
           const SizedBox(height: 8),
           _glassHint(
             icon: Icons.tune_rounded,
-            text: 'Режим: ${items[_modeIndex]['title']!}',
+            text: 'Режим: ${items[_modeIndex == 3 ? 2 : _modeIndex]['title']!}',
           ),
         ],
       ],
@@ -10037,204 +10052,13 @@ class _OrderScreenState extends State<OrderScreen> {
     );
   }
 
-  Widget _cityFlowCard({bool compact = false}) {
-    final theme = Theme.of(context);
-    return _surfaceCard(
-      padding: compact ? const EdgeInsets.all(10) : null,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'Выберите режим поездки по городу',
-            style: TextStyle(
-              color: theme.colorScheme.onSurface,
-              fontWeight: FontWeight.w900,
-              fontSize: compact ? 15 : 17,
-            ),
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                child: _cityModeTile(
-                  title: 'Легковой по городу',
-                  subtitle: 'Фиксированный тариф',
-                  icon: Icons.local_taxi_rounded,
-                  selected: _cityModeIndex == 0,
-                  onTap: () {
-                    setState(() {
-                      _cityModeIndex = 0;
-                      _resetOrderStep();
-                    });
-                    _paymentMethod = paymentMethodCash;
-                    _scheduleAutoBoard();
-                  },
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: _cityModeTile(
-                  title: 'Аукцион',
-                  subtitle: 'Водители предложат цену',
-                  icon: Icons.gavel_rounded,
-                  selected: _cityModeIndex == 1,
-                  onTap: () {
-                    setState(() {
-                      _cityModeIndex = 1;
-                      _resetOrderStep();
-                    });
-                    _boardPrice = null;
-                    _scheduleAutoBoard();
-                  },
-                ),
-              ),
-            ],
-          ),
-          if (!compact) ...[
-            const SizedBox(height: 8),
-            _glassHint(
-              icon: _cityModeIndex == 0
-                  ? Icons.payments_rounded
-                  : Icons.gavel_rounded,
-              text: _cityModeIndex == 0
-                  ? 'Система сама рассчитает стоимость по маршруту и выбранному классу.'
-                  : 'Цена заранее не считается: водители увидят маршрут и предложат свою цену.',
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _cityModeTile({
-    required String title,
-    required String subtitle,
-    required IconData icon,
-    required bool selected,
-    required VoidCallback onTap,
-  }) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(18),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        padding: const EdgeInsets.all(14),
-        constraints: const BoxConstraints(minHeight: 148),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(18),
-          gradient: selected
-              ? const LinearGradient(
-                  colors: [AppTheme.secondaryColor, AppTheme.primaryColor],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                )
-              : isDark
-                  ? const LinearGradient(
-                      colors: [AppTheme.darkSurface, AppTheme.darkBackground],
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                    )
-                  : null,
-          color: selected || isDark ? null : AppTheme.lightSurface,
-          border: Border.all(
-            color: selected
-                ? Colors.white.withValues(alpha: 0.22)
-                : AppTheme.secondaryColor.withValues(alpha: 0.18),
-          ),
-          boxShadow: selected
-              ? const [
-                  BoxShadow(
-                    color: Color(0x4D7C2DFF),
-                    blurRadius: 18,
-                    offset: Offset(0, 10),
-                  ),
-                ]
-              : null,
-        ),
-        child: Stack(
-          children: [
-            Positioned(
-              right: -18,
-              bottom: -18,
-              child: Icon(
-                icon == Icons.gavel_rounded
-                    ? Icons.gavel_rounded
-                    : Icons.directions_car_filled_rounded,
-                size: 68,
-                color: (selected ? Colors.white : AppTheme.primaryColor)
-                    .withValues(alpha: selected ? 0.12 : 0.05),
-              ),
-            ),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      width: 38,
-                      height: 38,
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.15),
-                        shape: BoxShape.circle,
-                      ),
-                      child: Icon(
-                        icon,
-                        color: selected ? Colors.white : AppTheme.primaryColor,
-                      ),
-                    ),
-                    const Spacer(),
-                    Icon(
-                      selected
-                          ? Icons.arrow_forward_rounded
-                          : Icons.radio_button_unchecked_rounded,
-                      color: selected ? Colors.white : AppTheme.primaryColor,
-                      size: 20,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color:
-                        selected ? Colors.white : theme.colorScheme.onSurface,
-                    fontSize: 15,
-                    height: 1.08,
-                    fontWeight: FontWeight.w900,
-                  ),
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  subtitle,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: selected
-                        ? Colors.white.withValues(alpha: 0.72)
-                        : theme.colorScheme.onSurfaceVariant,
-                    fontSize: 10.5,
-                    height: 1.2,
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   Widget _deliveryTypeCard() {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     const types = [
       ('По городу', requestTypeDeliveryCity),
       ('Междугородняя', requestTypeDeliveryIntercity),
-      ('По РФ', requestTypeDeliveryRf),
+      ('Грузовые', requestTypeCargo),
     ];
     return _surfaceCard(
       child: Column(
@@ -10271,7 +10095,7 @@ class _OrderScreenState extends State<OrderScreen> {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      'Груз по городу, между городами или по РФ',
+                      'Посылки по городу, межгород и грузовые заказы',
                       style: TextStyle(
                         color: theme.colorScheme.onSurfaceVariant,
                         fontSize: 12,
@@ -10307,9 +10131,15 @@ class _OrderScreenState extends State<OrderScreen> {
                       requestType: entry.$2,
                       selected: selected,
                       onTap: () {
-                        setState(
-                          () => _deliveryModeIndex = types.indexOf(entry),
-                        );
+                        setState(() {
+                          if (entry.$2 == requestTypeCargo) {
+                            _modeIndex = 3;
+                            _orderStep = 1;
+                          } else {
+                            _deliveryModeIndex = types.indexOf(entry);
+                            _orderStep = 1;
+                          }
+                        });
                         _scheduleIntercityReadyTripsSearch();
                       },
                     ),
@@ -10774,7 +10604,8 @@ class _OrderScreenState extends State<OrderScreen> {
   }
 
   Future<void> _showPaymentMethodSheet() async {
-    await Future.wait([_loadSavedCardAvailability(), _loadPassengerPaymentBalances()]);
+    await Future.wait(
+        [_loadSavedCardAvailability(), _loadPassengerPaymentBalances()]);
     if (!mounted) return;
     final methods = paymentMethodsForRequestType(_requestType())
         .where(_paymentMethodEnabled)
@@ -10808,7 +10639,8 @@ class _OrderScreenState extends State<OrderScreen> {
                       selected: selected,
                       enabled: enabled,
                       onTap: () {
-                        if (method == paymentMethodCard && _rideCurrency == 'RUB') {
+                        if (method == paymentMethodCard &&
+                            _rideCurrency == 'RUB') {
                           Navigator.of(sheetContext).pop();
                           unawaited(_selectVtbTripCard());
                           return;
@@ -10913,10 +10745,12 @@ class _OrderScreenState extends State<OrderScreen> {
       (method != paymentMethodBonus || _canPayFullBonus) &&
       (method != paymentMethodCashBonus || _canPayWithBonus) &&
       (method != paymentMethodCardTransfer || _rideCurrency != 'KZT') &&
-      ((method != paymentMethodKaspi && method != paymentMethodHalyk) || _rideCurrency == 'KZT') &&
+      ((method != paymentMethodKaspi && method != paymentMethodHalyk) ||
+          _rideCurrency == 'KZT') &&
       (method != paymentMethodCard ||
-          (_showOnlineCards && ((_rideCurrency == 'KZT' && _savedCardReady) ||
-              (_rideCurrency == 'RUB' && _vtbTripAvailable))));
+          (_showOnlineCards &&
+              ((_rideCurrency == 'KZT' && _savedCardReady) ||
+                  (_rideCurrency == 'RUB' && _vtbTripAvailable))));
 
   String _nextPaymentMethod(String current) {
     final methods = paymentMethodsForRequestType(_requestType())
@@ -10945,7 +10779,9 @@ class _OrderScreenState extends State<OrderScreen> {
   String _paymentMethodSubtitle(String method) {
     switch (method) {
       case paymentMethodCard:
-        if (_rideCurrency == 'RUB') return 'ВТБ · тестовый режим · реальная поездка не оплачивается';
+        if (_rideCurrency == 'RUB') {
+          return 'ВТБ · тестовый режим · реальная поездка не оплачивается';
+        }
         return 'Списание при начале поездки · •••• ${_savedCardLast4 ?? ''}';
       case paymentMethodKaspi:
         return 'Перевод по номеру или оплата по ссылке Kaspi Pay';
@@ -11269,7 +11105,7 @@ class _OrderScreenState extends State<OrderScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              routeReady ? 'Аукцион межгорода' : 'Межгород',
+              'Межгород',
               style: TextStyle(
                 fontSize: 18,
                 fontWeight: FontWeight.w800,
@@ -11314,7 +11150,7 @@ class _OrderScreenState extends State<OrderScreen> {
           children: [
             Text(
               _requestType() == requestTypeCityAuction
-                  ? 'Городской аукцион'
+                  ? 'Поездка по городу'
                   : requestTypeLabel(_requestType()),
               style: TextStyle(
                 fontSize: 18,
@@ -11687,7 +11523,7 @@ class _OrderScreenState extends State<OrderScreen> {
               ),
               const SizedBox(width: 8),
               Text(
-                'Как работает аукцион межгорода',
+                'Как оформить междугороднюю поездку',
                 style: TextStyle(
                   color: theme.colorScheme.onSurface,
                   fontWeight: FontWeight.w800,
@@ -11750,7 +11586,7 @@ class _OrderScreenState extends State<OrderScreen> {
           ),
           const SizedBox(height: 6),
           Text(
-            'Как в попутках: можно не только ждать аукцион, но и сразу выбрать подходящего водителя на ${_formatIntercityDate(_intercityTripDate)}.',
+            'Можно сразу отправить заявку подходящему водителю на ${_formatIntercityDate(_intercityTripDate)}.',
             style: TextStyle(color: muted, fontSize: 12),
           ),
           const SizedBox(height: 10),
@@ -11770,7 +11606,7 @@ class _OrderScreenState extends State<OrderScreen> {
             )
           else if (_intercityReadyTrips.isEmpty)
             Text(
-              'На выбранные дату и направление готовых поездок пока нет. В этом случае аукцион остаётся лучшим вариантом.',
+              'На выбранные дату и направление готовых поездок пока нет. Опубликуйте заявку, чтобы получить предложения водителей.',
               style: TextStyle(
                 color: isDark
                     ? Colors.white60
@@ -11779,7 +11615,7 @@ class _OrderScreenState extends State<OrderScreen> {
             )
           else
             Column(
-              children: _intercityReadyTrips.take(4).map((trip) {
+              children: _intercityReadyTrips.map((trip) {
                 final seatsAvailable =
                     (trip['seatsAvailable'] as num?)?.toInt() ?? 0;
                 final pricePerSeat =
@@ -12127,6 +11963,12 @@ class _OrderScreenState extends State<OrderScreen> {
             final aTop = isTopRideSharingTrip(a);
             final bTop = isTopRideSharingTrip(b);
             if (aTop != bTop) return bTop ? 1 : -1;
+            final aPublished = DateTime.tryParse('${a['createdAt']}');
+            final bPublished = DateTime.tryParse('${b['createdAt']}');
+            if (aPublished != null && bPublished != null) {
+              final order = bPublished.compareTo(aPublished);
+              if (order != 0) return order;
+            }
             final aMinutes = _minutesFromTrip(a['departureTime']);
             final bMinutes = _minutesFromTrip(b['departureTime']);
             final preferred =
@@ -13491,7 +13333,7 @@ class _OrderScreenState extends State<OrderScreen> {
         setState(() {
           _statusText = _supportsManualAddress
               ? 'Адрес$cityHint не найден. Вы можете уточнить запрос, выбрать точку на карте или оставить текстовый адрес вручную. Водитель увидит, что геоточка не подтверждена.'
-              : 'Адрес$cityHint не найден. Для расчёта стоимости нужно выбрать точку на карте или перейти в режим "Аукцион".';
+              : 'Адрес$cityHint не найден. Для расчёта стоимости нужно выбрать точку на карте.';
         });
         return;
       }
@@ -13829,10 +13671,10 @@ class _OrderScreenState extends State<OrderScreen> {
       'date': _intercityTripDate.toUtc().toIso8601String(),
       'departureOffsetMinutes': _intercityTripDate.timeZoneOffset.inMinutes,
       'hasUnconfirmedLocation': _fromLocation == null || _toLocation == null,
-      if (effectiveType == requestTypeIntercity) ...{
+      'noBargain': _noBargain,
+      'price': _passengerAuctionPrice ?? 0,
+      if (effectiveType == requestTypeIntercity)
         'seats': _intercityWholeCabin ? 4 : _intercitySeats,
-        'price': 0,
-      },
       if (_mode() == 'DELIVERY') ...{
         'itemDescription': _deliveryItemController.text.trim(),
         'itemWeightKg': double.tryParse(
@@ -13875,7 +13717,7 @@ class _OrderScreenState extends State<OrderScreen> {
               _boardPrice == null) &&
           _hasManualAddressPair) {
         _statusText =
-            'Точные точки не подтверждены. Заказ будет опубликован как городской аукцион, водитель увидит ручные адреса.';
+            'Точные точки не подтверждены. Заказ будет опубликован как поездка по городу, водитель увидит ручные адреса.';
         return true;
       }
       if (_fromLocation == null || _toLocation == null) {
@@ -13986,8 +13828,8 @@ class _OrderScreenState extends State<OrderScreen> {
           _boardPrice = null;
           if (requestTypeSnapshot == requestTypeIntercity) {
             _statusText = _intercityWholeCabin
-                ? 'Маршрут подтверждён на $marketDateText. Весь салон выбран. После публикации заявки начнётся аукцион предложений от водителей.'
-                : 'Маршрут подтверждён на $marketDateText. Вы выбрали $_intercitySeats мест(а). После публикации заявки начнётся аукцион предложений от водителей.';
+                ? 'Маршрут подтверждён на $marketDateText. Весь салон выбран. После публикации водители смогут предложить свою цену.'
+                : 'Маршрут подтверждён на $marketDateText. Вы выбрали $_intercitySeats мест(а). После публикации водители смогут предложить свою цену.';
           } else if (requestTypeSnapshot == requestTypeCityAuction) {
             _statusText = '';
           } else {
@@ -14064,6 +13906,12 @@ class _OrderScreenState extends State<OrderScreen> {
     setState(() => _loading = true);
     try {
       if (!_validateBeforeCreate()) return;
+      if (_requestType() != requestTypeCityFixed &&
+          _passengerAuctionPrice == null) {
+        setState(() => _statusText = 'Укажите вашу цену');
+        return;
+      }
+
       if (_isMarketRequest) {
         final resolved = await _resolveIntercityDraftBeforeCreate();
         if (!mounted) return;
@@ -14082,7 +13930,7 @@ class _OrderScreenState extends State<OrderScreen> {
           _statusText = effectiveType == requestTypeIntercity
               ? 'Заявка опубликована на $tripDateText. Ожидайте предложения от водителей.'
               : effectiveType == requestTypeCityAuction
-                  ? 'Городской аукцион опубликован. Ожидайте предложения водителей.'
+                  ? 'Заявка по городу опубликована. Ожидайте ответы водителей.'
                   : 'Заявка на доставку опубликована. Ожидайте предложения исполнителей.';
         });
         if (!mounted) return;
@@ -14101,8 +13949,9 @@ class _OrderScreenState extends State<OrderScreen> {
             'toAddress': _toAddress,
             'mode': _mode(),
             'requestType': _requestType(),
-            if (_requestType() == requestTypeCityAuction)
+            if (_requestType() == requestTypeCityAuction || _mode() == 'CARGO')
               'desiredPrice': _passengerAuctionPrice,
+            'noBargain': _noBargain,
             'paymentMethod': _paymentMethod,
             'vehicleClass': _mode() == 'CITY' ? _vehicleClass : null,
             if (_mode() == 'CARGO') ...{

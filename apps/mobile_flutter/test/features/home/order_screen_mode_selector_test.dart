@@ -301,24 +301,24 @@ void main() {
 
       expect(find.text('ЗАКАЗ'), findsOneWidget);
       expect(find.text('Город'), findsOneWidget);
-      expect(find.text('Аукцион'), findsOneWidget);
+      expect(find.text('Аукцион'), findsNothing);
       expect(find.text('Межгород'), findsOneWidget);
       expect(find.text('Доставка'), findsOneWidget);
 
       final cityRect = tester.getRect(find.text('ЗАКАЗ'));
-      final fixedRect = tester.getRect(find.text('Город'));
-      final auctionRect = tester.getRect(find.text('Аукцион'));
+      final cityModeRect = tester.getRect(find.text('Город'));
+      final intercityRect = tester.getRect(find.text('Межгород'));
       final deliveryRect = tester.getRect(find.text('Доставка'));
 
       expect(cityRect.left, greaterThanOrEqualTo(0));
-      expect(fixedRect.right, lessThanOrEqualTo(390));
-      expect(auctionRect.right, lessThanOrEqualTo(390));
+      expect(cityModeRect.right, lessThanOrEqualTo(390));
+      expect(intercityRect.right, lessThanOrEqualTo(390));
       expect(deliveryRect.right, lessThanOrEqualTo(390));
     },
   );
 
   testWidgets(
-    'mobile city order flow shows maket mode first',
+    'mobile mode selector offers one city booking entry',
     (tester) async {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1.0;
@@ -341,11 +341,8 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(seconds: 2));
 
-      final fixedMode = find.text('Город');
-      final auctionMode = find.text('Аукцион');
-
-      expect(fixedMode, findsOneWidget);
-      expect(auctionMode, findsOneWidget);
+      expect(find.text('Город'), findsOneWidget);
+      expect(find.text('Аукцион'), findsNothing);
       expect(find.text('Межгород'), findsOneWidget);
       expect(find.text('Доставка'), findsOneWidget);
       expect(find.text('Откуда'), findsNothing);

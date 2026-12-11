@@ -74,6 +74,30 @@ export class IntercityController {
     return this.intercityService.getRequest(req.user.sub, id);
   }
 
+  @Get('requests/:id/drivers')
+  @UseGuards(JwtAuthGuard)
+  invitationDrivers(@Request() req, @Param('id') id: string) {
+    return this.intercityService.invitationDrivers(req.user.sub,id);
+  }
+
+  @Post('requests/:id/invite-driver')
+  @UseGuards(JwtAuthGuard)
+  inviteDriver(@Request() req, @Param('id') id: string, @Body('driverId') driverId: string) {
+    return this.intercityService.inviteDriver(req.user.sub,id,driverId);
+  }
+
+  @Post('requests/:id/decline-invitation')
+  @UseGuards(JwtAuthGuard)
+  declineInvitation(@Request() req, @Param('id') id: string) {
+    return this.intercityService.declineInvitation(req.user.sub,id);
+  }
+
+  @Post('requests/:id/increase-price')
+  @UseGuards(JwtAuthGuard)
+  increaseRequestPrice(@Request() req, @Param('id') id: string) {
+    return this.intercityService.increaseRequestPrice(req.user.sub,id);
+  }
+
   @Post('requests/:id/accept-passenger-price')
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()

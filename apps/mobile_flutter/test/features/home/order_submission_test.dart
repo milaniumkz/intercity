@@ -57,6 +57,7 @@ void main() {
         'fromAddress': 'проспект Шакарима, 10',
         'toAddress': 'улица Серикбаева, 8/1А',
         'boardPrice': 700,
+        'auctionPrice': '700',
         'boardDistance': 2.1,
         'boardDuration': 4,
         'rideCurrency': 'KZT'

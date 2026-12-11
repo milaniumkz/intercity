@@ -586,14 +586,14 @@ void main() {
     await tapTextAndExpect(
       tester,
       startRoute: '/driver/home/driver_home',
-      tapText: 'Сообщения',
-      expectedText: 'Сообщения доступны',
+      tapText: 'Кошелёк',
+      expectedText: 'Кошелёк',
     );
     await tapTextAndExpect(
       tester,
       startRoute: '/driver/home/driver_home',
-      tapText: 'Заказы',
-      expectedText: 'Доступные заказы',
+      tapText: 'Профиль',
+      expectedText: 'Показатели водителя',
     );
   });
 

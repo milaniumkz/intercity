@@ -7,8 +7,12 @@ test('delivery eligibility and cancellation preserve bonuses and the exact reser
   const db=new Proxy(tx,{get:(target,key)=>key==='$transaction'?run=>run(db):target[key]});
   const suffix=randomUUID();const passenger=await tx.user.create({data:{phone:'qa-passenger:'+suffix,password:'fixture',name:'QA fixture',refCode:randomUUID(),refLink:'test',wallet:{create:{bonus:20000,bonusRub:20000}}}});
   const driver=await tx.user.create({data:{phone:'+7701'+Date.now(),password:'fixture',name:'QA fixture',refCode:randomUUID(),refLink:'test',role:'DRIVER',wallet:{create:{money:20000,moneyRub:20000}},driverProfile:{create:{status:'ACTIVE',acceptIntercity:true,acceptDelivery:true}}},include:{driverProfile:true}});
-  let currency='KZT';const svc=new IntercityService(db,{departureCurrency:async()=>currency,cityNameAtPoint:async()=>null},{state:async()=>null});const data={fromCity:'From '+suffix,toCity:'To '+suffix,date:new Date(Date.now()+86400000).toISOString(),fromLat:43,fromLng:76,toLat:44,toLng:77};
+  let currency='KZT';const svc=new IntercityService(db,{departureCurrency:async()=>currency,cityNameAtPoint:async()=>null},{state:async()=>null});const data={price:500,fromCity:'From '+suffix,toCity:'To '+suffix,date:new Date(Date.now()+86400000).toISOString(),fromLat:43,fromLng:76,toLat:44,toLng:77};
   await tx.appSettings.upsert({where:{key:'orderCommissionPercent'},create:{key:'orderCommissionPercent',value:'10'},update:{value:'10'}});
+  await assert.rejects(svc.createRequest(passenger.id,{...data,price:499,requestType:'INTERCITY'}),/500 ₸/);
+  await tx.appSettings.create({data:{key:'passengerMinPriceKzt',value:'700'}});
+  await assert.rejects(svc.createRequest(passenger.id,{...data,price:699,requestType:'DELIVERY_CITY',itemDescription:'Коробка'}),/700 ₸/);
+  await tx.appSettings.delete({where:{key:'passengerMinPriceKzt'}});
   const delivery=await svc.createRequest(passenger.id,{...data,fromAddressLabel:'Exact pickup without city',toAddressLabel:'Exact destination without city',requestType:'DELIVERY_CITY',comment:'Село Черногорка, встреча у магазина',itemDescription:'Коробка',itemWeightKg:10});
   assert.equal(delivery.fromCity,data.fromCity);assert.equal(delivery.toCity,data.toCity);
   assert.equal((await svc.getRequest(passenger.id,delivery.id)).comment,'Село Черногорка, встреча у магазина');

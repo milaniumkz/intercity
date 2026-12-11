@@ -60,6 +60,23 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('direct counteroffer is actionable after the standard timeout',
+      (tester) async {
+    final api = OfferApi(expired: true, direct: true);
+    await tester.pumpWidget(MaterialApp(
+        home: IntercityRequestPage(
+            requestId: 'trip', apiClient: api, enableLiveMap: false)));
+    await tester.pump(const Duration(milliseconds: 500));
+    final panel = find.byKey(const ValueKey('passenger-top-intercity-offers'));
+    expect(panel, findsOneWidget);
+    expect(find.textContaining('Ответьте за'), findsNothing);
+    await tester
+        .tap(find.descendant(of: panel, matching: find.text('Принять')));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(api.actions, ['/intercity/offers/offer/accept']);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('expired intercity offers are not actionable', (tester) async {
     final api = OfferApi(expired: true);
     await tester.pumpWidget(MaterialApp(
@@ -74,7 +91,11 @@ void main() {
 }
 
 class OfferApi extends ApiClient {
-  OfferApi({this.expired = false, this.requestType = 'INTERCITY'});
+  OfferApi(
+      {this.expired = false,
+      this.direct = false,
+      this.requestType = 'INTERCITY'});
+  final bool direct;
   final bool expired;
   final String requestType;
   final actions = <String>[];
@@ -101,6 +122,7 @@ class OfferApi extends ApiClient {
                 {
                   'id': 'offer',
                   'status': 'PENDING',
+                  'isDirect': direct,
                   'price': 7500,
                   'seats': 2,
                   'updatedAt': DateTime.now()
