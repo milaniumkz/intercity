@@ -21,6 +21,7 @@ class DriverActiveTripView extends StatelessWidget {
       this.message,
       this.onBack,
       this.onCancel,
+      this.onQueuedChat,
       this.actionLabel,
       this.actionIcon,
       this.onAction,
@@ -31,7 +32,7 @@ class DriverActiveTripView extends StatelessWidget {
   final Widget map;
   final String passenger, from, to, price, status, payment;
   final String? instruction, actionLabel, message, details;
-  final VoidCallback? onBack, onCancel;
+  final VoidCallback? onBack, onCancel, onQueuedChat;
   final IconData? actionIcon;
   final VoidCallback onRefresh, onCall, onChat, onNavigate;
   final VoidCallback? onAction, onEnableVoice;
@@ -49,6 +50,11 @@ class DriverActiveTripView extends StatelessWidget {
                 : IconButton(
                     onPressed: onBack, icon: const Icon(Icons.arrow_back)),
             actions: [
+              if (onQueuedChat != null)
+                IconButton(
+                    tooltip: 'Чат следующего заказа',
+                    onPressed: onQueuedChat,
+                    icon: const Icon(Icons.forum_outlined)),
               if (onCancel != null)
                 TextButton(
                     onPressed: busy ? null : onCancel,

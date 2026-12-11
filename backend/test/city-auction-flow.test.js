@@ -16,8 +16,17 @@ test('city auction broadcasts, delayed acceptance and missed auctions stay avail
   const create=()=>service.createOrder(passenger.id,{fromLat:49.95,fromLng:82.6,toLat:49.96,toLng:82.61,fromAddress:'A',toAddress:'B',mode:'CITY',requestType:'CITY_AUCTION',desiredPrice:700,vehicleClass:'ECONOMY',paymentMethod:'CASH'});
   const score=async d=>(await p.driverServiceStats.findUnique({where:{driverId:d.id}})).activityScore;
   const order=await create();assert.equal(order.price,700);assert.equal(order.vehicleClass,null);assert.equal(order.distanceKm,2.1);assert.equal(pushes.length,4);
-  for(const d of drivers)assert.ok((await driverApi.getNearbyOrders(d.userId)).some(o=>o.id===order.id));
+  for (const driver of drivers) {
+   const preview=(await driverApi.getNearbyOrders(driver.userId)).find(item=>item.id===order.id);
+   assert.ok(preview);
+   assert.equal(preview.passenger.phone,undefined);
+  }
   const offer=await service.createOrderOffer(order.id,drivers[0].userId,{price:700});assert.ok(offer.expiresAt-new Date()>55000 && offer.expiresAt-new Date()<=60000);assert.equal((await p.order.findUnique({where:{id:order.id}})).driverId,null);
+  const passengerPreview=await service.getOrder(order.id,{userId:passenger.id});
+  assert.equal(passengerPreview.offers[0].driver.user.phone,undefined);
+  const driverPreview=await service.getOrder(order.id,{userId:drivers[0].userId});
+  assert.equal(driverPreview.passenger.phone,undefined);
+  await assert.rejects(service.sendOrderChatMessage(order.id,{userId:drivers[0].userId},'Рано'),/Нет доступа/);
   const another=await p.order.create({data:{passengerId:passenger.id,cityId:city.id,mode:'CITY',requestType:'CITY_AUCTION',fromLat:49.95,fromLng:82.6,toLat:49.96,toLng:82.61,fromAddress:'Other A',toAddress:'Other B',price:750,priceSource:'DRIVER_OFFER',status:'SEARCHING_DRIVER',paymentMethod:'CASH'}});
   const intercity=new IntercityService(p,geo);
   await p.driverProfile.update({where:{id:drivers[0].id},data:{acceptDelivery:true}});
@@ -109,6 +118,8 @@ test('city auction broadcasts, delayed acceptance and missed auctions stay avail
   assert.ok((await driverApi.getNearbyOrders(winner.userId)).some(item=>item.id===queued.id && item.isNextCityOffer));
   const queuedOffer=await service.createOrderOffer(queued.id,winner.userId,{price:700});
   assert.equal((await service.acceptOrderOffer(queuedOffer.id,queuedPassenger.id)).status,'DRIVER_QUEUED');
+  await service.sendOrderChatMessage(queued.id,{userId:queuedPassenger.id},'Жду у подъезда');
+  assert.equal((await service.getOrderChat(queued.id,{userId:winner.userId}))[0].text,'Жду у подъезда');
   await service.cancelOrder(queued.id,queuedPassenger.id);
   assert.equal((await p.wallet.findUnique({where:{userId:winner.userId}})).money,9860);
   const successor=await makeNext();
@@ -122,7 +133,7 @@ test('city auction broadcasts, delayed acceptance and missed auctions stay avail
   assert.equal((await service.getSharedTrip(share.token)).driver.online,null);
  }finally{
   if(oldSecret===undefined)delete process.env.JWT_SECRET;else process.env.JWT_SECRET=oldSecret;
-  if(passenger){const ids=(await p.order.findMany({where:{passengerId:{in:[passenger.id,...(queuedPassenger?[queuedPassenger.id]:[])]}},select:{id:true}})).map(x=>x.id);await p.walletTransaction.deleteMany({where:{orderId:{in:ids}}});await p.rideEvent.deleteMany({where:{orderId:{in:ids}}});await p.orderOffer.deleteMany({where:{orderId:{in:ids}}});await p.order.deleteMany({where:{id:{in:ids}}});}
+  if(passenger){const ids=(await p.order.findMany({where:{passengerId:{in:[passenger.id,...(queuedPassenger?[queuedPassenger.id]:[])]}},select:{id:true}})).map(x=>x.id);await p.orderChatMessage.deleteMany({where:{orderId:{in:ids}}});await p.walletTransaction.deleteMany({where:{orderId:{in:ids}}});await p.rideEvent.deleteMany({where:{orderId:{in:ids}}});await p.orderOffer.deleteMany({where:{orderId:{in:ids}}});await p.order.deleteMany({where:{id:{in:ids}}});}
   await p.driverActivityEvent.deleteMany({where:{driverId:{in:drivers.map(d=>d.id)}}});for(const d of drivers){await p.driverOnline.deleteMany({where:{driverId:d.id}});await p.driverServiceStats.deleteMany({where:{driverId:d.id}});await p.driverProfile.delete({where:{id:d.id}});await p.wallet.deleteMany({where:{userId:d.userId}});await p.user.delete({where:{id:d.userId}});}if(queuedPassenger)await p.user.delete({where:{id:queuedPassenger.id}});if(passenger)await p.user.delete({where:{id:passenger.id}});if(city)await p.city.delete({where:{id:city.id}});await p.$disconnect();
  }
 });

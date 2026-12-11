@@ -10020,6 +10020,8 @@ class _OrderScreenState extends State<OrderScreen> {
         return 'Перевозка груза между городами';
       case requestTypeDeliveryRf:
         return 'Доставка по России';
+      case requestTypeCargo:
+        return 'Перевозка крупногабаритных грузов';
       case requestTypeDeliveryCity:
       default:
         return 'Курьерская доставка по городу';

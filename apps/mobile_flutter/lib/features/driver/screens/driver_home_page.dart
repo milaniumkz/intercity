@@ -2198,8 +2198,11 @@ class _DriverHomePageState extends State<DriverHomePage>
       final order = Map<String, dynamic>.from(res.data as Map);
       final status = (order['status'] ?? '').toString().toUpperCase();
       final currentId = _activeOrder?['id'];
-      if (status == 'DRIVER_QUEUED' ||
-          (currentId != null && currentId != previousId && currentId != id)) {
+      if (status == 'DRIVER_QUEUED') {
+        _openLinkedChatIfNeeded(order);
+        return;
+      }
+      if (currentId != null && currentId != previousId && currentId != id) {
         return;
       }
       unawaited(_paymentNotifier.notify(context, order, 'DRIVER'));
@@ -4320,6 +4323,7 @@ class _DriverHomePageState extends State<DriverHomePage>
 
   Widget _activeDriverTripScaffold(String activeOrderStatus) {
     final order = _activeOrder!;
+    final queued = _driverProfile?['queuedCityOrder'];
     final action = _primaryRideAction(activeOrderStatus);
     final nav = _currentNavInfo();
     final remaining = _distanceToActiveDestinationKm();
@@ -4328,8 +4332,7 @@ class _DriverHomePageState extends State<DriverHomePage>
       message: _rideStatusMessage,
       details: [
         ...freightDetails(order),
-        if (_driverProfile?['queuedCityOrder'] is Map)
-          'Следующий заказ в очереди',
+        if (queued is Map) 'Следующий заказ в очереди',
         if (_activeOrderIsIntercity &&
             DateTime.tryParse('${order['date']}') != null)
           'Выезд: ${formatRouteDeparture(DateTime.parse(order['date'].toString()))}. Бронь сохранена. Можно вернуться на главную.',
@@ -4352,6 +4355,12 @@ class _DriverHomePageState extends State<DriverHomePage>
       onRefresh: () => _activeOrderIsIntercity
           ? _loadActiveIntercityById(order['id'].toString())
           : _loadOrderById(order['id'].toString()),
+      onQueuedChat: queued is Map
+          ? () => _openActiveOrderChat({
+                'id': queued['id'],
+                'status': 'DRIVER_QUEUED',
+              })
+          : null,
       onCancel: _activeOrderIsIntercity &&
               !['IN_PROGRESS', 'COMPLETED', 'CANCELLED']
                   .contains(activeOrderStatus)
@@ -4457,7 +4466,7 @@ class _DriverHomePageState extends State<DriverHomePage>
       return;
     }
     await _accept(id);
-    if (!mounted) return;
+    if (!mounted || _activeOrder?['id'] != id) return;
     _goDriverBoard('chosen');
   }
 
@@ -4472,22 +4481,19 @@ class _DriverHomePageState extends State<DriverHomePage>
 
   Future<void> _markBoardArrived() async {
     if (_activeOrder == null) {
-      setState(() => _message = 'Статус обновлён: водитель на месте');
-      _goDriverBoard('active');
+      setState(() => _message = 'Сначала откройте принятый заказ.');
       return;
     }
     await _setActiveOrderStatus('DRIVER_ARRIVED');
-    if (!mounted) return;
+    if (!mounted || _activeOrder?['status'] != 'DRIVER_ARRIVED') return;
     _goDriverBoard('active');
   }
 
   Future<void> _callBoardPassenger() async {
-    if (mounted) setState(() => _message = 'Звонок пассажиру запрошен');
     final order = _activeOrder;
     if (order == null) {
-      const phone = '+79991234567';
-      await Clipboard.setData(const ClipboardData(text: phone));
-      if (mounted) setState(() => _message = 'Номер скопирован: $phone');
+      setState(
+          () => _message = 'Звонок пассажиру доступен после принятия заказа.');
       return;
     }
     await _callPassenger(order);
@@ -5678,16 +5684,6 @@ class _DriverHomePageState extends State<DriverHomePage>
                           ),
                         ),
                       ],
-                    ),
-                    const SizedBox(height: 16),
-                    const Center(
-                      child: Text(
-                        'Отменить заказ',
-                        style: TextStyle(
-                          color: AppTheme.primaryColor,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
                     ),
                   ],
                 ),
