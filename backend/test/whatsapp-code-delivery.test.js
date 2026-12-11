@@ -19,11 +19,17 @@ test('test and recovery codes use the WhatsApp recipient ID, including LID conta
     const messages = [];
     const alerts = [];
     let registered = true;
+    let phoneAddress = false;
+    let lidLookupCount = 0;
     let sendStatus = 200;
     global.fetch = async (url, request) => {
         if (url.includes('/check-exists?')) {
             assert.equal(new URL(url).searchParams.get('phone'), phone);
-            return Response.json({ numberExists: registered, chatId: registered ? chatId : null });
+            return Response.json({ numberExists: registered, chatId: registered ? (phoneAddress ? phone + '@c.us' : chatId) : null });
+        }
+        if (new URL(url).pathname === '/api/default/lids/pn/' + phone) {
+            lidLookupCount++;
+            return Response.json({ lid: chatId, pn: phone + '@c.us' });
         }
         assert.equal(new URL(url).pathname, '/api/sendText');
         const message = JSON.parse(request.body);
@@ -52,10 +58,13 @@ test('test and recovery codes use the WhatsApp recipient ID, including LID conta
 
     await sendRecoveryCode(db, phone, '123456', 'test-attempt', true);
     assert.match(messages[0], /^Тестовый код InterCity: 123456\./);
+    assert.equal(lidLookupCount, 0);
 
+    phoneAddress = true;
     const auth = new AuthService(db, {}, {}, new ConfigService({ JWT_SECRET: 'isolated-whatsapp-secret' }), {});
     const started = await auth.requestWhatsappCode('+' + phone);
     const code = messages[1].match(/^Код восстановления InterCity: (\d{6})\./)[1];
+    assert.equal(lidLookupCount, 1);
     assert.equal(started.challenge, challenge.id);
     assert.match((await auth.verifyWhatsappCode(started.challenge, code)).grant, /^[a-f0-9]{64}$/);
     await assert.rejects(auth.verifyWhatsappCode(started.challenge, code), { status: 401 });
