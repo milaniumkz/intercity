@@ -4618,11 +4618,6 @@ class _DriverHomePageState extends State<DriverHomePage>
                         onPressed: () => _showDashboardPopover(anchor),
                         icon: const Icon(Icons.dashboard_outlined),
                       )),
-              IconButton(
-                tooltip: 'Мои заказы и маршруты',
-                onPressed: () => context.push('/driver/trip-create'),
-                icon: const Icon(Icons.route_outlined),
-              ),
             ]),
             _feedTabs(['Город', 'Межгород', 'Доставка'], _feedTab,
                 (index) => setState(() => _feedTab = index)),
