@@ -63,10 +63,22 @@ export async function sendRecoveryCode(db: PrismaService, digits: string, code: 
             throw new ServiceUnavailableException('WhatsApp не подтвердил адрес получателя');
         }
 
+        let chatId = recipient.chatId;
+        if (!chatId.endsWith('@lid')) {
+            // WEBJS can return a phone-based address from check-exists even
+            // when sending requires the recipient's WhatsApp LID.
+            const number = chatId.split('@')[0];
+            const mapping = await channelRequest('/api/default/lids/pn/' + number, undefined, 4000)
+                .catch(() => null);
+            if (typeof mapping?.lid === 'string' && /^\d+@lid$/.test(mapping.lid)) {
+                chatId = mapping.lid;
+            }
+        }
+
         stage = 'send';
         const result = await channelRequest('/api/sendText', {
             session: 'default',
-            chatId: recipient.chatId,
+            chatId,
             text: (test ? 'Тестовый код InterCity: ' : 'Код восстановления InterCity: ') +
                 code + '. Никому его не сообщайте.',
         }, 15000);
