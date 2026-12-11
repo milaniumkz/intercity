@@ -570,8 +570,10 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
     try {
       unawaited(TripStatusSound.prepare());
       unawaited(PushNotificationsService.instance.enableDriverNotifications());
-      await _api.post('/intercity/offers/$offerId/accept',
-          data: {'expectedPrice': offer['price']});
+      await _api.post('/intercity/offers/$offerId/accept', data: {
+        'expectedPrice': offer['price'],
+        'expectedDepartureAt': offer['departureAt']
+      });
       if (!mounted) return;
       await _loadRequest();
       if (!mounted) return;
@@ -581,6 +583,14 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
     } finally {
       if (mounted) setState(() => _actionBusy = false);
     }
+  }
+
+  String? _offeredDepartureLabel(Map<String, dynamic> offer) {
+    final time = DateTime.tryParse('${offer['departureAt']}');
+    if (time == null) return null;
+    return formatRouteDeparture(time,
+        offsetMinutes:
+            (_request?['departureOffsetMinutes'] as num?)?.toInt() ?? 300);
   }
 
   void _fitMap({bool force = false}) {
@@ -1580,6 +1590,13 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
                             fontSize: 22,
                             fontWeight: FontWeight.w900)))),
           ]),
+          if (_offeredDepartureLabel(offer) case final departure?)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text('Предложенное время: $departure',
+                  style: const TextStyle(
+                      color: Colors.white, fontWeight: FontWeight.w700)),
+            ),
           const SizedBox(height: 8),
           if (timed) ...[
             Row(children: [
@@ -1832,6 +1849,9 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
                               letterSpacing: 0,
                             ),
                           ),
+                          if (_offeredDepartureLabel(offer)
+                              case final departure?)
+                            Text('Предложенное время: $departure'),
                         ],
                       ),
                     ),
@@ -2575,10 +2595,15 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
     final pickup = request?['pickupProgress'];
     final route =
         pickup is Map && pickup['route'] is Map ? pickup['route'] as Map : null;
-    final departure = DateTime.tryParse('${route?['departureAt']}');
+    final agreedDeparture = pickup is Map ? pickup['agreedDepartureAt'] : null;
+    final departure =
+        DateTime.tryParse('${agreedDeparture ?? route?['departureAt']}');
+    final departureOffset = (agreedDeparture is String
+        ? (request?['departureOffsetMinutes'])
+        : (route?['departureOffsetMinutes'])) as num?;
     final departureText = departure == null
         ? 'Время отправления пока не указано'
-        : 'Отправление ${formatRouteDeparture(departure, offsetMinutes: route?['departureOffsetMinutes'] as int?)}';
+        : 'Отправление ${formatRouteDeparture(departure, offsetMinutes: departureOffset?.toInt())}';
     final phaseText = switch (status) {
       'ACCEPTED' || 'DRIVER_ASSIGNED' => _requestTypeOf(request) != 'INTERCITY'
           ? 'Водитель принял ваш заказ.'

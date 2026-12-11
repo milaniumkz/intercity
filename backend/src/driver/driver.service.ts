@@ -1,3 +1,5 @@
+import { debitOrderCommission } from '../common/order-commission';
+import { CITY_NOTIFICATION_RADIUS_KM, cityOfferDistanceKm } from '../common/city-order-notification';
 import { pendingMarketOfferWhere, requireNoOtherDriverOffer } from '../common/pending-driver-offer';
 import { DRIVER_ORDER_FEED_LATITUDE_RANGE, DRIVER_ORDER_FEED_RADIUS_KM } from '../common/driver-order-feed';
 import { directPaymentMethods, directPaymentSelect, kaspiPayLink, requireDriverDirectPayment, transferPhone, unavailableDirectPaymentMethods } from '../common/direct-ride-payment';
@@ -396,7 +398,7 @@ export class DriverService {
         if (!profile) return profile;
 
         const startOfDay = serviceDay().start;
-        const [completedCityTrips, completedIntercityTrips, todayCityTrips, todayIntercityTrips, pendingMarketOffer] = await Promise.all([
+        const [completedCityTrips, completedIntercityTrips, todayCityTrips, todayIntercityTrips, pendingMarketOffer, queuedCityOrder] = await Promise.all([
             this.prisma.order.count({
                 where: { driverId: profile.id, status: 'COMPLETED' },
             }),
@@ -425,11 +427,16 @@ export class DriverService {
                 orderBy: { updatedAt: 'desc' },
                 select: { id: true, requestId: true },
             }),
+            this.prisma.order.findFirst({
+                where: { driverId: profile.id, status: 'DRIVER_QUEUED' },
+                select: { id: true, fromAddress: true, toAddress: true },
+            }),
         ]);
         return {
             ...profile,
             pendingAuctionOffer: profile.orderOffers?.[0] ?? null,
             pendingMarketOffer,
+            queuedCityOrder,
             performance: driverPerformance(profile),
             completedTrips: completedCityTrips + completedIntercityTrips,
             todayCompletedOrders: todayCityTrips + todayIntercityTrips,
@@ -530,6 +537,13 @@ export class DriverService {
                 profile.online.lastLocationAt.getTime() < Date.now() - freshnessSec * 1000) return [];
         }
 
+        const activeOrder = auctionBoard ? null : await this.prisma.order.findFirst({
+            where: { driverId: profile.id, status: { in: ['DRIVER_ASSIGNED', 'DRIVER_EN_ROUTE', 'DRIVER_ARRIVED', 'IN_PROGRESS', 'DRIVER_QUEUED'] } },
+            orderBy: { createdAt: 'desc' },
+        });
+        const freshnessSeconds = Number(settings.find(s => s.key === 'minDriverLocationFreshSec')?.value ?? 60);
+        const minLocationTime = new Date(Date.now() - freshnessSeconds * 1000);
+
         const offerAcceptSec = await this.getOfferAcceptWindowSec();
         const nowMs = Date.now();
         const orderModeFilters: any[] = [];
@@ -627,9 +641,15 @@ export class DriverService {
         });
 
         const nearbyOrders = withDistance
-            .filter(order => auctionBoard
-                ? order.distanceKm <= DRIVER_ORDER_FEED_RADIUS_KM
-                : order.priceSource !== 'DRIVER_OFFER' || order.hasUnconfirmedLocation || order.distanceKm <= searchRadiusKm)
+            .filter(order => {
+                if (auctionBoard) return order.distanceKm <= DRIVER_ORDER_FEED_RADIUS_KM;
+                if (order.mode === 'CITY') {
+                    const distance = cityOfferDistanceKm(profile.online!, order, activeOrder, minLocationTime);
+                    return distance != null && distance <= CITY_NOTIFICATION_RADIUS_KM;
+                }
+                return !activeOrder && (order.priceSource !== 'DRIVER_OFFER' || order.hasUnconfirmedLocation || order.distanceKm <= searchRadiusKm);
+            })
+            .map(order => ({ ...order, isNextCityOffer: !!activeOrder && order.mode === 'CITY' }))
             .sort((a, b) => b.rankScore - a.rankScore);
 
         if (auctionBoard) return nearbyOrders.map(order => ({
@@ -645,7 +665,7 @@ export class DriverService {
             toAddress: order.toAddress,
             distanceKm: order.distanceKm,
         }));
-        const intercityRequests = profile.acceptIntercity
+        const intercityRequests = profile.acceptIntercity && !activeOrder
             ? await this.getNearbyIntercityRequestsForDriver(profile.id, driverLat, driverLng, searchRadiusKm, offerAcceptSec, nowMs, driverUserId)
             : [];
 
@@ -890,29 +910,46 @@ export class DriverService {
             requireDriverDirectPayment(order.paymentMethod, await tx.driverPaymentDetails.findUnique({ where: { driverId: profile.id } }));
         }
         await requireNoOtherDriverOffer(tx, profile);
-        if (await tx.order.findFirst({ where: { driverId: profile.id, status: { in: ['DRIVER_ASSIGNED', 'DRIVER_EN_ROUTE', 'DRIVER_ARRIVED', 'IN_PROGRESS'] } }, select: { id: true } }) ||
-            await tx.intercityRequest.findFirst({ where: { selectedDriverId: driverUserId, status: { in: ['ACCEPTED', 'DRIVER_ASSIGNED', 'DRIVER_EN_ROUTE', 'DRIVER_ARRIVED', 'IN_PROGRESS'] } }, select: { id: true } })) {
+        const activeOrder = await tx.order.findFirst({
+            where: { driverId: profile.id, status: { in: ['DRIVER_ASSIGNED', 'DRIVER_EN_ROUTE', 'DRIVER_ARRIVED', 'IN_PROGRESS', 'DRIVER_QUEUED'] } },
+            orderBy: { createdAt: 'desc' },
+        });
+        if (await tx.intercityRequest.findFirst({ where: { selectedDriverId: driverUserId, status: { in: ['ACCEPTED', 'DRIVER_ASSIGNED', 'DRIVER_EN_ROUTE', 'DRIVER_ARRIVED', 'IN_PROGRESS'] } }, select: { id: true } })) {
+            throw new BadRequestException('У вас уже есть активный заказ');
+        }
+        if (order.mode === 'CITY') {
+            const online = await tx.driverOnline.findUnique({ where: { driverId: profile.id } });
+            const freshSeconds = Number((await tx.appSettings.findUnique({ where: { key: 'minDriverLocationFreshSec' } }))?.value ?? 60);
+            const distance = online?.isOnline
+                ? cityOfferDistanceKm(online, order, activeOrder, new Date(Date.now() - freshSeconds * 1000))
+                : null;
+            if (distance == null || distance > CITY_NOTIFICATION_RADIUS_KM) {
+                throw new BadRequestException('Это предложение больше не в радиусе 1 км');
+            }
+        } else if (activeOrder) {
             throw new BadRequestException('У вас уже есть активный заказ');
         }
         const accepted = await tx.order.updateMany({
             where: { id: orderId, status: 'SEARCHING_DRIVER', driverId: null,
                 dispatchDriverId: profile.id, dispatchExpiresAt: { gt: new Date() } },
-            data: { driverId: profile.id, status: 'DRIVER_EN_ROUTE',
+            data: { driverId: profile.id, status: activeOrder ? 'DRIVER_QUEUED' : 'DRIVER_EN_ROUTE',
+                queuedAfterOrderId: activeOrder?.id ?? null,
                 dispatchDriverId: null, dispatchExpiresAt: null, dispatchRetryAt: null },
         });
         if (accepted.count !== 1) throw new BadRequestException('Время ответа истекло или заказ предложен другому водителю');
         if (this.cardPayments?.prepareAcceptedTrip) await this.cardPayments.prepareAcceptedTrip(tx, 'CITY', order, driverUserId);
         const activity = await applyDriverActivity(tx, profile.id, `accept:city:${orderId}:${profile.id}`, DRIVER_ACTIVITY_RULES.acceptReward);
+        await debitOrderCommission(tx, order, driverUserId, true);
         return { order: await tx.order.findUnique({ where: { id: orderId } }), activity };
 
         });
         const updated = result.order;
-        if (order.currency === 'RUB' && order.paymentMethod === 'CARD') this.cardPayments?.startAcceptedPayment?.('CITY', order.id);
+        if (updated?.status !== 'DRIVER_QUEUED' && order.currency === 'RUB' && order.paymentMethod === 'CARD') this.cardPayments?.startAcceptedPayment?.('CITY', order.id);
         this.realtimeService.publish({ type: 'driver.activity.updated', entity: 'driver', entityId: profile.id, at: new Date().toISOString(), payload: { activityScore: result.activity.activityScore } });
         await this.recordRideEventSafe({
             orderId: order.id,
             fromStatus: order.status,
-            toStatus: 'DRIVER_EN_ROUTE',
+            toStatus: updated?.status ?? 'DRIVER_EN_ROUTE',
             actorUserId: driverUserId,
             actorRole: 'DRIVER',
             source: 'DRIVER_APP',
@@ -925,11 +962,11 @@ export class DriverService {
             at: new Date().toISOString(),
             payload: {
                 fromStatus: order.status,
-                toStatus: 'DRIVER_EN_ROUTE',
+                toStatus: updated?.status ?? 'DRIVER_EN_ROUTE',
                 driverUserId: driverUserId,
             },
         });
-        await this.pushService.sendOrderStatusToPassenger(order.id, 'DRIVER_EN_ROUTE');
+        await this.pushService.sendOrderStatusToPassenger(order.id, updated?.status ?? 'DRIVER_EN_ROUTE');
         return updated;
     }
 

@@ -76,6 +76,8 @@ export class PushService {
     private orderStatusMessage(status: string, driverName?: string | null): { title: string; body: string } | null {
         const name = (driverName ?? '').trim() || 'Водитель';
         switch (status.toUpperCase()) {
+            case 'DRIVER_QUEUED':
+                return { title: 'Водитель принял заказ', body: 'Водитель завершает текущую поездку и затем выедет к вам.' };
             case 'DRIVER_ASSIGNED':
             case 'DRIVER_EN_ROUTE':
                 return {

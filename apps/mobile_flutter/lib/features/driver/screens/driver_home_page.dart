@@ -844,13 +844,23 @@ class _DriverHomePageState extends State<DriverHomePage>
         context: context,
         builder: (_) => IntercityPriceProposalDialog(
             request: request,
-            onSubmit: (price) async {
-              await _api.post('/intercity/requests/${request['id']}/offers',
-                  data: {'price': price, 'seats': request['seats'] ?? 1});
+            onSubmit: (price, departureAt) async {
+              await _api
+                  .post('/intercity/requests/${request['id']}/offers', data: {
+                'price': price,
+                'seats': request['seats'] ?? 1,
+                if (departureAt != null)
+                  'departureAt': departureAt.toIso8601String(),
+              });
               await _loadIntercityMainState();
               await _loadDriverProfileState(metricsOnly: true);
             }),
       );
+
+  bool _canShowIncomingOffer(Map<String, dynamic> offer) =>
+      _activeOrder == null ||
+      (offer['isNextCityOffer'] == true &&
+          _activeOrder?['status'] == 'IN_PROGRESS');
 
   Future<void> _handleIncomingOffers(
     Set<String> oldIds,
@@ -862,15 +872,14 @@ class _DriverHomePageState extends State<DriverHomePage>
         .toSet();
     _notifiedOfferIds.removeWhere((id) => !currentIds.contains(id));
     _spokenOfferIds.removeWhere((id) => !currentIds.contains(id));
-    if (!_isOnline ||
-        _activeOrder != null ||
-        _isWaitingAuctionDecision ||
-        normalized.isEmpty) {
+    if (!_isOnline || _isWaitingAuctionDecision || normalized.isEmpty) {
       return;
     }
     final newOffers = normalized.where((o) {
       final id = (o['id'] ?? '').toString();
-      return id.isNotEmpty && !oldIds.contains(driverOfferIdentity(o));
+      return id.isNotEmpty &&
+          _canShowIncomingOffer(o) &&
+          !oldIds.contains(driverOfferIdentity(o));
     }).toList();
     if (newOffers.isEmpty) return;
     final first = newOffers.first;
@@ -900,11 +909,7 @@ class _DriverHomePageState extends State<DriverHomePage>
   }
 
   Future<void> _showPendingOfferDialogIfNeeded() async {
-    if (!mounted ||
-        _offerDialogOpen ||
-        _auctionBoardOpen ||
-        _activeOrder != null ||
-        !_isOnline) {
+    if (!mounted || _offerDialogOpen || _auctionBoardOpen || !_isOnline) {
       return;
     }
     final pendingId = _pendingOfferOrderId;
@@ -917,7 +922,11 @@ class _DriverHomePageState extends State<DriverHomePage>
           orElse: () => <String, dynamic>{},
         );
     _pendingOfferOrderId = null;
-    if (order.isEmpty || _offerSecondsLeft(order) <= 0) return;
+    if (order.isEmpty ||
+        !_canShowIncomingOffer(order) ||
+        _offerSecondsLeft(order) <= 0) {
+      return;
+    }
     await _showOfferAcceptDialog(order);
   }
 
@@ -945,7 +954,7 @@ class _DriverHomePageState extends State<DriverHomePage>
     _offerAlarmTimer = Timer.periodic(const Duration(seconds: 2), (
       timer,
     ) async {
-      if (!mounted || !_isOnline || _activeOrder != null) {
+      if (!mounted || !_isOnline) {
         _stopOfferAlarm();
         return;
       }
@@ -956,7 +965,7 @@ class _DriverHomePageState extends State<DriverHomePage>
             (o) => (o['id'] ?? '').toString() == orderId,
             orElse: () => <String, dynamic>{},
           );
-      if (offer.isEmpty) {
+      if (offer.isEmpty || !_canShowIncomingOffer(offer)) {
         _stopOfferAlarm();
         return;
       }
@@ -994,7 +1003,9 @@ class _DriverHomePageState extends State<DriverHomePage>
                       final live = _nearby
                           .where((item) => '${item['id'] ?? ''}' == orderId)
                           .firstOrNull;
-                      return live == null || !_isOnline || _activeOrder != null
+                      return live == null ||
+                              !_isOnline ||
+                              !_canShowIncomingOffer(live)
                           ? 0
                           : _offerSecondsLeft(live);
                     },
@@ -1048,7 +1059,10 @@ class _DriverHomePageState extends State<DriverHomePage>
 
   Future<void> _showOfferAcceptDialog(Map<String, dynamic> order) async {
     _offerCurrencySymbol = rideCurrencySymbol(order);
-    if (!mounted || _offerDialogOpen || _activeOrder != null || !_isOnline) {
+    if (!mounted ||
+        _offerDialogOpen ||
+        !_canShowIncomingOffer(order) ||
+        !_isOnline) {
       return;
     }
     if ((order['requestType'] == 'CITY_AUCTION' ||
@@ -1113,7 +1127,9 @@ class _DriverHomePageState extends State<DriverHomePage>
                         (o) => (o['id'] ?? '').toString() == orderId,
                         orElse: () => <String, dynamic>{},
                       );
-                  return liveOrder.isEmpty || !_isOnline || _activeOrder != null
+                  return liveOrder.isEmpty ||
+                          !_isOnline ||
+                          !_canShowIncomingOffer(liveOrder)
                       ? 0
                       : _offerSecondsLeft(liveOrder);
                 },
@@ -1996,8 +2012,13 @@ class _DriverHomePageState extends State<DriverHomePage>
 
   Future<void> _accept(String id) async {
     try {
-      await _api.post('/driver/orders/$id/accept');
+      final response = await _api.post('/driver/orders/$id/accept');
       _stopOfferAlarmIfMatches(id);
+      if (response.data is Map && response.data['status'] == 'DRIVER_QUEUED') {
+        if (mounted) setState(() => _message = 'Следующий заказ в очереди.');
+        await _loadDriverProfileState(metricsOnly: true);
+        return;
+      }
       setState(() => _message = 'Заказ $id принят');
       await _loadOrderById(id);
       _startActiveOrderPolling(id);
@@ -2170,18 +2191,22 @@ class _DriverHomePageState extends State<DriverHomePage>
   }
 
   Future<void> _loadOrderById(String id) async {
+    final previousId = _activeOrder?['id'];
     try {
       final res = await _api.get('/orders/$id');
       if (!mounted) return;
       final order = Map<String, dynamic>.from(res.data as Map);
       final status = (order['status'] ?? '').toString().toUpperCase();
+      final currentId = _activeOrder?['id'];
+      if (status == 'DRIVER_QUEUED' ||
+          (currentId != null && currentId != previousId && currentId != id)) {
+        return;
+      }
       unawaited(_paymentNotifier.notify(context, order, 'DRIVER'));
-      setState(() => _activeOrder = order);
-      _notifyPassengerLeaving(order);
-      _openLinkedChatIfNeeded(order);
-      unawaited(_syncActiveRoutePolyline(order));
       if (const ['COMPLETED', 'CANCELLED'].contains(status)) {
+        if (_activeOrder?['id'] != id) return;
         _activeOrderPollTimer?.cancel();
+        setState(() => _activeOrder = null);
         _activeRoutePolyline = [];
         _activeRouteCacheKey = null;
         _navSteps = const [];
@@ -2191,7 +2216,15 @@ class _DriverHomePageState extends State<DriverHomePage>
           _startNearbyPolling();
           await _loadNearby(silent: true);
         }
+        if (mounted && _activeOrder == null) {
+          await _restoreActiveOrderIfAny(ignoreDeepLink: true);
+        }
+        return;
       }
+      setState(() => _activeOrder = order);
+      _notifyPassengerLeaving(order);
+      _openLinkedChatIfNeeded(order);
+      unawaited(_syncActiveRoutePolyline(order));
     } catch (e) {
       if (!mounted) return;
       setState(() => _message = errorMessageRu(e));
@@ -2366,9 +2399,11 @@ class _DriverHomePageState extends State<DriverHomePage>
     }
   }
 
-  Future<void> _restoreActiveOrderIfAny() async {
-    final cityId =
-        Uri.tryParse(currentRouteText(context))?.queryParameters['orderId'];
+  Future<void> _restoreActiveOrderIfAny({bool ignoreDeepLink = false}) async {
+    if (!mounted) return;
+    final route =
+        ignoreDeepLink ? null : Uri.tryParse(currentRouteText(context));
+    final cityId = route?.queryParameters['orderId'];
     if (cityId != null && cityId.isNotEmpty) {
       await _loadOrderById(cityId);
       if (_activeOrder?['id'] == cityId) {
@@ -2377,8 +2412,7 @@ class _DriverHomePageState extends State<DriverHomePage>
       }
     }
     if (!mounted) return;
-    final requestedId = Uri.tryParse(currentRouteText(context))
-        ?.queryParameters['intercityRequestId'];
+    final requestedId = route?.queryParameters['intercityRequestId'];
     if (requestedId != null && requestedId.isNotEmpty) {
       await _loadActiveIntercityById(requestedId);
       if (_activeOrder?['id'] == requestedId) {
@@ -2425,6 +2459,10 @@ class _DriverHomePageState extends State<DriverHomePage>
       } else {
         await _loadOrderById(id);
       }
+      if (!_activeOrderIsIntercity &&
+          _activeOrder?['status'] == 'IN_PROGRESS') {
+        unawaited(_loadNearby(silent: true));
+      }
       final status = (_activeOrder?['status'] ?? '').toString().toUpperCase();
       if (const ['COMPLETED', 'CANCELLED'].contains(status)) {
         _activeOrderPollTimer?.cancel();
@@ -2436,8 +2474,9 @@ class _DriverHomePageState extends State<DriverHomePage>
   Future<void> _setActiveOrderStatus(String status) async {
     final id = _activeOrder?['id']?.toString();
     if (id == null || id.isEmpty) return;
+    final isIntercity = _activeOrderIsIntercity;
     try {
-      if (_activeOrderIsIntercity) {
+      if (isIntercity) {
         await _api.post(
           '/intercity/requests/$id/status',
           data: {'status': status},
@@ -2458,8 +2497,20 @@ class _DriverHomePageState extends State<DriverHomePage>
       } else {
         await _api.post('/orders/$id/status', data: {'status': status});
         if (!mounted) return;
-        setState(() => _activeOrder = {...?_activeOrder, 'status': status});
-        unawaited(_loadOrderById(id));
+        if (status == 'COMPLETED' || status == 'CANCELLED') {
+          if (_activeOrder?['id'] == id) {
+            setState(() {
+              _activeOrder = null;
+              _activeRoutePolyline = [];
+              _activeRouteCacheKey = null;
+              _navSteps = const [];
+              _navStepIndex = 0;
+            });
+          }
+        } else {
+          setState(() => _activeOrder = {...?_activeOrder, 'status': status});
+          unawaited(_loadOrderById(id));
+        }
       }
       if (status == 'DRIVER_ARRIVED' && _navSteps.isNotEmpty) {
         _announceManeuver(_navSteps.last, 0);
@@ -2472,6 +2523,9 @@ class _DriverHomePageState extends State<DriverHomePage>
         await _loadDriverProfileState();
         await _loadDriverWallet();
         if (_isOnline) _startNearbyPolling();
+        if (!isIntercity && status == 'COMPLETED' && _activeOrder == null) {
+          await _restoreActiveOrderIfAny(ignoreDeepLink: true);
+        }
         await _loadNearby(silent: true);
       }
     } catch (e) {
@@ -3184,6 +3238,13 @@ class _DriverHomePageState extends State<DriverHomePage>
         return;
       }
       final driverId = (order['driverId'] ?? '').toString();
+      if (status == 'DRIVER_QUEUED' &&
+          driverId == (_driverProfile?['id'] ?? '').toString()) {
+        _finishAuctionOfferWait('Следующий заказ в очереди.');
+        unawaited(_loadDriverProfileState(metricsOnly: true));
+        return;
+      }
+
       if (driverId.isNotEmpty &&
           status != 'SEARCHING_DRIVER' &&
           driverId == (_driverProfile?['id'] ?? '').toString()) {
@@ -4267,6 +4328,8 @@ class _DriverHomePageState extends State<DriverHomePage>
       message: _rideStatusMessage,
       details: [
         ...freightDetails(order),
+        if (_driverProfile?['queuedCityOrder'] is Map)
+          'Следующий заказ в очереди',
         if (_activeOrderIsIntercity &&
             DateTime.tryParse('${order['date']}') != null)
           'Выезд: ${formatRouteDeparture(DateTime.parse(order['date'].toString()))}. Бронь сохранена. Можно вернуться на главную.',
@@ -4892,6 +4955,12 @@ class _DriverHomePageState extends State<DriverHomePage>
             onOffer: () => Navigator.pop(
                 sheet, order['noBargain'] == true ? 'exact' : 'offer'),
           ),
+          if (order['requestType'] == 'INTERCITY' && order['noBargain'] == true)
+            TextButton.icon(
+              onPressed: () => Navigator.pop(sheet, 'offer'),
+              icon: const Icon(Icons.schedule),
+              label: const Text('Предложить время'),
+            ),
           if (order['invited'] == true)
             TextButton(
               onPressed: () => Navigator.pop(sheet, 'decline'),
