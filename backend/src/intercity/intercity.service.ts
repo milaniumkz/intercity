@@ -296,7 +296,11 @@ export class IntercityService {
       ? await Promise.all([fromLat != null && fromLng != null ? this.geoService.cityNameAtPoint(fromLat, fromLng, data.fromCity) : null, toLat != null && toLng != null ? this.geoService.cityNameAtPoint(toLat, toLng, data.toCity) : null])
       : [null, null];
     const currency = await this.geoService.departureCurrency(fromLat, fromLng, data.fromCity);
-    await requirePassengerMinPrice(this.prisma, currency, price);
+    if (requestType === 'INTERCITY') {
+      if (price <= 0) throw new BadRequestException('Укажите желаемую цену поездки');
+    } else {
+      await requirePassengerMinPrice(this.prisma, currency, price);
+    }
     if (currency !== 'KZT' && (directPaymentMethods as readonly string[]).includes(paymentMethod)) {
       throw new BadRequestException('Переводы Kaspi и Halyk доступны для поездок в тенге');
     }
@@ -611,7 +615,10 @@ export class IntercityService {
       if (!request || request.passengerId !== passengerId || request.status !== 'OPEN' || request.price + 100 > 10000000) {
         throw new BadRequestException('Цена этой заявки уже не может быть изменена');
       }
-      const price = Math.max(request.price + 100, await readPassengerMinPrice(tx, request.currency));
+      const increase = request.price + 100;
+      const price = request.requestType === 'INTERCITY'
+        ? increase
+        : Math.max(increase, await readPassengerMinPrice(tx, request.currency));
       const updated = await tx.intercityRequest.update({where:{id:requestId},data:{price}});
       if (request.noBargain) {
         await tx.intercityOffer.updateMany({
