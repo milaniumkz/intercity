@@ -9,6 +9,7 @@ import 'package:intercity_mobile/features/driver/widgets/driver_daily_bonus_card
 
 class _OffersApi extends ApiClient {
   final paths = <String>[];
+  List<Map<String, dynamic>> activeRequests = [];
   @override
   Future<Response<dynamic>> get(String path,
       {Map<String, dynamic>? queryParameters, Options? options}) async {
@@ -22,7 +23,8 @@ class _OffersApi extends ApiClient {
         'online': {'isOnline': true}
       };
     }
-    if (path == '/orders/my' || path == '/driver/intercity/active') data = [];
+    if (path == '/orders/my') data = [];
+    if (path == '/driver/intercity/active') data = activeRequests;
     if (path == '/driver/orders/nearby') {
       data = [
         {
@@ -66,6 +68,53 @@ void main() {
     expect(find.textContaining('Серикбаева 8/1А'), findsWidgets);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
+  });
+  testWidgets('delivery opens directly with a passenger already booked',
+      (tester) async {
+    tester.view.physicalSize = const Size(600, 1100);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final api = _OffersApi();
+    const passenger = {
+      'id': 'passenger-trip',
+      'sourceType': 'INTERCITY_REQUEST',
+      'requestType': 'INTERCITY',
+      'status': 'DRIVER_ASSIGNED',
+      'fromAddress': 'Жетекши',
+      'toAddress': 'Астана',
+      'price': 2000,
+    };
+    api.activeRequests = [passenger];
+    await tester.pumpWidget(MaterialApp(home: DriverHomePage(apiClient: api)));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.tap(find.text('Межгород'));
+    await tester.pump();
+    expect(find.text('Мои пассажиры (1)'), findsOneWidget);
+    await tester.tap(find.text('Доставка'));
+    await tester.pump();
+    expect(find.text('Мои пассажиры (1)'), findsNothing);
+
+    api.activeRequests = [
+      {
+        'id': 'delivery-trip',
+        'sourceType': 'INTERCITY_REQUEST',
+        'requestType': 'DELIVERY_CITY',
+        'status': 'DRIVER_ASSIGNED',
+        'fromAddress': 'Школьная улица, 7',
+        'toAddress': 'Улица Абая, 12',
+        'price': 150,
+      },
+      passenger,
+    ];
+    await tester
+        .widget<RefreshIndicator>(find.byType(RefreshIndicator))
+        .onRefresh();
+    await tester.pump();
+    expect(find.text('Активный заказ'), findsOneWidget);
+    expect(find.textContaining('Школьная улица, 7'), findsOneWidget);
+    expect(find.textContaining('Улица Абая, 12'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
   testWidgets(
       'credited daily bonus disappears while the next daily goal remains visible',
