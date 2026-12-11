@@ -1,3 +1,4 @@
+import { DRIVER_ORDER_FEED_RADIUS_KM } from '../common/driver-order-feed';
 import { directPaymentDriverFilter } from '../common/direct-ride-payment';
 import { CITY_AUCTION_ACCEPT_GRACE_MS, CITY_AUCTION_INVITE_MS } from './city-auction-timing';
 import { driverPriority, DRIVER_ACTIVITY_RULES } from '../common/driver-performance';
@@ -153,17 +154,17 @@ export class AutoDispatchService implements OnModuleInit, OnModuleDestroy {
     }
 
     async canBidOnOpenAuction(tx: any, order: any, driverId: string) {
-        if (!order.cityId || order.fromLat == null || order.fromLng == null) return false;
+        if (order.fromLat == null || order.fromLng == null) return false;
         const settings = await this.getSettings(tx);
         const drivers = await this.findEligibleDrivers(
-            order.cityId, order.fromLat, order.fromLng, settings.searchRadiusKm,
+            undefined, order.fromLat, order.fromLng, DRIVER_ORDER_FEED_RADIUS_KM,
             settings.minDriverLocationFreshSec,
             order.currency === 'RUB' ? settings.driverMinOnlineBalanceRub : settings.driverMinOnlineBalance,
             order.currency, tx, driverId, order.paymentMethod,
         );
         return drivers.some(driver => (order.mode === 'CARGO' ? driver.driver.acceptCargo : driver.driver.acceptCityAuction) &&
             driver.driver.userId !== order.passengerId && !driver.locationFallback &&
-            driver.distanceFromPassenger <= settings.searchRadiusKm);
+            driver.distanceFromPassenger <= DRIVER_ORDER_FEED_RADIUS_KM);
     }
 
     private async broadcastAuctionOrder(orderId: string, settings: any) {
@@ -200,7 +201,7 @@ export class AutoDispatchService implements OnModuleInit, OnModuleDestroy {
     }
 
     private async findEligibleDrivers(
-        cityId: string,
+        cityId: string | undefined,
         lat: number,
         lng: number,
         searchRadiusKm: number,
@@ -263,7 +264,7 @@ export class AutoDispatchService implements OnModuleInit, OnModuleDestroy {
             if (!hasActiveOrder) {
                 // Check if driver has approved profile
                 if (onlineDriver.driver.status === 'ACTIVE' || onlineDriver.driver.status === 'APPROVED') {
-                    if (onlineDriver.cityId !== cityId) continue;
+                    if (cityId != null && onlineDriver.cityId !== cityId) continue;
                     const balance = onlineDriver.driver.user?.wallet?.[moneyField(currency)] ?? 0;
                     if (minDriverBalance > 0 && balance < minDriverBalance) {
                         await db.driverOnline.update({

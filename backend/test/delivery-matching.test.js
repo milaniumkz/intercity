@@ -11,9 +11,13 @@ test('future deliveries are visible with GPS and no assigned city, while disable
   const user=await tx.user.create({data:{phone:'delivery:'+id,password:'fixture',name:'Local QA',refCode:id,refLink:'test',role:'DRIVER'}});
   const profile=await tx.driverProfile.create({data:{userId:user.id,status:'ACTIVE',acceptDelivery:true,acceptIntercity:false,acceptCityAuction:false}});
   await tx.driverOnline.create({data:{driverId:profile.id,isOnline:true,lastLat:49.95,lastLng:82.61}});
-  const wanted=await tx.intercityRequest.create({data:{passengerId:'qa-passenger',requestType:'DELIVERY_CITY',fromCity:'Усть-Каменогорск',toCity:'Усть-Каменогорск',fromLat:49.96,fromLng:82.61,toLat:49.97,toLng:82.62,fromAddressLabel:'Шакарима 143',toAddressLabel:'Сатпаева 1',date:new Date(Date.now()+172800000),price:1500,status:'OPEN'}});
+  const wanted=await tx.intercityRequest.create({data:{passengerId:'qa-passenger',requestType:'DELIVERY_CITY',fromCity:'Усть-Каменогорск',toCity:'Усть-Каменогорск',fromLat:50.35,fromLng:82.61,toLat:49.97,toLng:82.62,fromAddressLabel:'Шакарима 143',toAddressLabel:'Сатпаева 1',date:new Date(Date.now()+172800000),price:1500,status:'OPEN'}});
+  const {id: _wantedId, createdAt: _created, updatedAt: _updated, ...wantedData}=wanted;
+  const outside=await tx.intercityRequest.create({data:{...wantedData,fromLat:50.45}});
   const driver=new DriverService(db,{}, {}, {}, {}, {});
-  assert((await driver.getMatchingIntercityRequests(user.id)).some(r=>r.id===wanted.id));
+  const feed=await driver.getMatchingIntercityRequests(user.id);
+  assert(feed.some(r=>r.id===wanted.id && r.distanceKm>40));
+  assert(!feed.some(r=>r.id===outside.id));
   await tx.driverProfile.update({where:{id:profile.id},data:{acceptDelivery:false}});
   assert(!(await driver.getMatchingIntercityRequests(user.id)).some(r=>r.id===wanted.id));
   throw rollback;

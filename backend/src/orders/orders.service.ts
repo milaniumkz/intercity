@@ -590,7 +590,7 @@ export class OrdersService {
             const invitation = await tx.orderAuctionInvitation.findUnique({
                 where: { orderId_driverId: { orderId, driverId: profile.id } },
             });
-            if (invitation?.status === 'DECLINED' || invitation?.status === 'PRICE_SENT') {
+            if (invitation?.status === 'PRICE_SENT') {
                 throw new BadRequestException('Вы уже ответили на этот аукцион');
             }
             if ((!invitation || invitation.status !== 'PENDING' || invitation.expiresAt <= now) &&
