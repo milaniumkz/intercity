@@ -730,6 +730,9 @@ class _DriverHomePageState extends State<DriverHomePage>
     }
   }
 
+  bool _isDeliveryTrip(Map<String, dynamic>? order) =>
+      order?['requestType']?.toString().startsWith('DELIVERY') == true;
+
   Future<void> _loadIntercityMainState() async {
     Future<void> loadActive() async {
       try {
@@ -744,12 +747,21 @@ class _DriverHomePageState extends State<DriverHomePage>
         final selected =
             active.where((item) => item['id'] == requestedId).firstOrNull ??
                 active.firstOrNull;
+        final previous = _activeOrder;
+        final isNewDelivery = _isDeliveryTrip(selected) &&
+            selected?['id'] != previous?['id'] &&
+            (previous == null ||
+                (previous['requestType'] == 'INTERCITY' &&
+                    ['ACCEPTED', 'DRIVER_ASSIGNED']
+                        .contains(previous['status'])));
         final restore = selected != null &&
-            (_activeOrder == null ||
-                (requestedId != null && _activeOrder?['id'] != selected['id']));
+            (previous == null ||
+                isNewDelivery ||
+                (requestedId != null && previous['id'] != selected['id']));
         setState(() {
           _activeIntercityRequests = active;
           if (restore) _activeOrder = selected;
+          if (isNewDelivery) _showHomeWithActiveTrip = false;
         });
         if (restore) {
           _startActiveOrderPolling('${selected['id']}');
@@ -4284,10 +4296,7 @@ class _DriverHomePageState extends State<DriverHomePage>
           ?.queryParameters['intercityRequestId'];
       return hasActiveOrder &&
               (!_activeOrderIsIntercity ||
-                  _activeOrder?['requestType']
-                          ?.toString()
-                          .startsWith('DELIVERY') ==
-                      true ||
+                  _isDeliveryTrip(_activeOrder) ||
                   _openedIntercityTripFromFeed == '${_activeOrder?['id']}' ||
                   openedPassenger == '${_activeOrder?['id']}')
           ? _activeDriverTripScaffold(activeOrderStatus)
