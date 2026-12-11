@@ -76,7 +76,14 @@ export async function releaseVerifiedTripRewards(tx: any, record: any) {
     if (!trip || trip.status !== 'COMPLETED') return;
     let commissionAmount = trip.commissionAmount;
     if (record.kind === 'INTERCITY') {
-        const fee = await tx.walletTransaction.findFirst({where:{intercityRequestId:trip.id,type:'DEBIT_INTERCITY_COMPLETED_REQUEST'}});
+        const commissionTypes = trip.requestType === 'INTERCITY'
+            ? ['DEBIT_INTERCITY_ACCEPTED_REQUEST', 'DEBIT_INTERCITY_COMPLETED_REQUEST']
+            : ['DEBIT_INTERCITY_COMPLETED_REQUEST'];
+        const fees = await tx.walletTransaction.findMany({
+            where: { intercityRequestId: trip.id, type: { in: commissionTypes }, wallet: { userId: record.driverUserId } },
+            select: { type: true, amount: true },
+        });
+        const fee = fees.find(entry => entry.type === commissionTypes[0]) ?? fees[0];
         commissionAmount = fee?.amount ?? 0;
     }
     await creditRideReferrals(tx,{id:trip.id,currency:trip.currency,commissionAmount:commissionAmount ?? 0,passengerId:record.passengerId,driverUserId:record.driverUserId,intercity:record.kind==='INTERCITY'});
