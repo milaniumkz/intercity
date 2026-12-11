@@ -674,7 +674,7 @@ export class DriverService {
                 const distanceKm = lastLat != null && lastLng != null && request.fromLat != null && request.fromLng != null
                     ? this.haversine(lastLat, lastLng, request.fromLat, request.fromLng)
                     : null;
-                visible.push({...request, ...(distanceKm == null ? {} : {distanceKm}), invited, myOffer:offers.find(offer => offer.status === 'PENDING') ?? null,
+                visible.push({...request, ...(request.requestType === 'INTERCITY' ? { comment: null, recipientContact: null } : {}), ...(distanceKm == null ? {} : {distanceKm}), invited, myOffer:offers.find(offer => offer.status === 'PENDING') ?? null,
                     priorityAccessUntil:window?.activeDriverIds?.includes(profile.id) && window.expiresAt>new Date()?window.expiresAt:null});
             }
         }
@@ -713,6 +713,10 @@ export class DriverService {
         return acceptedRequests.map((request: any) => {
             const offer = Array.isArray(request.offers) ? request.offers[0] : null;
             const seats = Number(offer?.seats ?? request.seats ?? 1);
+            const passenger = passengersById.get(request.passengerId);
+            const passengerDetails = passenger && request.requestType === 'INTERCITY'
+                ? { id: passenger.id, name: passenger.name }
+                : passenger;
             return {
                 id: request.id,
                 sourceType: 'INTERCITY_REQUEST',
@@ -738,7 +742,7 @@ export class DriverService {
                 seats,
                 price: offer?.price ?? request.price ?? null,
                 currency: request.currency,
-                passenger: passengersById.get(request.passengerId) ?? null,
+                passenger: passengerDetails ?? null,
                 acceptedAt: request.acceptedAt,
             };
         });
@@ -812,7 +816,7 @@ export class DriverService {
                     toAddress: request.toManualAddress ?? request.toAddressLabel ?? request.toCity,
                     hasUnconfirmedLocation: !hasCoords || request.hasUnconfirmedLocation === true,
                     paymentMethod: request.paymentMethod,
-                    comment: request.comment,
+                    comment: request.requestType === 'INTERCITY' ? null : request.comment,
                     price: null,
                     currency: request.currency,
                     seats: request.seats ?? 1,

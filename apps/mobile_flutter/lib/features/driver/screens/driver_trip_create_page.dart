@@ -3061,7 +3061,7 @@ class _DriverTripCreatePageState extends State<DriverTripCreatePage> {
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(
-                        'Списание комиссии происходит сразу после принятия заявки. Средства будут заблокированы на вашем балансе.',
+                        'Комиссия списывается с баланса за каждое место при подтверждении заказа. После этого открывается чат с пассажиром.',
                         style: TextStyle(
                           color: theme.colorScheme.onSurfaceVariant,
                           fontWeight: FontWeight.w700,

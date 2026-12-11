@@ -80,8 +80,11 @@ void main() {
     await tester.pumpWidget(MaterialApp.router(routerConfig: router));
     await tester.pumpAndSettle();
     for (var round = 0; round < 20; round++) {
-      for (final mode in ['Доставка', 'Грузовые']) {
-        await tester.tap(find.text(mode).first);
+      for (final mode in ['По городу', 'Грузовые']) {
+        await tester.tap(find.text('Доставка').first);
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text(mode));
+        await tester.tap(find.text(mode));
         await tester.pumpAndSettle();
         expect(find.text('Далее'), findsOneWidget,
             reason: '$mode opened, round $round');
@@ -176,8 +179,7 @@ void main() {
     });
   }
   for (final entry in {
-    'Город': '/order/fixed',
-    'Аукцион': '/order/auction',
+    'Город': '/order/auction',
     'Межгород': '/order/intercity_start',
     'Доставка': '/order'
   }.entries) {
@@ -210,7 +212,11 @@ void main() {
       await tester.tap(find.text(entry.key));
       await tester.pumpAndSettle();
       expect(router.routeInformationProvider.value.uri.path, entry.value);
-      expect(find.text('Выберите режим'), findsNothing);
+      if (entry.key == 'Доставка') {
+        expect(find.text('Выберите тип доставки'), findsOneWidget);
+      } else {
+        expect(find.text('Выберите режим'), findsNothing);
+      }
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
       router.dispose();

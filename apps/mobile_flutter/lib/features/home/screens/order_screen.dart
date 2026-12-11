@@ -435,6 +435,10 @@ class _OrderScreenState extends State<OrderScreen> {
   final TextEditingController _toController = TextEditingController();
   final TextEditingController _commentController = TextEditingController();
   final _auctionPriceController = TextEditingController();
+  int _passengerMinPriceKzt = 500;
+  String? get _minimumPriceHint =>
+      _currencySymbol == '₸' ? 'Минимум $_passengerMinPriceKzt ₸' : null;
+
   double? get _passengerAuctionPrice {
     final value =
         double.tryParse(_auctionPriceController.text.replaceAll(",", "."));
@@ -707,6 +711,7 @@ class _OrderScreenState extends State<OrderScreen> {
   @override
   void initState() {
     super.initState();
+    if (widget.routeStage == 'fixed') _cityModeIndex = 0;
     _searchNetwork =
         networkRecoveryEvents().listen((_) => _recoverAddressSearch());
     _locationLifecycle = AppLifecycleListener(onResume: () {
@@ -856,6 +861,8 @@ class _OrderScreenState extends State<OrderScreen> {
       final data = res.data;
       if (!mounted || data is! Map) return;
       setState(() {
+        final minimum = data['passengerMinPriceKzt'];
+        if (minimum is int && minimum > 0) _passengerMinPriceKzt = minimum;
         _passengerMapHomeEnabled = data['passengerMapHomeEnabled'] != false;
         _passengerMapHomeSettingsLoaded = true;
       });
@@ -981,7 +988,7 @@ class _OrderScreenState extends State<OrderScreen> {
           _intercityDateConfirmed = true;
         }
         _modeIndex = (draft['modeIndex'] as num?)?.toInt() ?? _modeIndex;
-        _cityModeIndex = 1;
+        _cityModeIndex = widget.routeStage == 'fixed' ? 0 : 1;
         _noBargain = draft['noBargain'] == true;
         _deliveryModeIndex =
             (draft['deliveryModeIndex'] as num?)?.toInt() ?? _deliveryModeIndex;
@@ -1729,6 +1736,7 @@ class _OrderScreenState extends State<OrderScreen> {
       return _boardManualAddressScreen();
     }
     if (_passengerMapHomeEnabled &&
+        _modeIndex == 0 &&
         _orderStep == 0 &&
         !_routeStage('address') &&
         !_routeStage('routeprice') &&
@@ -3273,6 +3281,7 @@ class _OrderScreenState extends State<OrderScreen> {
       map: _cityBookingMap(),
       auctionPriceController:
           _cityModeIndex == 1 ? _auctionPriceController : null,
+      minimumPriceHint: _minimumPriceHint,
       noBargain: _noBargain,
       onNoBargainChanged: _setNoBargain,
       onAuctionPriceChanged: (_) {
@@ -7850,13 +7859,7 @@ class _OrderScreenState extends State<OrderScreen> {
   List<Widget> _orderStepContent() {
     switch (_orderStep) {
       case 0:
-        return [
-          _modeSelector(),
-          if (_mode() == 'DELIVERY') ...[
-            const SizedBox(height: 10),
-            _deliveryTypeCard(),
-          ],
-        ];
+        return [_mode() == 'DELIVERY' ? _deliveryTypeCard() : _modeSelector()];
       case 1:
         return _routeStepContent();
       case 2:
@@ -8832,7 +8835,9 @@ class _OrderScreenState extends State<OrderScreen> {
           controller: _auctionPriceController,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
           decoration: InputDecoration(
-              labelText: 'Ваша цена', suffixText: _currencySymbol),
+              labelText: 'Ваша цена',
+              helperText: _minimumPriceHint,
+              suffixText: _currencySymbol),
           onChanged: (_) => unawaited(_saveBoardDraft()),
         ),
         SwitchListTile(
@@ -10126,6 +10131,7 @@ class _OrderScreenState extends State<OrderScreen> {
                             _orderStep = 1;
                           } else {
                             _deliveryModeIndex = types.indexOf(entry);
+                            _orderStep = 1;
                           }
                         });
                         _scheduleIntercityReadyTripsSearch();

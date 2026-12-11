@@ -2723,14 +2723,16 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
                         const SizedBox(height: 12),
                         Row(
                           children: [
-                            Expanded(
-                              child: _boardOutlinedAction(
-                                Icons.call_rounded,
-                                'Позвонить',
-                                onPressed: () => _callDriver(phone),
+                            if (phone.isNotEmpty) ...[
+                              Expanded(
+                                child: _boardOutlinedAction(
+                                  Icons.call_rounded,
+                                  'Позвонить',
+                                  onPressed: () => _callDriver(phone),
+                                ),
                               ),
-                            ),
-                            const SizedBox(width: 8),
+                              const SizedBox(width: 8),
+                            ],
                             Expanded(
                               child: _boardOutlinedAction(
                                 Icons.chat_bubble_outline_rounded,

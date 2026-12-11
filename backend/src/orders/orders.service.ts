@@ -1,3 +1,4 @@
+import { readPassengerMinPrice, requirePassengerMinPrice } from '../common/passenger-min-price';
 import { directPaymentFor, directPaymentMethods, directPaymentSelect, requireDriverDirectPayment } from '../common/direct-ride-payment';
 import { CITY_AUCTION_PRICE_MS } from './city-auction-timing';
 import {notifyTripChat} from '../common/trip-chat-notification';
@@ -198,6 +199,8 @@ export class OrdersService {
         const preview = isCityAuction
             ? await this.cityAuctionDraftToOrder(dto)
             : await this.previewOrderDtoToOrder(dto);
+        const offeredPrice = Math.round((dto.desiredPrice ?? 0) * 100) / 100;
+        if (passengerPrice) await requirePassengerMinPrice(this.prisma, preview.currency, offeredPrice);
         if (!isCityAuction && (!Number.isFinite(preview.price) || preview.price <= 0)) {
             throw new BadRequestException('Unable to calculate order price');
         }
@@ -252,7 +255,7 @@ export class OrdersService {
                     deliveryItemDescription: dto.itemDescription?.trim() || null,
                     deliveryDimensions: dto.itemDimensions?.trim() || null,
                     deliveryRecipientContact: dto.recipientContact?.trim() || null,
-                    price: passengerPrice ? Math.round(dto.desiredPrice! * 100) / 100 : preview.price,
+                    price: passengerPrice ? offeredPrice : preview.price,
                     noBargain: passengerPrice && dto.noBargain === true,
                     currency: preview.currency,
                     priceSource: passengerPrice ? 'DRIVER_OFFER' : 'SYSTEM',
@@ -579,7 +582,8 @@ export class OrdersService {
             if ((order.requestType !== 'CITY_AUCTION' && !(order.mode === 'CARGO' && order.priceSource === 'DRIVER_OFFER')) || order.status !== 'SEARCHING_DRIVER' || order.driverId || order.price + 100 > 10000000) throw new BadRequestException('Цена этого заказа уже не может быть изменена');
             await tx.orderOffer.updateMany({where: {orderId, status: 'PENDING'}, data: {status: 'EXPIRED'}});
             await tx.orderAuctionInvitation.deleteMany({where: {orderId}});
-            return tx.order.update({where: {id: orderId}, data: {price: {increment: 100}, dispatchRetryAt: null}});
+            const price = Math.max(order.price + 100, await readPassengerMinPrice(tx, order.currency));
+            return tx.order.update({where: {id: orderId}, data: {price, dispatchRetryAt: null}});
         });
         this.realtimeService.publish({type: 'order.price.updated', entity: 'order', entityId: orderId, at: new Date().toISOString(), payload: {orderId, price: updated.price}});
         await this.autoDispatchService.assignCityOrder(orderId).catch(() => null);

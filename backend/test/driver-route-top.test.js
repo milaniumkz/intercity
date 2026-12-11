@@ -96,11 +96,21 @@ test('paid route priority charges once, expires after 12 hours and broadcasts to
   await assert.rejects(intercity.createOffer(users[4].id,direct.id,{price:7100,seats:2}),/Без торга/);
   await assert.rejects(intercity.increaseRequestPrice(users[4].id,direct.id),/не может/);
   await intercity.increaseRequestPrice('top-test',direct.id);
-  const exactDirect=await intercity.createOffer(users[4].id,direct.id,{price:7155,seats:2});
+  const exactDirect=await intercity.createOffer(users[4].id,direct.id,{price:7155,seats:2,comment:'private contact'});
+  const pending = await intercity.getRequest('top-test',direct.id);
+  assert.equal(pending.offers[0].driver.phone,undefined);
+  assert.equal(pending.offers[0].comment,null);
+  await assert.rejects(intercity.getChat(direct.id,'top-test'),/после подтверждения/);
+  await assert.rejects(intercity.sendChat(direct.id,users[4].id,'hello'),/Нет доступа/);
   await p.intercityOffer.update({where:{id:exactDirect.id},data:{updatedAt:new Date(Date.now()-300000)}});
   await intercity.getRequest('top-test',direct.id);
   assert.equal((await p.intercityOffer.findUnique({where:{id:exactDirect.id}})).status,'PENDING');
+  await p.wallet.update({where:{id:wallets[4]},data:{money:999}});
+  await assert.rejects(intercity.acceptOffer('top-test',exactDirect.id),/недостаточно средств/);
+  await assert.rejects(intercity.getChat(direct.id,'top-test'),/после подтверждения/);
+  await p.wallet.update({where:{id:wallets[4]},data:{money:3000}});
   await intercity.acceptOffer('top-test',exactDirect.id);
+  assert.deepEqual(await intercity.getChat(direct.id,users[4].id),[]);
   assert.equal((await p.intercityRequest.findUnique({where:{id:direct.id}})).reservedSeats,2);
   assert.equal((await p.walletTransaction.findFirst({where:{intercityRequestId:direct.id,type:'DEBIT_INTERCITY_ACCEPTED_REQUEST'}})).amount,1000);
  } finally {

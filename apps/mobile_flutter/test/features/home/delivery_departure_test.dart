@@ -124,6 +124,11 @@ void main() {
     await tester.ensureVisible(find.text('Далее'));
     await tester.tap(find.text('Далее'));
     await tester.pumpAndSettle();
+    final price = find.byKey(const ValueKey('passenger-feed-price'));
+    await tester.ensureVisible(price);
+    await tester.enterText(price, '800');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('Опубликовать доставку'));
     await tester.tap(find.text('Опубликовать доставку'));
     await tester.pumpAndSettle();

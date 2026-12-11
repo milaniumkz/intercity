@@ -1,3 +1,4 @@
+import { isPassengerMinPriceKzt, PASSENGER_MIN_PRICE_KZT_KEY } from '../common/passenger-min-price';
 import { PushService } from '../notifications/push.service';
 import { DRIVER_TAX_PAUSED_KEY, offlineUnverifiedTaxDrivers } from '../tax/driver-tax-mode';
 import { lockIncomeAccounting } from '../tax/tax-ledger';
@@ -698,6 +699,9 @@ export class AdminService {
     }
 
     async setSetting(key: string, value: string) {
+        if (key === PASSENGER_MIN_PRICE_KZT_KEY && !isPassengerMinPriceKzt(value)) {
+            throw new BadRequestException('Укажите целую сумму от 1 до 10 000 000 ₸');
+        }
         if (key === ROUTE_TOP_POLICY_KEY) {
             const policy = parseRouteTopPolicy(value);
             value = JSON.stringify(policy);

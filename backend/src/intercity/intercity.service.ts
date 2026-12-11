@@ -1,3 +1,4 @@
+import { readPassengerMinPrice, requirePassengerMinPrice } from '../common/passenger-min-price';
 import { directPaymentFor, directPaymentMethods, directPaymentSelect, requireDriverDirectPayment } from '../common/direct-ride-payment';
 import { requireNoDuplicateDeparture, departureDay } from '../common/intercity-departure-duplicate';
 import {notifyDeliveryDrivers} from '../common/delivery-notification';
@@ -30,7 +31,6 @@ import {
 } from "@nestjs/common";
 import { PrismaService } from "../prisma.service";
 import { normalizeClientDateTime } from "../common/date-time.util";
-import { clientUserSelect } from "../common/public-user-select";
 
 @Injectable()
 export class IntercityService {
@@ -40,7 +40,7 @@ export class IntercityService {
     const request = await db.intercityRequest.findUnique({where:{id:requestId}});
     if (!request) throw new NotFoundException('Заявка не найдена');
     if (request.passengerId !== userId && request.selectedDriverId !== userId) throw new ForbiddenException('Нет доступа к этому чату');
-    if (!request.selectedDriverId) throw new BadRequestException('Чат доступен после выбора водителя');
+    if (!request.selectedDriverId || request.status === 'OPEN') throw new BadRequestException('Чат доступен после подтверждения заказа');
     return request;
   }
 
@@ -89,19 +89,6 @@ export class IntercityService {
 
   async passengerLeaving(requestId: string, userId: string) {
     return passengerLeaving(this.prisma, 'INTERCITY', requestId, userId, this.realtime, this.push);
-  }
-
-  private normalizePhoneDigits(value?: string | null) {
-    let digits = (value || "").replace(/\D/g, "");
-    if (digits.length === 11 && digits.startsWith("8")) {
-      digits = `7${digits.slice(1)}`;
-    }
-    return digits;
-  }
-
-  private isKazakhstanPhone(value?: string | null) {
-    const digits = this.normalizePhoneDigits(value);
-    return digits.startsWith("76") || digits.startsWith("77");
   }
 
   private toRad(value: number) {
@@ -307,6 +294,7 @@ export class IntercityService {
       ? await Promise.all([fromLat != null && fromLng != null ? this.geoService.cityNameAtPoint(fromLat, fromLng, data.fromCity) : null, toLat != null && toLng != null ? this.geoService.cityNameAtPoint(toLat, toLng, data.toCity) : null])
       : [null, null];
     const currency = await this.geoService.departureCurrency(fromLat, fromLng, data.fromCity);
+    await requirePassengerMinPrice(this.prisma, currency, price);
     if (currency !== 'KZT' && (directPaymentMethods as readonly string[]).includes(paymentMethod)) {
       throw new BadRequestException('Переводы Kaspi и Halyk доступны для поездок в тенге');
     }
@@ -360,9 +348,9 @@ export class IntercityService {
 
   async getOpenRequests() {
     return this.prisma.intercityRequest.findMany({
-      where: { status: "OPEN" },
-      include: { offers: true },
-      orderBy: [{ date: "asc" }, { createdAt: "desc" }],
+      where: { status: 'OPEN' },
+      select: { id: true, requestType: true, fromCity: true, toCity: true, date: true, seats: true, price: true, currency: true },
+      orderBy: [{ date: 'asc' }, { createdAt: 'desc' }],
     });
   }
 
@@ -404,7 +392,7 @@ export class IntercityService {
       paymentFare: offers.find(offer => offer.id === request.selectedOfferId)?.price ?? request.price,
       pickupProgress: {route,driverLocation:freshLocation},
       cardPayment: this.cardPayments ? await this.cardPayments.state('INTERCITY',request.id) : null,
-      offers: await this.enrichOffers(offers),
+      offers: await this.enrichOffers(offers, request.requestType),
     };
   }
 
@@ -567,7 +555,8 @@ export class IntercityService {
       if (!request || request.passengerId !== passengerId || request.status !== 'OPEN' || request.price + 100 > 10000000) {
         throw new BadRequestException('Цена этой заявки уже не может быть изменена');
       }
-      const updated = await tx.intercityRequest.update({where:{id:requestId},data:{price:{increment:100}}});
+      const price = Math.max(request.price + 100, await readPassengerMinPrice(tx, request.currency));
+      const updated = await tx.intercityRequest.update({where:{id:requestId},data:{price}});
       if (request.noBargain) {
         await tx.intercityOffer.updateMany({
           where:{requestId,status:'PENDING',isDirect:false},
@@ -603,12 +592,12 @@ export class IntercityService {
   }
 
   async getOffers(passengerId: string, requestId: string) {
-    await this.requireOwnedRequest(passengerId, requestId);
+    const request = await this.requireOwnedRequest(passengerId, requestId);
     const offers = await this.prisma.intercityOffer.findMany({
       where: { requestId, status: { notIn: ['INVITED', 'INVITE_DECLINED'] } },
       include: { request: true },
     });
-    return this.enrichOffers(offers);
+    return this.enrichOffers(offers, request.requestType);
   }
 
   async rejectOffer(passengerId: string, offerId: string) {
@@ -982,10 +971,7 @@ export class IntercityService {
     if (requestType !== "INTERCITY") {
       return;
     }
-    const fee = await this.getIntercityAcceptedRequestFee(
-      request,
-      driverUserId,
-    );
+    const fee = await this.getIntercityAcceptedRequestFee(request);
     if (fee <= 0) return;
     const wallet = await this.prisma.wallet.findUnique({
       where: { userId: driverUserId },
@@ -1084,17 +1070,10 @@ export class IntercityService {
 
   private async getIntercityAcceptedRequestFee(
     request: Record<string, any>,
-    driverUserId: string,
-    db: any = this.prisma,
+    db: Pick<PrismaService, 'appSettings'> = this.prisma,
   ) {
     const rub = request['currency'] === 'RUB';
     const seats = Math.max(1, Math.trunc(Number(request.seats) || 1));
-    const driver = await db.user.findUnique({
-      where: { id: driverUserId },
-      select: { phone: true },
-    });
-    if (!rub && !this.isKazakhstanPhone(driver?.phone)) return 0;
-
     const distanceKm = this.haversineKm(
       this.coerceNullableNumber(request["fromLat"]),
       this.coerceNullableNumber(request["fromLng"]),
@@ -1152,11 +1131,7 @@ export class IntercityService {
     if (requestType !== "INTERCITY") {
       return;
     }
-    const fee = await this.getIntercityAcceptedRequestFee(
-      request,
-      driverUserId,
-      tx,
-    );
+    const fee = await this.getIntercityAcceptedRequestFee(request, tx);
     if (fee <= 0) return;
 
     const requestId = (request["id"] ?? "").toString();
@@ -1311,7 +1286,7 @@ export class IntercityService {
       });
   }
 
-  private async enrichOffers(offers: Array<Record<string, any>>) {
+  private async enrichOffers(offers: Array<Record<string, any>>, requestType: string) {
     const driverIds = Array.from(
       new Set(
         offers
@@ -1329,7 +1304,9 @@ export class IntercityService {
         id: { in: driverIds },
       },
       select: {
-        ...clientUserSelect,
+        id: true,
+        name: true,
+        phone: true,
         driverProfile: {
           select: {
             id: true,
@@ -1348,9 +1325,17 @@ export class IntercityService {
 
     const driversById = new Map(drivers.map((driver) => [driver.id, driver]));
 
-    return offers.map((offer) => ({
-      ...offer,
-      driver: driversById.get(offer["driverId"]?.toString() ?? "") ?? null,
-    }));
+    return offers.map((offer) => {
+      const driver = driversById.get(offer.driverId);
+      if (!driver) return { ...offer, driver: null };
+      const { phone, ...driverDetails } = driver;
+      return {
+        ...offer,
+        ...(requestType === 'INTERCITY' && offer.status !== 'ACCEPTED' ? { comment: null } : {}),
+        driver: requestType !== 'INTERCITY' && offer.status === 'ACCEPTED'
+          ? { ...driverDetails, phone }
+          : driverDetails,
+      };
+    });
   }
 }

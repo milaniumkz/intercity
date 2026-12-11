@@ -40,11 +40,13 @@ class CityOrderComposer extends StatelessWidget {
       required this.onCommentToggle,
       this.cardPanel,
       this.auctionPriceController,
+      this.minimumPriceHint,
       this.onAuctionPriceChanged,
       this.noBargain = false,
       this.onNoBargainChanged,
       this.onBack});
   final TextEditingController? auctionPriceController;
+  final String? minimumPriceHint;
   final ValueChanged<String>? onAuctionPriceChanged;
   final bool noBargain;
   final ValueChanged<bool>? onNoBargainChanged;
@@ -207,9 +209,7 @@ class CityOrderComposer extends StatelessWidget {
                               onChanged: onAuctionPriceChanged,
                               decoration: InputDecoration(
                                 labelText: 'Ваша цена',
-                                helperText: noBargain
-                                    ? 'Водитель может ответить по вашей цене'
-                                    : 'Водитель может согласиться или предложить свою',
+                                helperText: minimumPriceHint,
                                 suffixText:
                                     rideCurrencySymbol({'currency': currency}),
                                 border: const OutlineInputBorder(),
