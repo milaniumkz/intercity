@@ -615,7 +615,13 @@ class _OrderScreenState extends State<OrderScreen> {
       context.go('/order?step=0');
       return;
     }
-    setState(_resetOrderStep);
+    setState(() {
+      _modeIndex = 0;
+      _deliveryModeIndex = 0;
+      _mapHomeSelectedIndex = null;
+      _resetOrderStep();
+    });
+    unawaited(_saveBoardDraft());
   }
 
   void _resetOrderStep() {

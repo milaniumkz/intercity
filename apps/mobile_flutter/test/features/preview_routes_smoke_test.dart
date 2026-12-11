@@ -593,7 +593,7 @@ void main() {
       tester,
       startRoute: '/driver/home/driver_home',
       tapText: 'Профиль',
-      expectedText: 'О приложении',
+      expectedText: 'Показатели водителя',
     );
   });
 
