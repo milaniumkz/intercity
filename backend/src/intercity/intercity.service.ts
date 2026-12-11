@@ -1,3 +1,4 @@
+import { intercityRouteEndpointFilters, intercityRouteEndpointsMatch } from '../common/intercity-route-city';
 import { INTERCITY_OFFER_WINDOW_MS, requireNoOtherDriverOffer } from '../common/pending-driver-offer';
 import type { IntercityRequest, Prisma } from '@prisma/client';
 import { readPassengerMinPrice, requirePassengerMinPrice } from '../common/passenger-min-price';
@@ -296,10 +297,10 @@ export class IntercityService {
       ? await Promise.all([fromLat != null && fromLng != null ? this.geoService.cityNameAtPoint(fromLat, fromLng, data.fromCity) : null, toLat != null && toLng != null ? this.geoService.cityNameAtPoint(toLat, toLng, data.toCity) : null])
       : [null, null];
     const currency = await this.geoService.departureCurrency(fromLat, fromLng, data.fromCity);
-    if (requestType === 'INTERCITY') {
-      if (price <= 0) throw new BadRequestException('Укажите желаемую цену поездки');
-    } else {
+    if (requestType === 'CITY_AUCTION') {
       await requirePassengerMinPrice(this.prisma, currency, price);
+    } else if (price <= 0) {
+      throw new BadRequestException('Укажите желаемую цену заказа');
     }
     if (currency !== 'KZT' && (directPaymentMethods as readonly string[]).includes(paymentMethod)) {
       throw new BadRequestException('Переводы Kaspi и Halyk доступны для поездок в тенге');
@@ -514,26 +515,22 @@ export class IntercityService {
     return result.offer;
   }
 
-  private async matchingDrivers(request: { fromCity: string; toCity: string; seats: number; date: Date; departureOffsetMinutes: number | null; passengerId: string }) {
-    const fromCity = this.routeKey(request.fromCity);
-    const toCity = this.routeKey(request.toCity);
-    if (!fromCity || !toCity) return [];
+  private async matchingDrivers(request: IntercityRequest) {
     const routes = await this.prisma.driverIntercityRoute.findMany({
       where: {
         isActive: true,
         seatsAvailable: { gte: request.seats },
         driver: { userId: { not: request.passengerId }, status: { in: ['ACTIVE', 'APPROVED'] }, acceptIntercity: true, user: { blockedAt: null } },
         AND: [
-          { fromCity: { startsWith: fromCity, mode: 'insensitive' } },
-          { toCity: { startsWith: toCity, mode: 'insensitive' } },
+          { OR: intercityRouteEndpointFilters(request, 'from') },
+          { OR: intercityRouteEndpointFilters(request, 'to') },
         ],
       },
       include: { driver: { select: { userId: true, carModel: true, user: { select: { name: true } } } } },
       orderBy: { departureAt: 'asc' },
     });
     const now = Date.now();
-    return routes.filter(route => this.routeKey(route.fromCity) === fromCity &&
-      this.routeKey(route.toCity) === toCity && routeMatchesRequestSchedule(route, request))
+    return routes.filter(route => intercityRouteEndpointsMatch(route, request) && routeMatchesRequestSchedule(route, request))
       .sort((a, b) => {
         const priority = Number((b.topUntil?.getTime() ?? 0) > now) - Number((a.topUntil?.getTime() ?? 0) > now);
         return priority || b.createdAt.getTime() - a.createdAt.getTime();
@@ -616,9 +613,9 @@ export class IntercityService {
         throw new BadRequestException('Цена этой заявки уже не может быть изменена');
       }
       const increase = request.price + 100;
-      const price = request.requestType === 'INTERCITY'
-        ? increase
-        : Math.max(increase, await readPassengerMinPrice(tx, request.currency));
+      const price = request.requestType === 'CITY_AUCTION'
+        ? Math.max(increase, await readPassengerMinPrice(tx, request.currency))
+        : increase;
       const updated = await tx.intercityRequest.update({where:{id:requestId},data:{price}});
       if (request.noBargain) {
         await tx.intercityOffer.updateMany({
@@ -1085,18 +1082,9 @@ export class IntercityService {
     }
   }
 
-  private routeKey(value: unknown) {
-    return (value ?? "")
-      .toString()
-      .split(',')[0]
-      .trim()
-      .replace(/\s+/g, " ")
-      .toLocaleLowerCase("ru-RU");
-  }
-
   private async ensureDriverRouteHasSeats(
     driverUserId: string,
-    request: Record<string, any>,
+    request: IntercityRequest,
     seats: number,
     db: any = this.prisma,
   ) {
@@ -1110,12 +1098,12 @@ export class IntercityService {
         driverId: profile.id,
         isActive: true,
       },
-      select: { fromCity: true, toCity: true, seatsAvailable: true, departureAt:true, departureOffsetMinutes:true },
+      select: { fromCity: true, toCity: true, fromLat: true, fromLng: true, toLat: true, toLng: true,
+        seatsAvailable: true, departureAt: true, departureOffsetMinutes: true },
     });
     const route = routes.find(
       (item: any) =>
-        this.routeKey(item.fromCity) === this.routeKey(request["fromCity"]) &&
-        this.routeKey(item.toCity) === this.routeKey(request["toCity"]) && routeMatchesRequestSchedule(item,request),
+        intercityRouteEndpointsMatch(item, request) && routeMatchesRequestSchedule(item, request),
     );
     if (!route) throw new BadRequestException("Нет подходящего маршрута на выбранную дату отправления");
     if (route.seatsAvailable < seats) {
@@ -1126,7 +1114,7 @@ export class IntercityService {
   private async reserveDriverRouteSeatsForAcceptedOffer(
     tx: any,
     driverUserId: string,
-    request: Record<string, any>,
+    request: IntercityRequest,
     seats: number,
   ) {
     if (request.requestType !== 'INTERCITY') return;
@@ -1145,8 +1133,7 @@ export class IntercityService {
     });
     const route = routes.find(
       (item: any) =>
-        this.routeKey(item.fromCity) === this.routeKey(request["fromCity"]) &&
-        this.routeKey(item.toCity) === this.routeKey(request["toCity"]) && routeMatchesRequestSchedule(item,request),
+        intercityRouteEndpointsMatch(item, request) && routeMatchesRequestSchedule(item, request),
     );
     if (!route) throw new BadRequestException('Нет подходящего маршрута на выбранную дату отправления');
     await tx.$executeRaw`SELECT id FROM "DriverIntercityRoute" WHERE id=${route.id} FOR UPDATE`;

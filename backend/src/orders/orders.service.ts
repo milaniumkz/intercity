@@ -161,7 +161,7 @@ export class OrdersService {
             ? await this.cityAuctionDraftToOrder(dto)
             : await this.previewOrderDtoToOrder(dto);
         const offeredPrice = Math.round((dto.desiredPrice ?? 0) * 100) / 100;
-        if (passengerPrice) await requirePassengerMinPrice(this.prisma, preview.currency, offeredPrice);
+        if (isCityAuction) await requirePassengerMinPrice(this.prisma, preview.currency, offeredPrice);
         if (!isCityAuction && (!Number.isFinite(preview.price) || preview.price <= 0)) {
             throw new BadRequestException('Unable to calculate order price');
         }
@@ -549,7 +549,10 @@ export class OrdersService {
             if ((order.requestType !== 'CITY_AUCTION' && !(order.mode === 'CARGO' && order.priceSource === 'DRIVER_OFFER')) || order.status !== 'SEARCHING_DRIVER' || order.driverId || order.price + 100 > 10000000) throw new BadRequestException('Цена этого заказа уже не может быть изменена');
             await tx.orderOffer.updateMany({where: {orderId, status: 'PENDING'}, data: {status: 'EXPIRED'}});
             await tx.orderAuctionInvitation.deleteMany({where: {orderId}});
-            const price = Math.max(order.price + 100, await readPassengerMinPrice(tx, order.currency));
+            const increase = order.price + 100;
+            const price = order.requestType === 'CITY_AUCTION'
+                ? Math.max(increase, await readPassengerMinPrice(tx, order.currency))
+                : increase;
             return tx.order.update({where: {id: orderId}, data: {price, dispatchRetryAt: null}});
         });
         this.realtimeService.publish({type: 'order.price.updated', entity: 'order', entityId: orderId, at: new Date().toISOString(), payload: {orderId, price: updated.price}});

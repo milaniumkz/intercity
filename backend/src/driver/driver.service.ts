@@ -1,3 +1,4 @@
+import { intercityRouteCityFilters, intercityRouteCityKey, intercityRouteEndpointFilters, intercityRouteEndpointsMatch } from '../common/intercity-route-city';
 import { debitOrderCommission } from '../common/order-commission';
 import { CITY_NOTIFICATION_RADIUS_KM, cityOfferDistanceKm } from '../common/city-order-notification';
 import { pendingMarketOfferWhere, requireNoOtherDriverOffer } from '../common/pending-driver-offer';
@@ -164,7 +165,7 @@ export class DriverService {
     }
 
     private routeKey(value: string) {
-        return this.normalizeRouteCity(value).toLocaleLowerCase('ru-RU');
+        return intercityRouteCityKey(value);
     }
 
     async getIntercityRoutes(driverUserId: string) {
@@ -236,11 +237,28 @@ export class DriverService {
         const seatsAvailable = Number.isFinite(Number(dto.seatsAvailable))
             ? Math.max(1, Math.min(8, Math.trunc(Number(dto.seatsAvailable))))
             : 4;
+        const [fromPoint, toPoint] = await Promise.all([
+            this.intercityRoutePoint(fromCity, dto.fromLat, dto.fromLng),
+            this.intercityRoutePoint(toCity, dto.toLat, dto.toLng),
+        ]);
         return this.prisma.$transaction(async tx => {
             await lockIncomeAccounting(tx);
             await requireNoDuplicateDeparture(tx,driverUserId,'DRIVER',{fromCity,toCity,date:departureAt,offset:dto.departureOffsetMinutes,driverProfileId:profile.id});
-            return tx.driverIntercityRoute.create({data:{driverId:profile.id,fromCity,toCity,seatsTotal:seatsAvailable,seatsAvailable,isActive:true,departureAt,departureOffsetMinutes:dto.departureOffsetMinutes}});
+            return tx.driverIntercityRoute.create({data: { driverId: profile.id, fromCity, toCity, seatsTotal: seatsAvailable, seatsAvailable,
+                fromLat: fromPoint?.lat, fromLng: fromPoint?.lng, toLat: toPoint?.lat, toLng: toPoint?.lng,
+                isActive: true, departureAt, departureOffsetMinutes: dto.departureOffsetMinutes }});
         });
+    }
+
+    private async intercityRoutePoint(city: string, lat?: number, lng?: number) {
+        if (lat != null && lng != null) return { lat, lng };
+        if (lat != null || lng != null) throw new BadRequestException('Укажите обе координаты города');
+        const points = await this.prisma.city.findMany({
+            where: { isActive: true, OR: intercityRouteCityFilters(city).map(name => ({ name })) },
+            select: { lat: true, lng: true },
+            take: 2,
+        });
+        return points.length === 1 ? points[0] : null;
     }
 
     async deleteIntercityRoute(driverUserId: string, routeId: string) {
@@ -683,7 +701,10 @@ export class DriverService {
         const routeTypes = [...(profile.acceptIntercity ? ['INTERCITY'] : []), ...(profile.acceptDelivery ? ['DELIVERY_INTERCITY','DELIVERY_RF'] : [])];
         const filters: any[] = routeTypes.length ? routes.filter(route => routeRequestTimeRange(route)).map(route => ({requestType:{in:routeTypes},
             date:routeRequestTimeRange(route)!,
-            AND:[{OR:[{fromCity:{equals:route.fromCity,mode:'insensitive'}},{fromCity:{startsWith:route.fromCity+',',mode:'insensitive'}}]}, {OR:[{toCity:{equals:route.toCity,mode:'insensitive'}},{toCity:{startsWith:route.toCity+',',mode:'insensitive'}}]}],
+            AND: [
+                { OR: intercityRouteEndpointFilters(route, 'from') },
+                { OR: intercityRouteEndpointFilters(route, 'to') },
+            ],
             seats: { lte: route.seatsAvailable },
         })) : [];
         const localTypes = [...(profile.acceptDelivery ? ['DELIVERY_CITY'] : []), ...(profile.acceptCityAuction ? ['CITY_AUCTION'] : [])];
@@ -715,6 +736,9 @@ export class DriverService {
                 : null;
             if (localTypes.includes(request.requestType) &&
                 (distanceKm == null || distanceKm > DRIVER_ORDER_FEED_RADIUS_KM)) continue;
+            if (routeTypes.includes(request.requestType) && !routes.some(route =>
+                route.seatsAvailable >= request.seats && routeMatchesRequestSchedule(route, request) &&
+                intercityRouteEndpointsMatch(route, request))) continue;
             const invited = offers.some(offer => offer.status === 'INVITED');
             const window = invited ? null : await this.prisma.$transaction(tx => ensureRouteTopWindow(tx, request));
             if (invited || canSeePriorityRequest(window, profile.id)) {
@@ -803,13 +827,13 @@ export class DriverService {
     ) {
         const routeApplications = await this.prisma.driverIntercityRoute.findMany({
             where: { driverId, isActive: true },
-            select: { fromCity: true, toCity: true, seatsAvailable: true, departureAt:true, departureOffsetMinutes:true },
+            select: { fromCity: true, toCity: true, fromLat: true, fromLng: true, toLat: true, toLng: true,
+                seatsAvailable: true, departureAt: true, departureOffsetMinutes: true },
         });
         const scheduledRoutes = routeApplications.filter(route => routeRequestTimeRange(route));
         if (scheduledRoutes.length === 0) return [];
         const matchingRoute = (request: any) => scheduledRoutes.find(route =>
-            this.routeKey(route.fromCity) === this.routeKey(request.fromCity) &&
-            this.routeKey(route.toCity) === this.routeKey(request.toCity) &&
+            intercityRouteEndpointsMatch(route, request) &&
             route.seatsAvailable >= Math.max(1,Math.trunc(Number(request.seats ?? 1))) && routeMatchesRequestSchedule(route,request));
 
         const paymentDetails = await this.prisma.driverPaymentDetails.findUnique({ where: { driverId } });
@@ -818,7 +842,13 @@ export class DriverService {
                 status: 'OPEN',
                 paymentMethod: { notIn: unavailableDirectPaymentMethods(paymentDetails) },
                 requestType: { in: ['INTERCITY', 'DELIVERY_INTERCITY', 'DELIVERY_RF'] },
-                OR:scheduledRoutes.map(route=>({fromCity:{equals:route.fromCity,mode:'insensitive'},toCity:{equals:route.toCity,mode:'insensitive'},date:routeRequestTimeRange(route)!})),
+                OR: scheduledRoutes.map(route => ({
+                    date: routeRequestTimeRange(route)!,
+                    AND: [
+                        { OR: intercityRouteEndpointFilters(route, 'from') },
+                        { OR: intercityRouteEndpointFilters(route, 'to') },
+                    ],
+                })),
                 offers: { none: { driverId: driverUserId, status: { in: ['PENDING', 'ACCEPTED'] } } },
             },
             take: 50,
