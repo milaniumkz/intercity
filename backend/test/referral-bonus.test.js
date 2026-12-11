@@ -98,6 +98,7 @@ test('completed city and intercity rides credit both inviters once in the ride c
         const now=Date.now();
         await db.tripVerification.update({where:{id:'INTERCITY:'+request.id},data:{startedAt:new Date(now-180000),points:[{lat:55,lng:37,accuracy:10,at:new Date(now-180000).toISOString()},{lat:55.01,lng:37.01,accuracy:10,at:new Date(now).toISOString()}]}});
         const intercity = new IntercityService(db, {});
+        await db.$transaction(tx => intercity.chargeDriverForAcceptedIntercityRequest(tx, request, users[3].id));
         await Promise.all([intercity.updateDriverRequestStatus(users[3].id, request.id, 'COMPLETED'), intercity.updateDriverRequestStatus(users[3].id, request.id, 'COMPLETED')]);
         const ledger = await db.walletTransaction.findMany({ where: { intercityRequestId: request.id, type: 'REFERRAL_ORDER_BONUS' } });
         assert.equal(ledger.length, 2);
