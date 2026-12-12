@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart' show TextSelection;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intercity_mobile/core/utils/phone_input_formatter.dart';
 
@@ -136,6 +137,31 @@ void main() {
         expect(isValidKzPhone(normalizeKzLocalPhone(value.text)), isTrue);
       }
     });
+    test('backspace at a closing bracket deletes the preceding digit', () {
+      final formatter = KzLocalPhoneInputFormatter();
+      final result = formatter.formatEditUpdate(
+        const TextEditingValue(
+            text: '(705)', selection: TextSelection.collapsed(offset: 5)),
+        const TextEditingValue(
+            text: '(705', selection: TextSelection.collapsed(offset: 4)),
+      );
+      expect(result.text, '(70');
+      expect(result.selection.extentOffset, 3);
+    });
+
+    test('edits within the number keep the cursor near the edit', () {
+      final result = KzLocalPhoneInputFormatter().formatEditUpdate(
+        const TextEditingValue(
+            text: '(705) 123-45-67',
+            selection: TextSelection.collapsed(offset: 4)),
+        const TextEditingValue(
+            text: '(70) 123-45-67',
+            selection: TextSelection.collapsed(offset: 3)),
+      );
+      expect(result.text, '(701) 234-56-7');
+      expect(result.selection.extentOffset, 3);
+    });
+
     test('keeps country code outside editable value', () {
       final formatter = KzLocalPhoneInputFormatter();
       final value = formatter.formatEditUpdate(

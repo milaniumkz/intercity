@@ -2,6 +2,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:intercity_mobile/features/driver/utils/driver_offer_utils.dart';
 
 void main() {
+  test('intercity popup identity survives refreshed offer deadlines', () {
+    Map<String, dynamic> offer(String expiresAt) => {
+          'id': 'request',
+          'requestType': 'INTERCITY',
+          'offerExpiresAt': expiresAt,
+        };
+    expect(driverOfferIdentity(offer('first')),
+        driverOfferIdentity(offer('next')));
+  });
+
   group('driver offer utils', () {
     test('re-offering the same order starts a new notification identity', () {
       expect(
