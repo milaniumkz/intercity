@@ -119,7 +119,7 @@ export class OrdersService {
         const where = { passengerId, status: { notIn: ['COMPLETED', 'CANCELLED'] } };
         if (requestType !== 'INTERCITY') {
             const order = await this.prisma.order.findFirst({
-                where,
+                where: { passengerId, status: { notIn: ['COMPLETED', 'CANCELLED'] } },
                 orderBy: { createdAt: 'desc' },
                 select: { id: true, status: true },
             });
