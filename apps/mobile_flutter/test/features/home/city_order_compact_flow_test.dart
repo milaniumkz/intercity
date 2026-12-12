@@ -25,12 +25,13 @@ class _FlowApi extends ApiClient {
       {Map<String, dynamic>? queryParameters, Options? options}) async {
     dynamic data = <String, dynamic>{};
     if (path == '/geo/cities') data = [];
-    if (path == '/wallet')
+    if (path == '/wallet') {
       data = {
         'balances': {
           'KZT': {'bonus': bonus}
         }
       };
+    }
     if (path == '/app/runtime-settings') {
       data = {'passengerMapHomeEnabled': false};
     }
