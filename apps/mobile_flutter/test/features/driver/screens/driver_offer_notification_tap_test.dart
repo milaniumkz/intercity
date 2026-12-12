@@ -166,6 +166,28 @@ void main() {
         reason: 'Cancelled or unavailable offers stay closed',
       );
 
+      api.nearby = [_DriverApi.offer('tap-a')];
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      tap('tap-a');
+      await _render(tester);
+      expect(dialog, findsNothing, reason: 'Never open behind the app');
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await _render(tester);
+      expect(dialog, findsOneWidget);
+      await dismiss();
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      tap('tap-a');
+      await _render(tester);
+      api.nearby = [];
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await _render(tester);
+      expect(
+        dialog,
+        findsNothing,
+        reason: 'A cancelled offer stays closed after resume',
+      );
+
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
     },
