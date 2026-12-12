@@ -204,8 +204,14 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
       _promptRatingIfNeeded();
       unawaited(_refreshPickupEta(request));
       _fitMap();
-      if (_isFinalStatus((request['status'] ?? '').toString())) {
+      if (_isFinalStatus(status)) {
         _stopPolling();
+        if (!_actionBusy &&
+            !_canRateDriver &&
+            !_ratingDialogOpen &&
+            ModalRoute.of(context)?.isCurrent == true) {
+          context.go(freshPassengerBookingRoute(_requestTypeOf(request)));
+        }
       }
     } catch (e) {
       if (!mounted) return;
@@ -542,6 +548,7 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
     try {
       final messenger = ScaffoldMessenger.of(context);
       final router = GoRouter.of(context);
+      final requestType = _requestTypeOf(_request);
       await _api.post('/intercity/requests/${widget.requestId}/cancel');
       if (!mounted) return;
       await _loadRequest();
@@ -549,7 +556,7 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
       messenger.showSnackBar(
         const SnackBar(content: Text('Межгородняя заявка отменена')),
       );
-      router.go('/order?reset=${DateTime.now().millisecondsSinceEpoch}');
+      router.go(freshPassengerBookingRoute(requestType));
     } catch (e) {
       if (!mounted) return;
       setState(() => _actionError = errorMessageRu(e));

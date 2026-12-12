@@ -18,12 +18,20 @@ class _FlowApi extends ApiClient {
   final orders = <Map<String, dynamic>>[];
   final reverses = <double, Completer<Response<dynamic>>>{};
   bool delayReverse = false;
+  num bonus = 0;
   Completer<Response<dynamic>>? create;
   @override
   Future<Response<dynamic>> get(String path,
       {Map<String, dynamic>? queryParameters, Options? options}) async {
     dynamic data = <String, dynamic>{};
     if (path == '/geo/cities') data = [];
+    if (path == '/wallet') {
+      data = {
+        'balances': {
+          'KZT': {'bonus': bonus}
+        }
+      };
+    }
     if (path == '/app/runtime-settings') {
       data = {'passengerMapHomeEnabled': false};
     }
@@ -139,6 +147,31 @@ Future<GoRouter> _open(WidgetTester tester, _FlowApi api,
 }
 
 void main() {
+  testWidgets(
+      'bonus checkbox sends partial bonus payment with a cash remainder',
+      (tester) async {
+    final api = _FlowApi()..bonus = 200;
+    await _open(tester, api, auction: true);
+    final bonuses = find.byKey(const ValueKey('city-payment-BONUS'));
+    final kaspi = find.byKey(const ValueKey('city-payment-KASPI_TRANSFER'));
+    final halyk = find.byKey(const ValueKey('city-payment-HALYK_TRANSFER'));
+    expect(tester.getCenter(bonuses).dy, tester.getCenter(kaspi).dy);
+    expect(tester.getCenter(bonuses).dy, tester.getCenter(halyk).dy);
+    await tester.tap(bonuses);
+    await tester.pump();
+    expect(find.byIcon(Icons.check_box_outlined), findsOneWidget);
+    final price = find.byKey(const ValueKey('taxi-passenger-price'));
+    await tester.ensureVisible(price);
+    await tester.enterText(price, '700');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('city-order-submit')));
+    await tester.pumpAndSettle();
+    expect(api.orders.single['paymentMethod'], 'CASH_BONUS');
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 20));
+  });
+
   testWidgets(
       'taxi uses one booking screen and sends passenger price without a fare preview',
       (tester) async {
