@@ -327,9 +327,22 @@ class _IntercityAppState extends ConsumerState<IntercityApp> {
 
   static const _referralLinks = MethodChannel('intercity/referral_links');
 
-  void _openNativeReferral(String? code) {
-    if (code == null || !RegExp(r'^[A-Za-z0-9]{1,64}$').hasMatch(code)) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+  void _openNativeReferral(Object? code) {
+    if (code is! String || !RegExp(r'^[A-Za-z0-9]{1,64}$').hasMatch(code)) {
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      try {
+        // Referral codes apply only to registration. Do not take a signed-in
+        // account through startup (or interrupt its current trip).
+        final token =
+            await SecureApiTokenStore().read(AppConstants.accessTokenKey);
+        if (token != null && token.isNotEmpty) return;
+      } catch (_) {
+        // Without a reliable session check, preserve the current screen.
+        return;
+      }
       if (mounted) _router.go('/ref/$code');
     });
     WidgetsBinding.instance.ensureVisualUpdate();
@@ -344,14 +357,16 @@ class _IntercityAppState extends ConsumerState<IntercityApp> {
     if (!_hasNativeReferralLinks) return;
     _referralLinks.setMethodCallHandler((call) async {
       if (call.method == 'onReferral') {
-        _openNativeReferral(call.arguments as String?);
+        _openNativeReferral(call.arguments);
       }
     });
     try {
       _openNativeReferral(
-          await _referralLinks.invokeMethod<String>('initialReferral'));
+          await _referralLinks.invokeMethod<Object?>('initialReferral'));
     } on MissingPluginException {
       // Still support referral restoration from Google Play.
+    } on PlatformException {
+      // The native invitation must not prevent normal app startup.
     }
   }
 
