@@ -46,8 +46,9 @@ class _DriverApi extends ApiClient {
       '/driver/intercity/matching',
       '/ridesharing/trips/my',
       '/driver/orders/auction',
-    ].contains(path))
+    ].contains(path)) {
       data = [];
+    }
     if (path == '/driver/orders/nearby') {
       final hold = holdNext;
       holdNext = null;
