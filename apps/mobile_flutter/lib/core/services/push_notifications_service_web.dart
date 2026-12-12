@@ -40,6 +40,8 @@ class PushNotificationsService {
   Stream<Map<String, dynamic>> get onNotificationPayload =>
       _payloadStreamController.stream;
 
+  Future<String?> takeInitialDriverOfferOrderId() async => null;
+
   Future<void> init() async {
     _requestWebPush =
         (() => enableWebNotifications().then((v) => v.toJS).toJS).toJS;

@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 import '../api/api_client.dart';
+import 'driver_offer_launch.dart';
 import 'push_notification_payloads.dart';
 import 'trip_status_sound.dart';
 
@@ -58,6 +59,36 @@ class PushNotificationsService {
 
   bool _initialized = false;
   bool _firebaseReady = false;
+  Future<void>? _firebaseInitialization;
+  late final _initialDriverOffers = InitialDriverOfferReader(
+    readLocal: _readLocalLaunchPayload,
+    readRemote: _readRemoteLaunchPayload,
+  );
+
+  Future<void> _ensureFirebase() =>
+      _firebaseInitialization ??= _initializeFirebaseForSupportedNativePlatform();
+
+  Future<String?> takeInitialDriverOfferOrderId() {
+    if (!Platform.isAndroid && !Platform.isIOS) return Future.value(null);
+    return _initialDriverOffers.take();
+  }
+
+  Future<Map<String, dynamic>?> _readLocalLaunchPayload() async {
+    final launch = await _localNotifications.getNotificationAppLaunchDetails();
+    final response = launch?.notificationResponse;
+    if (launch?.didNotificationLaunchApp != true ||
+        response?.notificationResponseType !=
+            NotificationResponseType.selectedNotification) {
+      return null;
+    }
+    return decodePushPayload(response?.payload);
+  }
+
+  Future<Map<String, dynamic>?> _readRemoteLaunchPayload() async {
+    await _ensureFirebase();
+    final message = await FirebaseMessaging.instance.getInitialMessage();
+    return message == null ? null : Map<String, dynamic>.from(message.data);
+  }
 
   Stream<Map<String, dynamic>> get onNotificationPayload =>
       _payloadStreamController.stream;
@@ -68,7 +99,7 @@ class PushNotificationsService {
     await _initLocalNotifications();
 
     try {
-      await _initializeFirebaseForSupportedNativePlatform();
+      await _ensureFirebase();
       _firebaseReady = true;
     } catch (_) {
       // Missing google-services.json / plist or Firebase setup not finished.

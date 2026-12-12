@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart' show kIsWeb, defaultTargetPlatform;
 import 'core/utils/driver_entry.dart';
 import 'core/services/auth_return.dart';
+import 'core/services/driver_offer_launch.dart';
 import 'features/auth/screens/linked_accounts_page.dart';
 import 'core/services/chat_message_notices.dart';
 import 'core/services/sse_service.dart';
@@ -219,6 +220,9 @@ GoRouter createRouter({
           path: '/driver/home',
           builder: (context, state) => DriverHomePage(
               key: ValueKey(state.uri.toString()),
+              initialOffer: state.extra is DriverOfferLaunch
+                  ? state.extra as DriverOfferLaunch
+                  : null,
               mapTileProvider: mapTileProvider),
         ),
         GoRoute(

@@ -32,6 +32,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../../core/api/api_client.dart';
 import '../../../core/services/push_notifications_service.dart';
+import '../../../core/services/driver_offer_launch.dart';
 import '../../../core/services/sse_service.dart';
 import '../../../core/theme/theme_controller.dart';
 import '../../../core/utils/app_mode_manager.dart';
@@ -60,12 +61,14 @@ class DriverHomePage extends StatefulWidget {
       this.apiClient,
       this.mapTileProvider,
       this.offerNotificationTaps,
+      this.initialOffer,
       this.realtimeConnector = SseService.connect});
 
   final String? routeStage;
   final ApiClient? apiClient;
   final TileProvider? mapTileProvider;
   final Stream<Map<String, dynamic>>? offerNotificationTaps;
+  final DriverOfferLaunch? initialOffer;
   final Future<SseConnection?> Function(String path) realtimeConnector;
 
   @override
@@ -188,6 +191,8 @@ class _DriverHomePageState extends State<DriverHomePage>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _pendingTappedOfferOrderId = widget.initialOffer?.takeOrderId();
+    _tappedOfferAwaitingRefresh = _pendingTappedOfferOrderId != null;
     _boardOfferPriceCtrl.addListener(_refreshBoardOfferPriceSelection);
     _locationPermission = locationPermissionGrantedEvents().listen((_) {
       if (!mounted) return;
@@ -297,6 +302,9 @@ class _DriverHomePageState extends State<DriverHomePage>
     unawaited(_loadIntercityMainState());
     if (_feedTab == 1) unawaited(_refreshPublishedRouteCount());
     await _restoreActiveOrderIfAny();
+    if (mounted && _isOnline && _pendingTappedOfferOrderId != null) {
+      unawaited(_loadNearby(silent: true, urgent: true));
+    }
     try {
       await _fillLocationFromDevice();
       if (mounted) {

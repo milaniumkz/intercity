@@ -8,6 +8,8 @@ class PushNotificationsService {
   Stream<Map<String, dynamic>> get onNotificationPayload =>
       const Stream<Map<String, dynamic>>.empty();
 
+  Future<String?> takeInitialDriverOfferOrderId() async => null;
+
   Future<void> init() async {}
 
   Future<void> enableDriverNotifications() async {}
