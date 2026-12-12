@@ -62,6 +62,7 @@ class DriverHomePage extends StatefulWidget {
       this.mapTileProvider,
       this.offerNotificationTaps,
       this.initialOffer,
+      this.deferInvitationTap,
       this.realtimeConnector = SseService.connect});
 
   final String? routeStage;
@@ -69,6 +70,7 @@ class DriverHomePage extends StatefulWidget {
   final TileProvider? mapTileProvider;
   final Stream<Map<String, dynamic>>? offerNotificationTaps;
   final DriverOfferLaunch? initialOffer;
+  final bool Function()? deferInvitationTap;
   final Future<SseConnection?> Function(String path) realtimeConnector;
 
   @override
@@ -197,12 +199,11 @@ class _DriverHomePageState extends State<DriverHomePage>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     final initialOffer = widget.initialOffer;
-    final initialOrderId = initialOffer?.takeOrderId();
     if (initialOffer?.isInvitation == true) {
-      _pendingInvitationId = initialOrderId;
+      _takeRouteInvitation(initialOffer);
     } else {
-      _pendingTappedOfferOrderId = initialOrderId;
-      _tappedOfferAwaitingRefresh = initialOrderId != null;
+      _pendingTappedOfferOrderId = initialOffer?.takeOrderId();
+      _tappedOfferAwaitingRefresh = _pendingTappedOfferOrderId != null;
     }
     _boardOfferPriceCtrl.addListener(_refreshBoardOfferPriceSelection);
     _locationPermission = locationPermissionGrantedEvents().listen((_) {
@@ -229,6 +230,7 @@ class _DriverHomePageState extends State<DriverHomePage>
       if (!mounted) return;
       final type = (payload['type'] ?? '').toString().toLowerCase();
       if (type == 'intercity_invitation') {
+        if (widget.deferInvitationTap?.call() == true) return;
         final id = parseDriverOfferLaunch(payload)?.takeOrderId();
         if (id == null) return;
         setState(() {
@@ -246,6 +248,27 @@ class _DriverHomePageState extends State<DriverHomePage>
       _tappedOfferAwaitingRefresh = true;
       await _loadNearby(silent: true, urgent: true);
     });
+  }
+
+  bool _takeRouteInvitation(DriverOfferLaunch? offer) {
+    if (offer?.isInvitation != true) return false;
+    final id = offer?.takeOrderId();
+    if (id == null) return false;
+    _pendingInvitationId = id;
+    _highlightedInvitationId = null;
+    _invitationTapVersion++;
+    return true;
+  }
+
+  @override
+  void didUpdateWidget(covariant DriverHomePage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // A pushed wallet/profile can cover an existing home; GoRouter may
+    // preserve that home's State when bringing it back with an invitation.
+    if (!identical(oldWidget.initialOffer, widget.initialOffer) &&
+        _takeRouteInvitation(widget.initialOffer)) {
+      unawaited(_loadIntercityMainState());
+    }
   }
 
   @override

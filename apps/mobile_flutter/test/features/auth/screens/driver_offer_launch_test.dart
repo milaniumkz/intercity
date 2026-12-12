@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 import 'package:intercity_mobile/core/api/api_client.dart';
 import 'package:intercity_mobile/core/services/driver_offer_launch.dart';
 import 'package:intercity_mobile/core/utils/app_mode_manager.dart';
+import 'package:intercity_mobile/core/utils/driver_invitation_navigation.dart';
 import 'package:intercity_mobile/features/auth/screens/startup_screen.dart';
 import 'package:intercity_mobile/features/driver/screens/driver_home_page.dart';
 import 'package:intercity_mobile/features/driver/widgets/intercity_request_card.dart';
@@ -120,12 +121,15 @@ Future<GoRouter> _launch(
   _ColdStartDriverApi api, {
   required Future<DriverOfferLaunch?> Function() readInitialOffer,
   Stream<Map<String, dynamic>>? taps,
+  String startingPath = '/startup',
+  DriverInvitationNavigation? invitationNavigation,
 }) async {
   tester.view.physicalSize = const Size(600, 1100);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final router = GoRouter(
-    initialLocation: '/startup',
+    initialLocation: startingPath,
+    observers: [if (invitationNavigation != null) invitationNavigation],
     routes: [
       GoRoute(
         path: '/startup',
@@ -137,13 +141,29 @@ Future<GoRouter> _launch(
       GoRoute(
         path: '/driver/home',
         builder: (_, state) => DriverHomePage(
+          key: ValueKey(state.uri.toString()),
           apiClient: api,
           realtimeConnector: (_) async => null,
           offerNotificationTaps: taps,
+          deferInvitationTap: () =>
+              invitationNavigation?.handlesCurrentPage == true,
           initialOffer: state.extra is DriverOfferLaunch
               ? state.extra as DriverOfferLaunch
               : null,
         ),
+      ),
+      for (final page in ['wallet', 'profile', 'earnings'])
+        GoRoute(
+          path: '/driver/$page',
+          builder: (_, __) => Scaffold(body: Text('Driver $page')),
+        ),
+      GoRoute(
+        path: '/driver/verification',
+        builder: (_, __) => const Scaffold(body: Text('Driver verification')),
+      ),
+      GoRoute(
+        path: '/driver/home/active',
+        builder: (_, __) => const Scaffold(body: Text('Active trip stays')),
       ),
       GoRoute(
         path: '/order',
@@ -469,6 +489,119 @@ void main() {
     expect(find.textContaining('Из уведомления'), findsNothing);
 
     expect(api.posts, isEmpty);
+    await _disposeApp(tester);
+  });
+
+  for (final page in ['wallet', 'profile']) {
+    testWidgets('global invitation tap reaches exact card from driver $page',
+        (tester) async {
+      final api = _ColdStartDriverApi(seconds: -1);
+      api.invitations
+          .addAll([_invitation('invite-a'), _invitation('invite-z')]);
+      final navigation = DriverInvitationNavigation();
+      final taps = StreamController<Map<String, dynamic>>.broadcast();
+      addTearDown(taps.close);
+      final router = await _launch(
+        tester,
+        api,
+        readInitialOffer: () async => null,
+        taps: taps.stream,
+        startingPath: page == 'wallet' ? '/driver/wallet' : '/driver/home',
+        invitationNavigation: navigation,
+      );
+      if (page == 'profile') {
+        // A pushed subpage covers, but does not dispose, DriverHomePage.
+        unawaited(router.push('/driver/profile'));
+        await _renderStartup(tester);
+      }
+      expect(find.text('Driver $page'), findsOneWidget);
+      expect(navigation.handlesCurrentPage, true);
+      final matchingBefore = api.paths
+          .where((path) => path == '/driver/intercity/matching')
+          .length;
+
+      final sub = taps.stream.listen(
+        (tap) => unawaited(navigation.open(router, tap, apiClient: api)),
+      );
+      addTearDown(sub.cancel);
+      taps.add({
+        'type': 'intercity_invitation',
+        'orderId': 'invite-z',
+        'route': '/untrusted-order-path',
+      });
+      await _renderStartup(tester);
+      expect(find.text('Driver $page'), findsNothing);
+      _expectMarked(tester, 'invite-z', true);
+      _expectMarked(tester, 'invite-a', false);
+      expect(
+        api.paths.where((path) => path == '/driver/intercity/matching').length -
+            matchingBefore,
+        1,
+        reason: 'The covered home did not also fetch for the push event',
+      );
+      expect(api.posts, isEmpty);
+      await _disposeApp(tester);
+    });
+  }
+
+  testWidgets(
+      'global invitation routing is limited to authorized utility pages',
+      (tester) async {
+    final navigation = DriverInvitationNavigation();
+    final passenger = _ColdStartDriverApi(role: 'PASSENGER', seconds: -1);
+    final driver = _ColdStartDriverApi(seconds: -1);
+    final router = await _launch(
+      tester,
+      passenger,
+      readInitialOffer: () async => null,
+      startingPath: '/driver/wallet',
+      invitationNavigation: navigation,
+    );
+    final valid = {'type': 'intercity_invitation', 'orderId': 'invite-z'};
+    await navigation.open(router, valid, apiClient: passenger);
+    expect(find.text('Driver wallet'), findsOneWidget);
+    expect(passenger.paths, ['/me']);
+
+    await navigation.open(
+      router,
+      {'type': 'intercity_invitation', 'orderId': '/driver/home?wrong=true'},
+      apiClient: driver,
+    );
+    await navigation.open(router, payload('invite-z'), apiClient: driver);
+    await _renderStartup(tester);
+    expect(find.text('Driver wallet'), findsOneWidget);
+    expect(driver.paths, isEmpty);
+
+    final page = tester.element(find.text('Driver wallet'));
+    unawaited(showDialog<void>(
+      context: page,
+      builder: (_) => const AlertDialog(title: Text('Wallet modal stays')),
+    ));
+    await _renderStartup(tester);
+    await navigation.open(router, valid, apiClient: driver);
+    expect(find.text('Wallet modal stays'), findsOneWidget);
+    expect(driver.paths, isEmpty);
+    Navigator.of(tester.element(find.byType(AlertDialog))).pop();
+    await _renderStartup(tester);
+
+    for (final route in ['/driver/verification', '/order']) {
+      router.go(route);
+      await _renderStartup(tester);
+      await navigation.open(router, valid, apiClient: driver);
+      expect(router.routeInformationProvider.value.uri.path, route);
+      expect(driver.paths, isEmpty);
+    }
+    router.go('/driver/home/active');
+    await _renderStartup(tester);
+    unawaited(router.push('/driver/wallet'));
+    await _renderStartup(tester);
+    await navigation.open(router, valid, apiClient: driver);
+    expect(find.text('Driver wallet'), findsOneWidget);
+    expect(driver.paths, isEmpty);
+    router.pop();
+    await _renderStartup(tester);
+    expect(find.text('Active trip stays'), findsOneWidget);
+
     await _disposeApp(tester);
   });
 }
