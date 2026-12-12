@@ -19,6 +19,20 @@ class AppPreferences {
     return true;
   }
 
+  static Future<bool> claimIntercityOfferAlert(
+      String driverId, String orderId) async {
+    final key = 'driver_intercity_alerts:$driverId';
+    final stored = await _storage.read(key);
+    final seen = stored == null
+        ? <String>[]
+        : (jsonDecode(stored) as List).cast<String>();
+    if (seen.contains(orderId)) return false;
+    seen.add(orderId);
+    if (seen.length > 200) seen.removeAt(0);
+    await _storage.write(key, jsonEncode(seen));
+    return true;
+  }
+
   static Future<bool> claimDailyBonusNotice(
       String driverId, String day, String currency) async {
     final key = 'driver_daily_bonus_notice:$driverId:$currency';

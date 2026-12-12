@@ -133,6 +133,8 @@ class _DriverHomePageState extends State<DriverHomePage>
   String? _activeRoutePhase;
   DateTime? _activeRouteStartedAt;
   final Set<String> _notifiedOfferIds = <String>{};
+  final Set<String> _handledIntercityAlerts = {};
+  final Set<String> _pendingIntercityAlerts = {};
   String? _pendingOfferOrderId;
   StreamSubscription<Map<String, dynamic>>? _notificationTapSub;
   SseConnection? _driverSse;
@@ -895,6 +897,7 @@ class _DriverHomePageState extends State<DriverHomePage>
       final id = (o['id'] ?? '').toString();
       return id.isNotEmpty &&
           _canShowIncomingOffer(o) &&
+          !_handledIntercityAlerts.contains(id) &&
           !oldIds.contains(driverOfferIdentity(o));
     }).toList();
     if (newOffers.isEmpty) return;
@@ -904,6 +907,12 @@ class _DriverHomePageState extends State<DriverHomePage>
     final offerIdentity = driverOfferIdentity(first);
     if (_notifiedOfferIds.contains(offerIdentity)) return;
     _notifiedOfferIds.add(offerIdentity);
+    if (isIntercityRideOffer(first)) {
+      if (!await _claimIntercityAlert(firstId) || !mounted || !_isOnline) {
+        return;
+      }
+      _pendingIntercityAlerts.add(firstId);
+    }
     unawaited(PushNotificationsService.instance
         .showDriverOfferNotification(
           orderId: firstId,
@@ -916,7 +925,7 @@ class _DriverHomePageState extends State<DriverHomePage>
       if (_offerDialogOpen || _auctionBoardOpen) {
         _pendingOfferOrderId = firstId;
       } else {
-        unawaited(_showOfferAcceptDialog(first));
+        unawaited(_showAutomaticOfferDialog(first));
       }
       return;
     }
@@ -943,6 +952,28 @@ class _DriverHomePageState extends State<DriverHomePage>
         _offerSecondsLeft(order) <= 0) {
       return;
     }
+    await _showAutomaticOfferDialog(order);
+  }
+
+  Future<bool> _claimIntercityAlert(String orderId) async {
+    if (!_handledIntercityAlerts.add(orderId)) return false;
+    final driverId = _driverProfile?['id']?.toString();
+    if (driverId == null || driverId.isEmpty) return true;
+    try {
+      return await AppPreferences.claimIntercityOfferAlert(driverId, orderId);
+    } catch (_) {
+      return true;
+    }
+  }
+
+  Future<void> _showAutomaticOfferDialog(Map<String, dynamic> order) async {
+    final id = order['id']?.toString() ?? '';
+    if (isIntercityRideOffer(order) &&
+        !_pendingIntercityAlerts.remove(id) &&
+        !await _claimIntercityAlert(id)) {
+      return;
+    }
+    if (!mounted) return;
     await _showOfferAcceptDialog(order);
   }
 
@@ -1115,6 +1146,9 @@ class _DriverHomePageState extends State<DriverHomePage>
         : isAuction
             ? Icons.gavel_rounded
             : Icons.local_taxi_rounded;
+    final popupDeadline = isIntercityRideOffer(order)
+        ? DateTime.now().add(Duration(seconds: secondsLeft))
+        : null;
     final priceLabel = requiresPriceOffer
         ? 'Предложите цену'
         : '${order['price'] ?? '-'} ${rideCurrencySymbol(order)}';
@@ -1139,11 +1173,15 @@ class _DriverHomePageState extends State<DriverHomePage>
                         (o) => (o['id'] ?? '').toString() == orderId,
                         orElse: () => <String, dynamic>{},
                       );
-                  return liveOrder.isEmpty ||
-                          !_isOnline ||
-                          !_canShowIncomingOffer(liveOrder)
-                      ? 0
-                      : _offerSecondsLeft(liveOrder);
+                  if (liveOrder.isEmpty ||
+                      !_isOnline ||
+                      !_canShowIncomingOffer(liveOrder)) {
+                    return 0;
+                  }
+                  if (popupDeadline != null) {
+                    return popupDeadline.difference(DateTime.now()).inSeconds;
+                  }
+                  return _offerSecondsLeft(liveOrder);
                 },
                 onTick: (remaining) {
                   if (!completed && context.mounted) {
