@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'driver_offer_launch.dart';
 
 class PushNotificationsService {
   PushNotificationsService._();
@@ -8,7 +9,7 @@ class PushNotificationsService {
   Stream<Map<String, dynamic>> get onNotificationPayload =>
       const Stream<Map<String, dynamic>>.empty();
 
-  Future<String?> takeInitialDriverOfferOrderId() async => null;
+  Future<DriverOfferLaunch?> takeInitialDriverOffer() async => null;
 
   Future<void> init() async {}
 

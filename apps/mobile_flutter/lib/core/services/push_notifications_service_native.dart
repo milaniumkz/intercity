@@ -68,7 +68,7 @@ class PushNotificationsService {
   Future<void> _ensureFirebase() =>
       _firebaseInitialization ??= _initializeFirebaseForSupportedNativePlatform();
 
-  Future<String?> takeInitialDriverOfferOrderId() {
+  Future<DriverOfferLaunch?> takeInitialDriverOffer() {
     if (!Platform.isAndroid && !Platform.isIOS) return Future.value(null);
     return _initialDriverOffers.take();
   }

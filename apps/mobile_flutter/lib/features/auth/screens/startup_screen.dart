@@ -13,11 +13,11 @@ class StartupScreen extends StatefulWidget {
   const StartupScreen({
     super.key,
     this.apiClient,
-    this.initialDriverOfferOrderId,
+    this.initialDriverOffer,
   });
 
   final ApiClient? apiClient;
-  final Future<String?> Function()? initialDriverOfferOrderId;
+  final Future<DriverOfferLaunch?> Function()? initialDriverOffer;
 
   @override
   State<StartupScreen> createState() => _StartupScreenState();
@@ -38,7 +38,7 @@ class _StartupScreenState extends State<StartupScreen> {
     if (!mounted) return;
     startupTraceMark('bootstrap.start');
     // Consume the native launch event once even when no account is signed in.
-    final launchOrderId = _readInitialDriverOffer();
+    final initialOffer = _readInitialDriverOffer();
     try {
       final token = await _api.getAccessToken();
       startupTraceMark(
@@ -68,9 +68,9 @@ class _StartupScreenState extends State<StartupScreen> {
         userId: userId,
       );
       if (role.toUpperCase() == 'DRIVER' && (userId ?? '').isNotEmpty) {
-        final orderId = await launchOrderId;
-        if (orderId != null && await _canOpenDriverOffer()) {
-          _go('/driver/home', driverOffer: DriverOfferLaunch(orderId));
+        final offer = await initialOffer;
+        if (offer != null && await _canOpenDriverOffer()) {
+          _go('/driver/home', driverOffer: offer);
           return;
         }
       }
@@ -93,10 +93,10 @@ class _StartupScreenState extends State<StartupScreen> {
     }
   }
 
-  Future<String?> _readInitialDriverOffer() async {
+  Future<DriverOfferLaunch?> _readInitialDriverOffer() async {
     try {
-      final read = widget.initialDriverOfferOrderId ??
-          PushNotificationsService.instance.takeInitialDriverOfferOrderId;
+      final read = widget.initialDriverOffer ??
+          PushNotificationsService.instance.takeInitialDriverOffer;
       return await read().timeout(const Duration(seconds: 2));
     } catch (_) {
       return null;

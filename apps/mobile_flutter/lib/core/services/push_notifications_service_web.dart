@@ -1,5 +1,6 @@
 import 'chat_message_notices.dart';
 import 'dart:async';
+import 'driver_offer_launch.dart';
 import 'dart:js_interop';
 
 import 'package:firebase_core/firebase_core.dart';
@@ -40,7 +41,7 @@ class PushNotificationsService {
   Stream<Map<String, dynamic>> get onNotificationPayload =>
       _payloadStreamController.stream;
 
-  Future<String?> takeInitialDriverOfferOrderId() async => null;
+  Future<DriverOfferLaunch?> takeInitialDriverOffer() async => null;
 
   Future<void> init() async {
     _requestWebPush =

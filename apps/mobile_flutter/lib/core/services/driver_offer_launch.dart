@@ -1,6 +1,9 @@
 /// An authenticated launch intent transported only in the in-memory router.
 class DriverOfferLaunch {
-  DriverOfferLaunch(String orderId) : _orderId = orderId;
+  DriverOfferLaunch(String orderId, {this.isInvitation = false})
+      : _orderId = orderId;
+
+  final bool isInvitation;
 
   String? _orderId;
 
@@ -9,6 +12,19 @@ class DriverOfferLaunch {
     _orderId = null;
     return orderId;
   }
+}
+
+DriverOfferLaunch? parseDriverOfferLaunch(Map<String, dynamic>? payload) {
+  final type = payload?['type']?.toString().trim().toLowerCase();
+  final isInvitation = type == 'intercity_invitation';
+  if (type != 'driver_offer' && type != 'order_offer' && !isInvitation) {
+    return null;
+  }
+  final raw = payload?['orderId'];
+  if (raw is! String) return null;
+  final orderId = raw.trim();
+  if (!RegExp(r'^[A-Za-z0-9_-]{1,128}$').hasMatch(orderId)) return null;
+  return DriverOfferLaunch(orderId, isInvitation: isInvitation);
 }
 
 typedef DriverOfferPayloadReader = Future<Map<String, dynamic>?> Function();
@@ -26,27 +42,22 @@ class InitialDriverOfferReader {
   final Duration sourceTimeout;
   bool _taken = false;
 
-  Future<String?> take() async {
+  Future<DriverOfferLaunch?> take() async {
     if (_taken) return null;
     _taken = true;
-    final launchOrderIds = await Future.wait([
-      _readOrderId(readLocal),
-      _readOrderId(readRemote),
+    final launches = await Future.wait([
+      _readLaunch(readLocal),
+      _readLaunch(readRemote),
     ]);
     // A local plugin that explicitly reports starting this app takes precedence.
-    return launchOrderIds[0] ?? launchOrderIds[1];
+    return launches[0] ?? launches[1];
   }
 
-  Future<String?> _readOrderId(DriverOfferPayloadReader read) async {
+  Future<DriverOfferLaunch?> _readLaunch(DriverOfferPayloadReader read) async {
     try {
-      final payload = await Future.sync(read).timeout(sourceTimeout);
-      final type = payload?['type']?.toString().trim().toLowerCase();
-      if (type != 'driver_offer' && type != 'order_offer') return null;
-      final raw = payload?['orderId'];
-      if (raw is! String) return null;
-      final orderId = raw.trim();
-      if (!RegExp(r'^[A-Za-z0-9_-]{1,128}$').hasMatch(orderId)) return null;
-      return orderId;
+      return parseDriverOfferLaunch(
+        await Future.sync(read).timeout(sourceTimeout),
+      );
     } catch (_) {
       return null;
     }
