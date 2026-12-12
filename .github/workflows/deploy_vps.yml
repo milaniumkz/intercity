@@ -183,6 +183,31 @@ jobs:
           RECOVERY_PROVIDER_CONFIG_JSON: ${{ secrets.RECOVERY_PROVIDER_CONFIG_JSON }}
         run: |
           bundle="output/intercity-vps-${GITHUB_SHA}.tar.gz"
+          bundle_bytes="$(stat -c %s "$bundle")"
+          [[ "$bundle_bytes" =~ ^[1-9][0-9]*$ ]]
+          # Transfer keeps both chunk files and a reassembled bundle on the VPS.
+          # This is a floor, not a substitute for taking and verifying the backup.
+          min_free_kib="$(( 2 * ((bundle_bytes + 1023) / 1024) + 2 * 1024 * 1024 ))"
+          ssh -o BatchMode=yes -o StrictHostKeyChecking=yes "$VPS_USER@$VPS_HOST" "bash -s -- '$min_free_kib'" <<'SPACE_CHECK'
+          set -euo pipefail
+          minimum="$1"
+          for path in /tmp /opt/intercity; do
+            free="$(LC_ALL=C df -Pk "$path" | awk 'NR == 2 { print $4 }')"
+            if [[ ! "$free" =~ ^[0-9]+$ ]]; then
+              printf 'Cannot verify available VPS space at %s; no files copied.\n' "$path" >&2
+              exit 1
+            fi
+            if (( free < minimum )); then
+              printf 'Not enough VPS disk space at %s: %s KiB available, at least %s KiB required to start; no files copied.\n' "$path" "$free" "$minimum" >&2
+              exit 1
+            fi
+            free_inodes="$(LC_ALL=C df -Pi "$path" | awk 'NR == 2 { print $4 }')"
+            if [[ ! "$free_inodes" =~ ^[1-9][0-9]*$ ]]; then
+              printf 'No verifiable free VPS inodes at %s; no files copied.\n' "$path" >&2
+              exit 1
+            fi
+          done
+          SPACE_CHECK
           python3 scripts/vps_transfer_bundle.py "$bundle" "$GITHUB_SHA"
           scp "scripts/vps_deploy_release.sh" "$VPS_USER@$VPS_HOST:/tmp/"
           key_file="$RUNNER_TEMP/yandex-geocoder.json"
