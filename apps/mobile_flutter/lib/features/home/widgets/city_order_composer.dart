@@ -242,21 +242,29 @@ class CityOrderComposer extends StatelessWidget {
                                     style: TextStyle(fontSize: 11)))
                           ]),
                           const SizedBox(height: 4),
-                          _paymentRow(context, [
-                            paymentMethodCash,
-                            if (currency == 'KZT') ...[
-                              paymentMethodKaspi,
-                              paymentMethodHalyk,
+                          PassengerPaymentRow(
+                            methods: [
+                              paymentMethodCash,
+                              if (currency == 'KZT') ...[
+                                paymentMethodKaspi,
+                                paymentMethodHalyk,
+                              ],
                             ],
-                          ]),
-                          if (showOnlineCards || allowBonus || allowFullBonus)
-                            Padding(
-                              padding: const EdgeInsets.only(top: 4),
-                              child: _paymentRow(context, [
-                                if (showOnlineCards) paymentMethodCard,
-                                if (allowFullBonus) paymentMethodBonus,
-                                if (allowBonus) paymentMethodCashBonus,
-                              ]),
+                            paymentMethod: paymentMethod,
+                            allowBonus: allowBonus,
+                            fullBonus: allowFullBonus,
+                            onSelected: busy ? null : onPaymentSelected,
+                          ),
+                          if (showOnlineCards)
+                            TextButton.icon(
+                              key: const ValueKey('city-payment-CARD'),
+                              onPressed: busy
+                                  ? null
+                                  : () => onPaymentSelected(paymentMethodCard),
+                              icon: Icon(cardAvailable
+                                  ? Icons.credit_card
+                                  : Icons.lock_outline),
+                              label: const Text('Карта'),
                             ),
                           if (commentExpanded)
                             Padding(
@@ -397,90 +405,6 @@ class CityOrderComposer extends StatelessWidget {
                     color: AppTheme.primaryColor, width: 1.5))));
   }
 
-  Widget _paymentRow(BuildContext context, List<String> methods) => Row(
-        children: [
-          for (final method in methods)
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 2),
-                child: _option(
-                  context,
-                  key: ValueKey('city-payment-$method'),
-                  label: switch (method) {
-                    paymentMethodCash => 'Наличные',
-                    paymentMethodKaspi => 'Kaspi',
-                    paymentMethodHalyk => 'Halyk',
-                    paymentMethodCard => 'Карта',
-                    paymentMethodCashBonus => 'Бонусы + наличные',
-                    _ => 'Бонусы',
-                  },
-                  icon: switch (method) {
-                    paymentMethodCash => Icons.payments_outlined,
-                    paymentMethodCard =>
-                      cardAvailable ? Icons.credit_card : Icons.lock_outline,
-                    _ => Icons.stars_outlined,
-                  },
-                  iconAsset: switch (method) {
-                    paymentMethodKaspi => 'assets/branding/kaspi.png',
-                    paymentMethodHalyk => 'assets/branding/halyk.png',
-                    _ => null,
-                  },
-                  selected: paymentMethod == method,
-                  onTap: busy ? null : () => onPaymentSelected(method),
-                ),
-              ),
-            ),
-        ],
-      );
-
-  Widget _option(BuildContext context,
-          {required Key key,
-          required String label,
-          required IconData icon,
-          String? iconAsset,
-          required bool selected,
-          VoidCallback? onTap}) =>
-      Material(
-          color: selected
-              ? AppTheme.primaryColor.withValues(alpha: .13)
-              : Theme.of(context).colorScheme.surfaceContainerLow,
-          borderRadius: BorderRadius.circular(12),
-          child: InkWell(
-              key: key,
-              borderRadius: BorderRadius.circular(12),
-              onTap: onTap,
-              child: Container(
-                  height: 45,
-                  decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(
-                          color: selected
-                              ? AppTheme.primaryColor
-                              : Colors.transparent)),
-                  child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        if (iconAsset != null)
-                          Image.asset(iconAsset,
-                              width: 19, height: 19, excludeFromSemantics: true)
-                        else
-                          Icon(icon,
-                              size: 17,
-                              color: selected
-                                  ? AppTheme.primaryColor
-                                  : Theme.of(context)
-                                      .colorScheme
-                                      .onSurfaceVariant),
-                        const SizedBox(height: 2),
-                        Text(label,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: selected
-                                    ? FontWeight.w800
-                                    : FontWeight.w500))
-                      ]))));
   Widget _mapButton(BuildContext context, IconData icon, String label,
           VoidCallback callback) =>
       Material(
@@ -488,4 +412,117 @@ class CityOrderComposer extends StatelessWidget {
           borderRadius: BorderRadius.circular(14),
           child: IconButton(
               tooltip: label, onPressed: callback, icon: Icon(icon, size: 20)));
+}
+
+class PassengerPaymentRow extends StatelessWidget {
+  const PassengerPaymentRow({
+    super.key,
+    required this.methods,
+    required this.paymentMethod,
+    required this.onSelected,
+    this.allowBonus,
+    this.fullBonus = false,
+  });
+
+  final List<String> methods;
+  final String paymentMethod;
+  final ValueChanged<String>? onSelected;
+  final bool? allowBonus;
+  final bool fullBonus;
+
+  @override
+  Widget build(BuildContext context) {
+    final bonusSelected = paymentMethod == paymentMethodBonus ||
+        paymentMethod == paymentMethodCashBonus ||
+        paymentMethod == 'BONUSES';
+    return Row(
+      children: [
+        for (final method in methods)
+          _tile(context, method,
+              selected: paymentMethod == method ||
+                  (bonusSelected && method == paymentMethodCash),
+              onTap: onSelected == null ? null : () => onSelected!(method)),
+        if (allowBonus != null)
+          _tile(context, paymentMethodBonus,
+              selected: bonusSelected,
+              onTap: allowBonus == true && onSelected != null
+                  ? () => onSelected!(bonusSelected
+                      ? paymentMethodCash
+                      : fullBonus
+                          ? paymentMethodBonus
+                          : paymentMethodCashBonus)
+                  : null),
+      ],
+    );
+  }
+
+  Widget _tile(BuildContext context, String method,
+      {required bool selected, required VoidCallback? onTap}) {
+    final colors = Theme.of(context).colorScheme;
+    final bonus = method == paymentMethodBonus;
+    final label = switch (method) {
+      paymentMethodCash => 'Наличные',
+      paymentMethodKaspi => 'Kaspi',
+      paymentMethodHalyk => 'Halyk',
+      paymentMethodCardTransfer => 'Перевод',
+      _ => 'Бонусы',
+    };
+    final asset = switch (method) {
+      paymentMethodKaspi => 'assets/branding/kaspi.png',
+      paymentMethodHalyk => 'assets/branding/halyk.png',
+      _ => null,
+    };
+    final icon = bonus
+        ? selected
+            ? Icons.check_box_outlined
+            : Icons.check_box_outline_blank
+        : method == paymentMethodCash
+            ? Icons.payments_outlined
+            : Icons.credit_card_outlined;
+    return Expanded(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 2),
+        child: Semantics(
+          checked: bonus ? selected : null,
+          selected: bonus ? null : selected,
+          button: true,
+          child: Material(
+            color:
+                selected ? colors.primaryContainer : colors.surfaceContainerLow,
+            borderRadius: BorderRadius.circular(12),
+            child: InkWell(
+              key: ValueKey('city-payment-$method'),
+              borderRadius: BorderRadius.circular(12),
+              onTap: onTap,
+              child: SizedBox(
+                height: 48,
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    if (asset != null)
+                      Image.asset(asset,
+                          width: 19, height: 19, excludeFromSemantics: true)
+                    else
+                      Icon(icon,
+                          size: 19,
+                          color: onTap == null
+                              ? colors.outline
+                              : colors.onSurface),
+                    Text(label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            fontSize: 11,
+                            color: onTap == null
+                                ? colors.onSurfaceVariant
+                                : colors.onSurface)),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

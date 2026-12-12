@@ -115,21 +115,25 @@ export class OrdersService {
         };
     }
 
-    async getActivePassengerOrder(passengerId: string) {
+    async getActivePassengerOrder(passengerId: string, requestType?: string) {
         const where = { passengerId, status: { notIn: ['COMPLETED', 'CANCELLED'] } };
-        const order = await this.prisma.order.findFirst({
-            where: { passengerId, status: { notIn: ['COMPLETED', 'CANCELLED'] } },
-            orderBy: { createdAt: 'desc' },
-            select: { id: true, status: true },
-        });
-        if (order) return { ...order, type: 'CITY' };
+        if (requestType !== 'INTERCITY') {
+            const order = await this.prisma.order.findFirst({
+                where,
+                orderBy: { createdAt: 'desc' },
+                select: { id: true, status: true },
+            });
+            if (order) return { ...order, type: 'CITY' };
+        }
+        const marketWhere = requestType === 'INTERCITY' ? { ...where, requestType } : where;
         const select = { id: true, status: true, requestType: true, date: true };
         const ongoing = await this.prisma.intercityRequest.findFirst({
-            where: {...where, NOT:{requestType:'INTERCITY',status:{in:['OPEN','DRIVER_ASSIGNED']}}},
-            orderBy:{createdAt:'desc'},select,
+            where: { ...marketWhere, NOT: { requestType: 'INTERCITY', status: { in: ['OPEN', 'DRIVER_ASSIGNED'] } } },
+            orderBy: { createdAt: 'desc' },
+            select,
         });
         const request = ongoing ?? await this.prisma.intercityRequest.findFirst({
-            where, orderBy: { createdAt: 'desc' }, select,
+            where: marketWhere, orderBy: { createdAt: 'desc' }, select,
         });
         return request ? { ...request, type: 'INTERCITY' } : null;
     }

@@ -39,6 +39,44 @@ class _HomeApi extends ApiClient {
 }
 
 void main() {
+  testWidgets(
+      'intercity routes open in sheets and deletion refreshes the count',
+      (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    tester.view.physicalSize = const Size(420, 840);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final api = _RouteSheetApi();
+    await tester.pumpWidget(MaterialApp(
+        home: DriverHomePage(
+      apiClient: api,
+      mapTileProvider: MemoryTileProvider(),
+      realtimeConnector: (_) async =>
+          SseConnection(stream: const Stream.empty(), close: () async {}),
+    )));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Межгород'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Опубликовать маршрут'));
+    await tester.pumpAndSettle();
+    expect(find.byType(BottomSheet), findsOneWidget);
+    expect(find.text('Свободных мест'), findsOneWidget);
+    await tester.tap(find.byTooltip('Закрыть'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Мои маршруты (1)'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Удалить маршрут'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Удалить'));
+    await tester.pumpAndSettle();
+    expect(api.deleted, isTrue);
+    expect(find.text('Активных маршрутов пока нет'), findsOneWidget);
+    await tester.tap(find.byTooltip('Закрыть'));
+    await tester.pumpAndSettle();
+    expect(find.text('Мои маршруты (0)'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('new future delivery is announced once in the open driver app',
       (tester) async {
     FlutterSecureStorage.setMockInitialValues({});
@@ -700,5 +738,38 @@ class _DeliveryFeedApi extends _HomeApi {
       ]);
     }
     return super.get(path, queryParameters: queryParameters, options: options);
+  }
+}
+
+class _RouteSheetApi extends _HomeApi {
+  bool deleted = false;
+
+  @override
+  Future<Response<dynamic>> get(String path,
+      {Map<String, dynamic>? queryParameters, Options? options}) async {
+    if (path != '/driver/intercity/routes') {
+      return super
+          .get(path, queryParameters: queryParameters, options: options);
+    }
+    return Response(requestOptions: RequestOptions(path: path), data: [
+      if (!deleted)
+        {
+          'id': 'route1',
+          'fromCity': 'Алматы',
+          'toCity': 'Астана',
+          'seatsAvailable': 2,
+          'departureAt': '2099-01-01T10:00:00Z',
+        },
+    ]);
+  }
+
+  @override
+  Future<Response<dynamic>> post(String path,
+      {dynamic data,
+      Map<String, dynamic>? queryParameters,
+      Options? options}) async {
+    expect(path, '/driver/intercity/routes/route1/delete');
+    deleted = true;
+    return Response(requestOptions: RequestOptions(path: path), data: {});
   }
 }

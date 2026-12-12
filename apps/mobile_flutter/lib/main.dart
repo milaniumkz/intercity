@@ -137,16 +137,14 @@ GoRouter createRouter({
         ),
         GoRoute(
           path: '/order',
-          builder: (context, state) => OrderPage(
-            apiClient: orderApiClient,
-            mapTileProvider: mapTileProvider,
-            key: ValueKey(state.uri.toString()),
-            resetToken: state.uri.queryParameters['reset'],
-            initialStep: int.tryParse(state.uri.queryParameters['step'] ?? ''),
-          ),
+          redirect: (_, state) =>
+              state.uri.replace(path: '/order/auction').toString(),
         ),
         GoRoute(
           path: '/order/:stage',
+          redirect: (_, state) => state.pathParameters['stage'] == 'mode'
+              ? state.uri.replace(path: '/order/auction').toString()
+              : null,
           builder: (context, state) => OrderPage(
             apiClient: orderApiClient,
             mapTileProvider: mapTileProvider,

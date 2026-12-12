@@ -662,7 +662,7 @@ class _OrderScreenState extends State<OrderScreen> {
   }
 
   void _previousOrderStep() {
-    if (_orderStep <= 0) return;
+    if (_orderStep <= (_modeIndex >= 2 ? 1 : 0)) return;
     setState(() => _orderStep -= 1);
   }
 
@@ -707,6 +707,7 @@ class _OrderScreenState extends State<OrderScreen> {
     switch (widget.routeStage) {
       case 'delivery':
         _modeIndex = 2;
+        _orderStep = 1;
       case 'delivery_city':
       case 'delivery_intercity':
       case 'delivery_rf':
@@ -832,8 +833,7 @@ class _OrderScreenState extends State<OrderScreen> {
   num? get _passengerBonusBalance =>
       (_passengerBalances?[_rideCurrency] as Map?)?['bonus'] as num?;
 
-  bool get _canPayWithBonus =>
-      _passengerBonusBalance == null || _passengerBonusBalance! > 0;
+  bool get _canPayWithBonus => (_passengerBonusBalance ?? 0) > 0;
 
   bool get _canPayFullBonus {
     final bonus = _passengerBonusBalance;
@@ -1001,13 +1001,24 @@ class _OrderScreenState extends State<OrderScreen> {
         }
         _modeIndex = switch (widget.routeStage) {
           'auction' || 'fixed' => 0,
-          'delivery' => 2,
+          'delivery' ||
+          'delivery_city' ||
+          'delivery_intercity' ||
+          'delivery_rf' =>
+            2,
+          'delivery_cargo' => 3,
+          'intercity_start' => 1,
           _ => (draft['modeIndex'] as num?)?.toInt() ?? _modeIndex,
         };
         _cityModeIndex = widget.routeStage == 'fixed' ? 0 : 1;
         _noBargain = draft['noBargain'] == true;
-        _deliveryModeIndex =
-            (draft['deliveryModeIndex'] as num?)?.toInt() ?? _deliveryModeIndex;
+        _deliveryModeIndex = switch (widget.routeStage) {
+          'delivery_city' => 0,
+          'delivery_intercity' => 1,
+          'delivery_rf' => 2,
+          _ =>
+            (draft['deliveryModeIndex'] as num?)?.toInt() ?? _deliveryModeIndex,
+        };
         _mapHomeSelectedIndex =
             (draft['mapHomeSelectedIndex'] as num?)?.toInt() ??
                 (_modeIndex == 1
@@ -3338,7 +3349,8 @@ class _OrderScreenState extends State<OrderScreen> {
           },
           showOnlineCards: _showOnlineCards,
           allowBonus: _canPayWithBonus,
-          allowFullBonus: _canPayFullBonus,
+          allowFullBonus:
+              _requestType() == requestTypeCityFixed && _canPayFullBonus,
           cardAvailable:
               _savedCardReady || (_rideCurrency == 'RUB' && _vtbTripAvailable),
           currency: _rideCurrency,
@@ -5846,14 +5858,7 @@ class _OrderScreenState extends State<OrderScreen> {
                   ),
                 ),
                 const SizedBox(height: 10),
-                _boardAuctionField(
-                  label: 'Способ оплаты',
-                  value: paymentMethodLabel(_paymentMethod),
-                  icon: _paymentMethodIcon(_paymentMethod),
-                  onTap: () => setState(
-                    () => _paymentMethod = _nextPaymentMethod(_paymentMethod),
-                  ),
-                ),
+                _paymentMethodCard(),
                 const SizedBox(height: 18),
                 ICGradientButton(
                   label: 'Далее',
@@ -7550,7 +7555,7 @@ class _OrderScreenState extends State<OrderScreen> {
           : null,
     );
 
-    if (_orderStep <= 0) {
+    if (_orderStep <= (_modeIndex >= 2 ? 1 : 0)) {
       return SizedBox(height: 50, width: double.infinity, child: nextButton);
     }
 
@@ -7662,6 +7667,7 @@ class _OrderScreenState extends State<OrderScreen> {
 
   List<Widget> _routeStepContent() {
     return [
+      if (_modeIndex >= 2) _deliveryTypeCard(),
       if (_mode() == 'CARGO') ...[
         ListTile(
             key: const ValueKey('cargo-origin-city'),
@@ -9894,6 +9900,7 @@ class _OrderScreenState extends State<OrderScreen> {
                             _modeIndex = 3;
                             _orderStep = 1;
                           } else {
+                            _modeIndex = 2;
                             _deliveryModeIndex = types.indexOf(entry);
                             _orderStep = 1;
                           }
@@ -10032,87 +10039,38 @@ class _OrderScreenState extends State<OrderScreen> {
   }
 
   Widget _paymentMethodCard() {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    final enabled = _paymentMethodEnabled(_paymentMethod);
+    final supportsBonus = paymentMethodsForRequestType(_requestType())
+        .contains(paymentMethodCashBonus);
     return _surfaceCard(
       padding: const EdgeInsets.all(10),
-      child: InkWell(
-        onTap: _showPaymentMethodSheet,
-        borderRadius: BorderRadius.circular(16),
-        child: Container(
-          padding: const EdgeInsets.all(10),
-          decoration: BoxDecoration(
-            color: isDark
-                ? Colors.white.withValues(alpha: 0.04)
-                : const Color(0xFFF8F6FF),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color: AppTheme.primaryColor.withValues(alpha: 0.14),
-            ),
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: 38,
-                height: 38,
-                decoration: const BoxDecoration(
-                  shape: BoxShape.circle,
-                  gradient: LinearGradient(
-                    colors: [AppTheme.secondaryColor, AppTheme.primaryColor],
-                  ),
-                ),
-                child: Icon(
-                  _paymentMethodIcon(_paymentMethod),
-                  color: Colors.white,
-                  size: 20,
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Оплата',
-                      style: TextStyle(
-                        color: theme.colorScheme.onSurfaceVariant,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      paymentMethodLabel(_paymentMethod),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: enabled
-                            ? theme.colorScheme.onSurface
-                            : theme.colorScheme.error,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w900,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Text(
-                'Изменить',
-                style: TextStyle(
-                  color: theme.colorScheme.primary,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w900,
-                ),
-              ),
-              const SizedBox(width: 4),
-              Icon(
-                Icons.keyboard_arrow_up_rounded,
-                color: theme.colorScheme.primary,
-              ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('Оплата'),
+          const SizedBox(height: 6),
+          PassengerPaymentRow(
+            methods: [
+              paymentMethodCash,
+              if (_rideCurrency == 'KZT') ...[
+                paymentMethodKaspi,
+                paymentMethodHalyk,
+              ] else
+                paymentMethodCardTransfer,
             ],
+            paymentMethod: _paymentMethod,
+            allowBonus: supportsBonus ? _canPayWithBonus : null,
+            fullBonus:
+                _requestType() == requestTypeCityFixed && _canPayFullBonus,
+            onSelected: _loading ? null : _selectPaymentAndContinue,
           ),
-        ),
+          if (_showOnlineCards)
+            TextButton(
+              onPressed: _loading ? null : _showPaymentMethodSheet,
+              child: Text(_paymentMethod == paymentMethodCard
+                  ? 'Карта выбрана'
+                  : 'Оплата картой'),
+            ),
+        ],
       ),
     );
   }

@@ -257,7 +257,7 @@ class _OrderSearchingPageState extends State<OrderSearchingPage> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Заказ отменён. Можно создать новый.')),
       );
-      context.go('/order?reset=${DateTime.now().millisecondsSinceEpoch}');
+      context.go(freshPassengerBookingRoute(_bookingRequestType(_order)));
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(
@@ -322,6 +322,14 @@ class _OrderSearchingPageState extends State<OrderSearchingPage> {
     });
   }
 
+  String _bookingRequestType(Map<String, dynamic>? order) =>
+      order?['requestType']?.toString() ??
+      switch (order?['mode']) {
+        'CARGO' => requestTypeCargo,
+        'DELIVERY' => requestTypeDeliveryCity,
+        _ => requestTypeCityAuction,
+      };
+
   Future<void> _loadOrder({bool urgent = false}) async {
     if (!mounted) return;
     if (_refreshing) {
@@ -342,7 +350,7 @@ class _OrderSearchingPageState extends State<OrderSearchingPage> {
       if (status == 'CANCELLED') {
         if (!mounted) return;
         _stopPollingFallback();
-        context.go('/order?reset=${Uri.encodeComponent(widget.orderId)}');
+        context.go(freshPassengerBookingRoute(_bookingRequestType(order)));
         return;
       }
       // A late response must not overwrite cancellation being processed locally.
@@ -453,13 +461,7 @@ class _OrderSearchingPageState extends State<OrderSearchingPage> {
   void _goToOrderComposer() {
     if (!mounted || _completionRedirecting) return;
     _completionRedirecting = true;
-    final requestType = _order?['requestType']?.toString() ??
-        switch (_order?['mode']) {
-          'CARGO' => requestTypeCargo,
-          'DELIVERY' => requestTypeDeliveryCity,
-          _ => requestTypeCityAuction,
-        };
-    context.go(freshPassengerBookingRoute(requestType));
+    context.go(freshPassengerBookingRoute(_bookingRequestType(_order)));
   }
 
   (LatLng?, LatLng?, LatLng?) _extractPoints(Map<String, dynamic> order) {

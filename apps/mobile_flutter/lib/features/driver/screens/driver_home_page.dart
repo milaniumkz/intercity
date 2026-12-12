@@ -1,3 +1,4 @@
+import 'driver_trip_create_page.dart';
 import '../../../core/utils/location_permission_events.dart';
 import '../../../core/widgets/passenger_map_tiles.dart';
 import '../../../core/utils/freight_details.dart';
@@ -113,6 +114,8 @@ class _DriverHomePageState extends State<DriverHomePage>
   bool _nearbyRefreshQueued = false;
   bool _auctionBoardOpen = false;
   int _feedTab = 0;
+  int? _publishedRouteCount;
+  int _routeCountGeneration = 0;
   int _deliveryFeedTab = 0;
   List<Map<String, dynamic>> _cityFeedOrders = const [];
   int _cityFeedRequestId = 0;
@@ -285,6 +288,7 @@ class _DriverHomePageState extends State<DriverHomePage>
     await _loadDriverProfileState();
     unawaited(_loadDriverWallet());
     unawaited(_loadIntercityMainState());
+    if (_feedTab == 1) unawaited(_refreshPublishedRouteCount());
     await _restoreActiveOrderIfAny();
     try {
       await _fillLocationFromDevice();
@@ -4723,6 +4727,37 @@ class _DriverHomePageState extends State<DriverHomePage>
           ),
       ]);
 
+  Future<void> _refreshPublishedRouteCount() async {
+    final generation = ++_routeCountGeneration;
+    try {
+      final response = await _api.get('/driver/intercity/routes');
+      if (mounted &&
+          generation == _routeCountGeneration &&
+          response.data is List) {
+        setState(() => _publishedRouteCount = (response.data as List).length);
+      }
+    } catch (_) {
+      // The routes sheet can retry independently of the order feed.
+    }
+  }
+
+  Future<void> _openDriverRoutesSheet(DriverRouteSheet sheet) async {
+    final published = await showModalBottomSheet<bool>(
+      context: context,
+      useSafeArea: true,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (_) => DriverTripCreatePage(apiClient: _api, routeSheet: sheet),
+    );
+    if (!mounted) return;
+    if (published == true) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Маршрут опубликован')));
+    }
+    unawaited(_refreshPublishedRouteCount());
+    unawaited(_loadIntercityMainState());
+  }
+
   Widget _boardDriverHomeScreen() {
     final orders = _feedOrders();
     final passengers = _activeIntercityRequests
@@ -4756,13 +4791,29 @@ class _DriverHomePageState extends State<DriverHomePage>
                         icon: const Icon(Icons.dashboard_outlined),
                       )),
             ]),
-            _feedTabs(['Город', 'Межгород', 'Доставка'], _feedTab,
-                (index) => setState(() => _feedTab = index)),
+            _feedTabs(['Город', 'Межгород', 'Доставка'], _feedTab, (index) {
+              setState(() => _feedTab = index);
+              if (index == 1) unawaited(_refreshPublishedRouteCount());
+            }),
             if (_feedTab == 1)
-              TextButton.icon(
-                onPressed: () => context.push('/driver/trip-create?publish=1'),
-                icon: const Icon(Icons.add),
-                label: const Text('Опубликовать маршрут'),
+              Wrap(
+                spacing: 6,
+                children: [
+                  TextButton.icon(
+                    onPressed: () =>
+                        _openDriverRoutesSheet(DriverRouteSheet.publish),
+                    icon: const Icon(Icons.add),
+                    label: const Text('Опубликовать маршрут'),
+                  ),
+                  TextButton.icon(
+                    onPressed: () =>
+                        _openDriverRoutesSheet(DriverRouteSheet.routes),
+                    icon: const Icon(Icons.route_outlined),
+                    label: Text(_publishedRouteCount == null
+                        ? 'Мои маршруты'
+                        : 'Мои маршруты ($_publishedRouteCount)'),
+                  ),
+                ],
               ),
             if (_feedTab == 2)
               _feedTabs(['По городу', 'Межгород', 'Грузовые'], _deliveryFeedTab,

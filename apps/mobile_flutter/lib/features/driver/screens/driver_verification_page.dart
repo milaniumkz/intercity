@@ -342,6 +342,13 @@ class _DriverVerificationPageState extends State<DriverVerificationPage>
     }
   }
 
+  void _showProfileValidation(String message) {
+    setState(() => _message = message);
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
   Future<void> _saveDriverProfileAndContinue() async {
     final carModel = _savedCar.isNotEmpty
         ? _savedCar
@@ -349,15 +356,15 @@ class _DriverVerificationPageState extends State<DriverVerificationPage>
     final carNumber =
         _savedPlate.isNotEmpty ? _savedPlate : _carNumberCtrl.text.trim();
     if (!_taxIntegrationPaused && _taxCountry == 'KZ' && !_taxSaved) {
-      setState(() => _message = 'Сначала сохраните налоговый статус.');
+      _showProfileValidation('Сначала сохраните налоговый статус.');
       return;
     }
     if (_needsDriverFio && !hasFullDriverFio(_driverFioCtrl.text)) {
-      setState(() => _message = driverFioRequired);
+      _showProfileValidation(driverFioRequired);
       return;
     }
     if (carModel.isEmpty || carNumber.isEmpty) {
-      setState(() => _message = 'Укажите автомобиль и гос. номер.');
+      _showProfileValidation('Укажите автомобиль и гос. номер.');
       return;
     }
     setState(() => _loading = true);
@@ -378,7 +385,7 @@ class _DriverVerificationPageState extends State<DriverVerificationPage>
       _goVerificationBoard('driver_docs');
     } catch (e) {
       if (!mounted) return;
-      setState(() => _message = errorMessageRu(e));
+      _showProfileValidation(errorMessageRu(e));
     } finally {
       if (mounted) setState(() => _loading = false);
     }

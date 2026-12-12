@@ -19,8 +19,13 @@ import '../../../core/widgets/ic_premium.dart';
 import '../widgets/driver_bottom_nav.dart';
 import '../widgets/intercity_request_card.dart';
 
+enum DriverRouteSheet { publish, routes }
+
 class DriverTripCreatePage extends StatefulWidget {
-  const DriverTripCreatePage({super.key, this.routeStage, this.apiClient});
+  const DriverTripCreatePage(
+      {super.key, this.routeStage, this.apiClient, this.routeSheet});
+
+  final DriverRouteSheet? routeSheet;
 
   final String? routeStage;
   final ApiClient? apiClient;
@@ -72,6 +77,7 @@ class _DriverTripCreatePageState extends State<DriverTripCreatePage> {
   @override
   void initState() {
     super.initState();
+    if (widget.routeSheet != null) return;
     _refreshTimer = Timer.periodic(const Duration(seconds: 10), (_) {
       if (mounted && !_loading && ModalRoute.of(context)?.isCurrent == true) {
         _loadDriverIntercityData(silent: true);
@@ -84,6 +90,12 @@ class _DriverTripCreatePageState extends State<DriverTripCreatePage> {
     super.didChangeDependencies();
     if (_initialized) return;
     _initialized = true;
+    if (widget.routeSheet != null) {
+      if (widget.routeSheet == DriverRouteSheet.routes) {
+        unawaited(_loadSheetRoutes());
+      }
+      return;
+    }
     if (_routeStage('insufficient') ||
         _routeStage('commission') ||
         _routeStage('detail')) {
@@ -619,6 +631,10 @@ class _DriverTripCreatePageState extends State<DriverTripCreatePage> {
         _routeToCityName = '';
         _routeDepartureAt = null;
       });
+      if (widget.routeSheet == DriverRouteSheet.publish) {
+        Navigator.of(context).pop(true);
+        return;
+      }
       await _loadDriverIntercityData(silent: true);
     } catch (e) {
       if (!mounted) return;
@@ -628,16 +644,63 @@ class _DriverTripCreatePageState extends State<DriverTripCreatePage> {
     }
   }
 
-  Future<void> _deleteIntercityRoute(String id) async {
-    if (id.isEmpty) return;
+  Future<void> _loadSheetRoutes() async {
+    setState(() {
+      _refreshing = true;
+      _loadWarning = null;
+    });
     try {
-      await _api.post('/driver/intercity/routes/$id/delete');
+      final response = await _api.get('/driver/intercity/routes');
+      final routes = (response.data as List)
+          .whereType<Map>()
+          .map(Map<String, dynamic>.from)
+          .toList();
+      if (mounted) setState(() => _intercityRoutes = routes);
+    } catch (error) {
+      if (mounted) setState(() => _loadWarning = errorMessageRu(error));
+    } finally {
+      if (mounted) setState(() => _refreshing = false);
+    }
+  }
+
+  Future<void> _deleteIntercityRoute(String id) async {
+    if (id.isEmpty || _routeSaving) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Удалить маршрут?'),
+        content: const Text('Маршрут перестанет отображаться в ленте.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(dialog, false),
+              child: const Text('Оставить')),
+          FilledButton(
+              onPressed: () => Navigator.pop(dialog, true),
+              child: const Text('Удалить')),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted || _routeSaving) return;
+    setState(() => _routeSaving = true);
+    try {
+      await _api
+          .post('/driver/intercity/routes/${Uri.encodeComponent(id)}/delete');
       if (!mounted) return;
-      setState(() => _message = 'Межгород-маршрут отключен');
-      await _loadDriverIntercityData(silent: true);
+      setState(() {
+        _intercityRoutes =
+            _intercityRoutes.where((route) => '${route['id']}' != id).toList();
+        _message = 'Маршрут удалён';
+      });
+      if (widget.routeSheet == DriverRouteSheet.routes) {
+        await _loadSheetRoutes();
+      } else {
+        await _loadDriverIntercityData(silent: true);
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() => _message = errorMessageRu(e));
+    } finally {
+      if (mounted) setState(() => _routeSaving = false);
     }
   }
 
@@ -1790,7 +1853,7 @@ class _DriverTripCreatePageState extends State<DriverTripCreatePage> {
             loading: _routeSaving,
             onPressed: _routeSaving ? null : _addIntercityRoute,
           ),
-          if (_intercityRoutes.isNotEmpty) ...[
+          if (widget.routeSheet == null && _intercityRoutes.isNotEmpty) ...[
             const SizedBox(height: 14),
             Text(
               'Активные маршруты',
@@ -1904,7 +1967,7 @@ class _DriverTripCreatePageState extends State<DriverTripCreatePage> {
                 onPressed: _routeSaving
                     ? null
                     : () => _deleteIntercityRoute('${route['id']}'),
-                tooltip: 'Отключить маршрут',
+                tooltip: 'Удалить маршрут',
                 icon: const Icon(Icons.close_rounded))
           ]),
           Text(formatRouteDeparture(
@@ -2673,8 +2736,52 @@ class _DriverTripCreatePageState extends State<DriverTripCreatePage> {
     );
   }
 
+  Widget _routeModal(DriverRouteSheet sheet) {
+    final publish = sheet == DriverRouteSheet.publish;
+    return FractionallySizedBox(
+      heightFactor: 0.88,
+      child: SafeArea(
+        top: false,
+        child: ListView(
+          padding: EdgeInsets.fromLTRB(
+              16, 0, 16, 16 + MediaQuery.viewInsetsOf(context).bottom),
+          children: [
+            Row(children: [
+              Expanded(
+                  child: Text(publish ? 'Опубликовать маршрут' : 'Мои маршруты',
+                      style: Theme.of(context).textTheme.titleLarge)),
+              IconButton(
+                tooltip: 'Закрыть',
+                onPressed:
+                    _routeSaving ? null : () => Navigator.of(context).pop(),
+                icon: const Icon(Icons.close),
+              ),
+            ]),
+            if (publish) _intercityRouteApplicationCard(),
+            if (!publish) ...[
+              if (_refreshing) const LinearProgressIndicator(),
+              if (_loadWarning case final warning?) ...[
+                Text(warning),
+                TextButton(
+                    onPressed: _refreshing ? null : _loadSheetRoutes,
+                    child: const Text('Повторить')),
+              ],
+              if (_intercityRoutes.isEmpty &&
+                  !_refreshing &&
+                  _loadWarning == null)
+                const Text('Активных маршрутов пока нет'),
+              ..._intercityRoutes.map(_registeredRouteTile),
+            ],
+            if (_message.isNotEmpty) ICPremiumInfoBanner(text: _message),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (widget.routeSheet case final sheet?) return _routeModal(sheet);
     final boardStage = _boardStageOverride;
     final boardOrder = _boardSelectedOrder ??
         (_openRequests.isNotEmpty

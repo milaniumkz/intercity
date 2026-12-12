@@ -40,3 +40,18 @@ for (const kind of ['CITY','INTERCITY','NONE']) {
   if(kind==='NONE')assert.equal(result,null);else {assert.equal(result.type,kind);assert.equal(result.id,'existing');}
  });
 }
+
+test('intercity tab restores an open ride even when another mode is active', async () => {
+    const service = new OrdersService({
+        order: { findFirst: async () => assert.fail('Intercity should not query city orders') },
+        intercityRequest: { findFirst: async ({ where }) => {
+            assert.equal(where.passengerId, 'account');
+            assert.equal(where.requestType, 'INTERCITY');
+            assert.deepEqual(where.status.notIn, ['COMPLETED', 'CANCELLED']);
+            return where.NOT ? null : { id: 'planned', status: 'OPEN', requestType: 'INTERCITY' };
+        } },
+    }, null, null, null, null);
+    assert.deepEqual(await service.getActivePassengerOrder('account', 'INTERCITY'), {
+        id: 'planned', status: 'OPEN', requestType: 'INTERCITY', type: 'INTERCITY',
+    });
+});
