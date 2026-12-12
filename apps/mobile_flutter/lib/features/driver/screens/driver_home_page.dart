@@ -59,11 +59,13 @@ class DriverHomePage extends StatefulWidget {
       this.routeStage,
       this.apiClient,
       this.mapTileProvider,
+      this.offerNotificationTaps,
       this.realtimeConnector = SseService.connect});
 
   final String? routeStage;
   final ApiClient? apiClient;
   final TileProvider? mapTileProvider;
+  final Stream<Map<String, dynamic>>? offerNotificationTaps;
   final Future<SseConnection?> Function(String path) realtimeConnector;
 
   @override
@@ -136,11 +138,14 @@ class _DriverHomePageState extends State<DriverHomePage>
   final Set<String> _handledIntercityAlerts = {};
   final Set<String> _pendingIntercityAlerts = {};
   String? _pendingOfferOrderId;
+  String? _pendingTappedOfferOrderId;
+  bool _tappedOfferAwaitingRefresh = false;
+  String? _openOfferOrderId;
   StreamSubscription<Map<String, dynamic>>? _notificationTapSub;
   SseConnection? _driverSse;
   StreamSubscription<Map<String, dynamic>>? _driverSseSub;
   AppLifecycleState _appLifecycleState = AppLifecycleState.resumed;
-  bool _offerDialogOpen = false;
+  bool get _offerDialogOpen => _openOfferOrderId != null;
   bool _topupRequiredDialogOpen = false;
   String? _waitingAuctionOrderId;
   String? _waitingAuctionOfferId;
@@ -202,8 +207,8 @@ class _DriverHomePageState extends State<DriverHomePage>
       unawaited(_loadIntercityMainState());
       if (_driverSse == null) unawaited(_connectDriverRealtime());
     });
-    _notificationTapSub = PushNotificationsService
-        .instance.onNotificationPayload
+    _notificationTapSub = (widget.offerNotificationTaps ??
+            PushNotificationsService.instance.onNotificationPayload)
         .listen((payload) async {
       if (!mounted) return;
       final type = (payload['type'] ?? '').toString().toLowerCase();
@@ -213,11 +218,11 @@ class _DriverHomePageState extends State<DriverHomePage>
         return;
       }
       if (type != 'driver_offer' && type != 'order_offer') return;
-      final orderId = (payload['orderId'] ?? '').toString();
-      if (orderId.isEmpty) return;
-      _pendingOfferOrderId = orderId;
+      final orderId = (payload['orderId'] ?? '').toString().trim();
+      if (orderId.isEmpty || orderId == _openOfferOrderId) return;
+      _pendingTappedOfferOrderId = orderId;
+      _tappedOfferAwaitingRefresh = true;
       await _loadNearby(silent: true, urgent: true);
-      await _showPendingOfferDialogIfNeeded();
     });
   }
 
@@ -264,7 +269,7 @@ class _DriverHomePageState extends State<DriverHomePage>
     if (mounted) setState(() => _appLifecycleState = state);
     if (state == AppLifecycleState.resumed &&
         _isOnline &&
-        _activeOrder == null) {
+        (_activeOrder == null || _pendingTappedOfferOrderId != null)) {
       _loadDriverProfileState()
           .then((_) => _loadNearby(silent: true))
           .then((_) => _showPendingOfferDialogIfNeeded());
@@ -600,6 +605,8 @@ class _DriverHomePageState extends State<DriverHomePage>
   void _clearNearbyDiscoveryState() {
     _nearbyPollTimer?.cancel();
     _pendingOfferOrderId = null;
+    _pendingTappedOfferOrderId = null;
+    _tappedOfferAwaitingRefresh = false;
     _notifiedOfferIds.clear();
     _spokenOfferIds.clear();
     _stopOfferAlarm();
@@ -688,6 +695,7 @@ class _DriverHomePageState extends State<DriverHomePage>
       return;
     }
     _loadingNearby = true;
+    final tappedOfferId = _pendingTappedOfferOrderId;
     try {
       final oldIds = _nearby
           .whereType<Map>()
@@ -718,7 +726,17 @@ class _DriverHomePageState extends State<DriverHomePage>
           _stopOfferAlarm();
         }
       }
-      await _handleIncomingOffers(oldIds, normalized);
+      if (tappedOfferId != null &&
+          tappedOfferId == _pendingTappedOfferOrderId) {
+        _tappedOfferAwaitingRefresh = false;
+      }
+      if (_pendingTappedOfferOrderId != null) {
+        unawaited(_showPendingOfferDialogIfNeeded());
+      }
+      // A stale or unrelated tap must not swallow a newly arriving offer.
+      if (_pendingTappedOfferOrderId == null) {
+        await _handleIncomingOffers(oldIds, normalized);
+      }
       _startOfferCountdownTicker();
       unawaited(_loadIntercityMainState());
     } catch (e) {
@@ -922,7 +940,9 @@ class _DriverHomePageState extends State<DriverHomePage>
         )
         .catchError((Object _) {}));
     if (_appLifecycleState == AppLifecycleState.resumed) {
-      if (_offerDialogOpen || _auctionBoardOpen) {
+      if (_offerDialogOpen ||
+          _auctionBoardOpen ||
+          _pendingTappedOfferOrderId != null) {
         _pendingOfferOrderId = firstId;
       } else {
         unawaited(_showAutomaticOfferDialog(first));
@@ -934,10 +954,17 @@ class _DriverHomePageState extends State<DriverHomePage>
   }
 
   Future<void> _showPendingOfferDialogIfNeeded() async {
-    if (!mounted || _offerDialogOpen || _auctionBoardOpen || !_isOnline) {
+    if (!mounted ||
+        _offerDialogOpen ||
+        _auctionBoardOpen ||
+        !_isOnline ||
+        _isWaitingAuctionDecision ||
+        _appLifecycleState != AppLifecycleState.resumed) {
       return;
     }
-    final pendingId = _pendingOfferOrderId;
+    final tappedId = _pendingTappedOfferOrderId;
+    if (tappedId != null && _tappedOfferAwaitingRefresh) return;
+    final pendingId = tappedId ?? _pendingOfferOrderId;
     if (pendingId == null || pendingId.isEmpty) return;
     final order = _nearby
         .whereType<Map>()
@@ -946,10 +973,23 @@ class _DriverHomePageState extends State<DriverHomePage>
           (o) => (o['id'] ?? '').toString() == pendingId,
           orElse: () => <String, dynamic>{},
         );
-    _pendingOfferOrderId = null;
+    if (tappedId != null) _pendingTappedOfferOrderId = null;
+    if (tappedId == null || _pendingOfferOrderId == pendingId) {
+      _pendingOfferOrderId = null;
+    }
     if (order.isEmpty ||
         !_canShowIncomingOffer(order) ||
         _offerSecondsLeft(order) <= 0) {
+      return;
+    }
+    if (tappedId != null) {
+      // The driver's explicit intent takes precedence over automatic popup
+      // deduplication, but only after the eligible orders feed was refreshed.
+      if (isIntercityRideOffer(order)) {
+        _pendingIntercityAlerts.remove(pendingId);
+        unawaited(_claimIntercityAlert(pendingId));
+      }
+      await _showOfferAcceptDialog(order);
       return;
     }
     await _showAutomaticOfferDialog(order);
@@ -973,7 +1013,7 @@ class _DriverHomePageState extends State<DriverHomePage>
         !await _claimIntercityAlert(id)) {
       return;
     }
-    if (!mounted) return;
+    if (!mounted || _pendingTappedOfferOrderId != null) return;
     await _showOfferAcceptDialog(order);
   }
 
@@ -1035,7 +1075,7 @@ class _DriverHomePageState extends State<DriverHomePage>
   Future<void> _showTaxiPriceOffer(Map<String, dynamic> order) async {
     final orderId = '${order['id'] ?? ''}';
     if (orderId.isEmpty) return;
-    _offerDialogOpen = true;
+    _openOfferOrderId = orderId;
     _playNewOfferSoundOnce(driverOfferIdentity(order));
     _startOfferAlarm(orderId);
     var completed = false;
@@ -1098,7 +1138,7 @@ class _DriverHomePageState extends State<DriverHomePage>
                         }),
                   )));
     } finally {
-      _offerDialogOpen = false;
+      _openOfferOrderId = null;
       _stopOfferAlarmIfMatches(orderId);
       if (mounted) unawaited(_showPendingOfferDialogIfNeeded());
     }
@@ -1120,7 +1160,7 @@ class _DriverHomePageState extends State<DriverHomePage>
     }
     final orderId = (order['id'] ?? '').toString();
     if (orderId.isEmpty) return;
-    _offerDialogOpen = true;
+    _openOfferOrderId = orderId;
     _playNewOfferSoundOnce(driverOfferIdentity(order));
     _startOfferAlarm(orderId);
     var secondsLeft = _offerSecondsLeft(order);
@@ -1764,7 +1804,7 @@ class _DriverHomePageState extends State<DriverHomePage>
       },
     );
     auctionPriceController.dispose();
-    _offerDialogOpen = false;
+    _openOfferOrderId = null;
     _stopOfferAlarmIfMatches(orderId);
     if (mounted) unawaited(_showPendingOfferDialogIfNeeded());
   }
@@ -4612,6 +4652,7 @@ class _DriverHomePageState extends State<DriverHomePage>
       }
     } finally {
       _auctionBoardOpen = false;
+      if (mounted) unawaited(_showPendingOfferDialogIfNeeded());
     }
   }
 
