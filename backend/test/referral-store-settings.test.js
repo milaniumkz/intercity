@@ -63,6 +63,38 @@ test('referral install preserves the code in Play and offers a clipboard handoff
     assert.match(iphone.body, /INVITE42/);
     assert.match(iphone.body, /navigator\.clipboard\.writeText/);
     assert.match(iphone.body, /https:\/\/apps\.apple\.com\/app\/id6754872589/);
-    assert.doesNotMatch(iphone.body, /register\/passenger/);
+    assert.match(iphone.body, /href="\/#\/register\/passenger\?ref=INVITE42&amp;download=1"/);
+    assert.match(iphone.body, /href="\/#\/register\/driver\?ref=INVITE42&amp;download=1"/);
     await assert.rejects(controller.referralInstall('<script>', { get() {} }, response()), /Приглашение/);
+});
+
+
+test('canonical referral link preserves signup for both roles when direct installs are disabled', async () => {
+    const controller = new AppRuntimeController({ appSettings: { findMany: async () => [
+        { key: 'appStoreUrl', value: 'https://apps.apple.com/app/id6754872589' },
+        { key: 'iosDistributionMode', value: 'appstore' },
+        { key: 'googlePlayUrl', value: 'https://play.google.com/store/apps/details?id=com.milanium.intercity' },
+    ] } });
+    for (const device of ['Android WhatsApp', 'iPhone Safari', 'Desktop Chrome']) {
+        const response = {
+            set(key, value) { this[key] = value; return this; },
+            type(value) { this.contentType = value; return this; },
+            send(body) { this.body = body; return this; },
+            redirect() { assert.fail('No direct store redirect before install settings are enabled'); },
+        };
+        await controller.referralInstall('friend12', { get: () => device }, response);
+        assert.equal(response.contentType, 'html');
+        assert.equal(response['Cache-Control'], 'no-store');
+        assert.doesNotMatch(response.body, /play\.google\.com|apps\.apple\.com/);
+        for (const role of ['passenger', 'driver']) {
+            const href = response.body.match(new RegExp('href="(/#/register/' + role + '[^"]+)"'))?.[1];
+            assert.ok(href, device + ' should offer a web registration link for ' + role);
+            const target = new URL(href.replaceAll('&amp;', '&'), 'https://intercity.example/ref/friend12');
+            assert.equal(target.origin, 'https://intercity.example');
+            const route = new URL(target.hash.slice(1), target.origin);
+            assert.equal(route.pathname, '/register/' + role);
+            assert.equal(route.searchParams.get('ref'), 'FRIEND12');
+            assert.equal(route.searchParams.get('download'), '1');
+        }
+    }
 });
