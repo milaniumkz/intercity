@@ -248,7 +248,7 @@ void main() {
                       {Map<String, dynamic>? queryParameters}) async =>
                   null)),
       GoRoute(
-          path: '/order',
+          path: '/order/auction',
           builder: (_, state) => const Text('New booking form')),
     ]);
     addTearDown(router.dispose);
