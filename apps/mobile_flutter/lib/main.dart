@@ -322,6 +322,8 @@ class _IntercityAppState extends ConsumerState<IntercityApp> {
               .go(mode == 'recover' ? '/forgot-password' : '/linked-accounts');
         }
       });
+      // A warm native return can arrive while the app is idle.
+      WidgetsBinding.instance.ensureVisualUpdate();
     }));
   }
 
