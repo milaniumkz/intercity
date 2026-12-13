@@ -189,15 +189,14 @@ class _RegisterScreenState extends State<RegisterScreen> {
         final accessToken = response.data['accessToken']?.toString();
         final refreshToken = response.data['refreshToken']?.toString();
 
-        if (accessToken != null && refreshToken != null) {
+        if (accessToken != null &&
+            accessToken.isNotEmpty &&
+            refreshToken != null &&
+            refreshToken.isNotEmpty) {
           await apiClient.setTokens(accessToken, refreshToken);
-        }
+        } else {
+          // Older API responses may require a separate sign-in.
 
-        // Complete registration with a normal login so the app always enters
-        // the same authenticated flow regardless of register response shape.
-        if (!widget.downloadAfterRegistration ||
-            accessToken == null ||
-            refreshToken == null) {
           final loginResponse = await apiClient.post(
             '/auth/login',
             data: {

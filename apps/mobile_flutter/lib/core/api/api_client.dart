@@ -439,6 +439,11 @@ class ApiClient {
     Options? options,
   }) async {
     final fallback = _loginFallbackDio;
+    if (path == '/auth/register' && fallback != null) {
+      // Use one TLS-validated connection for account creation. A missing
+      // response cannot tell us whether the server already created the account.
+      return fallback.post<dynamic>(path, data: data, options: options);
+    }
     final isLogin = path == '/auth/login' && fallback != null;
     // A stalled native connection must not hold sign-in for a full minute.
     final primaryOptions = isLogin

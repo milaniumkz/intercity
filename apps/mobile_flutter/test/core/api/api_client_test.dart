@@ -59,6 +59,27 @@ void main() {
       expect(attempts, 1);
     });
 
+    test('iOS registration uses one TLS connection and never replays a failure',
+        () async {
+      var registrationCalls = 0;
+      final client = ApiClient(
+        dio: _buildMockDio(
+            (_) async => fail('Registration must not use URLSession')),
+        loginFallbackDio: _buildMockDio((options) async {
+          registrationCalls++;
+          expect(options.uri.toString(),
+              'https://api.example.com/api/auth/register');
+          throw DioException.receiveTimeout(
+              timeout: const Duration(seconds: 15), requestOptions: options);
+        }),
+        tokenStore: _MemoryTokenStore(),
+        baseUrl: 'https://api.example.com/api',
+      );
+      await expectLater(client.post('/auth/register', data: {}),
+          throwsA(isA<DioException>()));
+      expect(registrationCalls, 1);
+    });
+
     for (final scenario in ['password', 'certificate', 'cancel', 'payment']) {
       test('does not retry $scenario', () async {
         var attempts = 0;
@@ -92,7 +113,8 @@ void main() {
   });
 
   group('ApiClient refresh flow', () {
-    test('identity video multipart is rebuilt after access token refresh', () async {
+    test('identity video multipart is rebuilt after access token refresh',
+        () async {
       final store = _MemoryTokenStore()
         ..values[AppConstants.accessTokenKey] = 'stale-access'
         ..values[AppConstants.refreshTokenKey] = 'valid-refresh';
@@ -111,13 +133,19 @@ void main() {
         expect(options.headers['Authorization'], 'Bearer new-access');
         return _jsonBody({'status': 'PROCESSING'});
       });
-      final refresh = _buildMockDio((_) async =>
-        _jsonBody({'accessToken': 'new-access', 'refreshToken': 'new-refresh'}));
-      final client = ApiClient(dio: api, refreshDio: refresh, tokenStore: store,
-        baseUrl: 'https://api.example.com/api');
+      final refresh = _buildMockDio((_) async => _jsonBody(
+          {'accessToken': 'new-access', 'refreshToken': 'new-refresh'}));
+      final client = ApiClient(
+          dio: api,
+          refreshDio: refresh,
+          tokenStore: store,
+          baseUrl: 'https://api.example.com/api');
       final response = await client.post('/auth/identity/enroll/session/video',
-        data: FormData.fromMap({'challengeToken': 'camera-secret',
-          'video': MultipartFile.fromBytes(Uint8List(12000), filename: 'camera.mp4')}));
+          data: FormData.fromMap({
+            'challengeToken': 'camera-secret',
+            'video': MultipartFile.fromBytes(Uint8List(12000),
+                filename: 'camera.mp4')
+          }));
       expect(response.data['status'], 'PROCESSING');
       expect(sends, 2);
     });

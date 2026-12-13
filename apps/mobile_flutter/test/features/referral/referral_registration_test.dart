@@ -17,6 +17,7 @@ class _Api extends ApiClient {
           data: {'valid': storedValid});
   Map? registration;
   bool failLogin = false;
+  bool legacyRegisterResponse = false;
   bool storedValid = true;
   @override
   Future<Response<dynamic>> post(String path,
@@ -33,10 +34,12 @@ class _Api extends ApiClient {
     return Response(
         requestOptions: RequestOptions(path: path),
         statusCode: 200,
-        data: {
-          'accessToken': 'test-only-access',
-          'refreshToken': 'test-only-refresh'
-        });
+        data: path == '/auth/register' && legacyRegisterResponse
+            ? {}
+            : {
+                'accessToken': 'test-only-access',
+                'refreshToken': 'test-only-refresh'
+              });
   }
 }
 
@@ -156,7 +159,9 @@ void main() {
     tester.view.physicalSize = const Size(600, 1200);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    final api = _Api()..failLogin = true;
+    final api = _Api()
+      ..failLogin = true
+      ..legacyRegisterResponse = true;
     await tester.pumpWidget(MaterialApp(
         home: RegisterScreen(referralCode: 'INVITE42', apiClient: api)));
     await tester.pumpAndSettle();
