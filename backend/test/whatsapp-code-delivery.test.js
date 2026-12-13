@@ -142,3 +142,26 @@ test('recovers a failed session once and leaves pairing and intentional logout a
     await monitorWhatsapp(db);
     assert.equal(restarts, 1);
 });
+
+test('admin WhatsApp dialogs report that pairing is required without calling chat overview', async t => {
+    const { AdminController } = require('../dist/src/admin/admin.controller');
+    const previousFetch = global.fetch;
+    const previousKey = process.env.WHATSAPP_CHANNEL_KEY;
+    process.env.WHATSAPP_CHANNEL_KEY = 'isolated-fixture';
+    const requests = [];
+    global.fetch = async url => {
+        requests.push(url);
+        return Response.json([{ name: 'default', status: 'SCAN_QR_CODE' }]);
+    };
+    t.after(() => {
+        global.fetch = previousFetch;
+        if (previousKey === undefined) delete process.env.WHATSAPP_CHANNEL_KEY;
+        else process.env.WHATSAPP_CHANNEL_KEY = previousKey;
+    });
+    const controller = new AdminController({ adminHasPermission: async () => true });
+    await assert.rejects(
+        controller.whatsappDialogs({ user: { sub: 'admin', role: 'ADMIN' } }),
+        { status: 409 },
+    );
+    assert.deepEqual(requests, ['http://whatsapp:3000/api/sessions?all=true']);
+});
