@@ -1,87 +1,43 @@
 name: VPS Ops
-
 on:
   workflow_dispatch:
     inputs:
       action:
-        description: Operation
-        required: true
+        description: Inspect or start the existing PostgreSQL container
         type: choice
-        options:
-          - status
-          - enable-kz-tax-accounting
-          - enable-demo-topups
-          - seed-city-tariffs
-          - logs
-          - restart
-          - redeploy-current
-          - rollback
-          - reset-customers
-      target:
-        description: Service for logs or full deployed commit SHA for rollback and customer reset
-        required: false
-
+        options: [inspect, recover]
+        required: true
+permissions:
+  contents: read
 concurrency:
   group: intercity-production-vps
   cancel-in-progress: false
-
 jobs:
-  ops:
-    name: Run VPS operation
+  db-readiness:
+    if: github.actor == 'milaniumkz' && github.ref == 'refs/heads/ops/intercity-db-dec13'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 8
     environment: production
     steps:
       - uses: actions/checkout@v4
-      - name: Check notification credential readiness
-        if: inputs.action == 'status' && inputs.target == 'notifications'
-        env:
-          WEB_VAPID: ${{ secrets.INTERCITY_FIREBASE_WEB_VAPID_KEY }}
-          FIREBASE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
-        run: |
-          node <<'JS'
-          const crypto = require('node:crypto');
-          let vapidValid = false, accountValid = false;
-          try {
-            const key = Buffer.from((process.env.WEB_VAPID || '').trim(), 'base64url');
-            crypto.ECDH.convertKey(key, 'prime256v1');
-            vapidValid = key.length === 65 && key[0] === 4;
-          } catch (_) {}
-          try {
-            const account = JSON.parse(process.env.FIREBASE_ACCOUNT || '');
-            accountValid = account.project_id === 'inter-city-pkzpps' && !!account.client_email && !!account.private_key;
-          } catch (_) {}
-          console.log(JSON.stringify({webVapidPresent:!!process.env.WEB_VAPID,webVapidValid:vapidValid,firebaseAccountPresent:!!process.env.FIREBASE_ACCOUNT,firebaseAccountValid:accountValid}));
-          JS
-      - name: Configure SSH
-        env:
-          VPS_SSH_PRIVATE_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
-          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
-        run: |
-          mkdir -p ~/.ssh
-          chmod 700 ~/.ssh
-          printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          chmod 600 ~/.ssh/known_hosts
-          eval "$(ssh-agent -s)"
-          ssh-add - <<< "$VPS_SSH_PRIVATE_KEY"
-          echo "SSH_AUTH_SOCK=$SSH_AUTH_SOCK" >> "$GITHUB_ENV"
-          echo "SSH_AGENT_PID=$SSH_AGENT_PID" >> "$GITHUB_ENV"
-      - name: Run operation
+        with:
+          persist-credentials: false
+      - name: Check existing PostgreSQL container only
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
           ACTION: ${{ inputs.action }}
-          TARGET: ${{ inputs.target }}
         run: |
-          if [[ "$ACTION" == "reset-customers" && ! "$TARGET" =~ ^[0-9a-f]{40}$ ]]; then
-            echo 'Expected full deployed commit SHA' >&2
-            exit 1
-          fi
-          scp scripts/vps_ops.sh "$VPS_USER@$VPS_HOST:/tmp/vps_ops.sh"
-          if [[ "$ACTION" == "seed-city-tariffs" ]]; then
-            scp backend/scripts/seed-all-city-tariffs.cjs "$VPS_USER@$VPS_HOST:/tmp/seed-all-city-tariffs.cjs"
-          fi
-          if [[ "$ACTION" == "reset-customers" ]]; then
-            scp scripts/reset_production_customers.sql "$VPS_USER@$VPS_HOST:/tmp/intercity-reset-customers-$TARGET.sql"
-          fi
-          ssh "$VPS_USER@$VPS_HOST" "bash /tmp/vps_ops.sh '$ACTION' '$TARGET'"
+          set -euo pipefail
+          [[ "$(date -u +%s)" -lt "$(date -u -d '2026-12-13 03:00:00 UTC' +%s)" ]]
+          [[ "$ACTION" = inspect || "$ACTION" = recover ]]
+          [[ "$VPS_HOST" =~ ^[A-Za-z0-9.-]+$ && "$VPS_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          umask 077
+          keydir="$(mktemp -d)"
+          trap 'rm -f -- "$keydir/key" "$keydir/known_hosts"; rmdir -- "$keydir"' EXIT
+          printf '%s\n' "$VPS_KEY" > "$keydir/key"
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$keydir/known_hosts"
+          ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes -o ConnectTimeout=12 -o UserKnownHostsFile="$keydir/known_hosts" -i "$keydir/key" "$VPS_USER@$VPS_HOST" \
+            "bash -s -- '$ACTION'" < scripts/ops-dec13-db-readiness.sh
