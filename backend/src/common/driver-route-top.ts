@@ -1,3 +1,4 @@
+import { intercityRouteEndpointFilters, intercityRouteCityKey, intercityRouteEndpointsMatch } from './intercity-route-city';
 import {routeMatchesRequestSchedule} from './driver-route-schedule';
 import { BadRequestException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
@@ -20,15 +21,18 @@ export function routeTopPrice(policy: ReturnType<typeof parseRouteTopPolicy>, cu
 }
 async function activeTopDrivers(tx: any,request: any,routeIds?: string[],now=new Date()) {
     const routes=await tx.driverIntercityRoute.findMany({where:{...(routeIds?{id:{in:routeIds}}:{}),isActive:true,topUntil:{gt:now},seatsAvailable:{gte:request.seats ?? 1},
-        fromCity:{equals:request.fromCity,mode:'insensitive'},toCity:{equals:request.toCity,mode:'insensitive'},driver:{status:{in:['ACTIVE','APPROVED']},acceptIntercity:true}},
+        AND: [
+            { OR: intercityRouteEndpointFilters(request, 'from') },
+            { OR: intercityRouteEndpointFilters(request, 'to') },
+        ], driver:{status:{in:['ACTIVE','APPROVED']},acceptIntercity:true}},
         include:{driver:{include:{serviceStats:true}}}});
-    return routes.filter((r:any)=>routeMatchesRequestSchedule(r,request,now) && !driverPerformance(r.driver,now).activity.blocked);
+    return routes.filter((r:any)=>intercityRouteEndpointsMatch(r,request) && routeMatchesRequestSchedule(r,request,now) && !driverPerformance(r.driver,now).activity.blocked);
 }
 // One durable group invitation: all eligible promoted drivers receive the same
 // first-access window. A price proposal doesn't close it or claim the trip.
 export async function ensureRouteTopWindow(tx: any,request: any,now=new Date()) {
     if(request.requestType!=='INTERCITY') return null;
-    const key=`route-top-group:${request.fromCity.trim().toLowerCase()}→${request.toCity.trim().toLowerCase()}`;
+    const key=`route-top-group:${intercityRouteCityKey(request.fromCity)}→${intercityRouteCityKey(request.toCity)}`;
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;
     const existing=await tx.intercityRoutePriorityWindow.findUnique({where:{requestId:request.id}});
     if(existing) {

@@ -68,6 +68,10 @@ export class TechnicalGuard implements CanActivate {
         );
         if (!account)
             throw new UnauthorizedException('Войдите в техническую панель');
+        const route = String(req.route?.path ?? '').replace(/^\/(?:api\/)?technical(?=\/)/, '');
+        if (account.mustChangePassword && !['/me', '/me/password', '/logout'].includes(route)) {
+            throw new ForbiddenException('MUST_CHANGE_PASSWORD');
+        }
         req.tech = account;
         await this.tech.audit(
             account.id,
@@ -221,6 +225,7 @@ export class TechnicalController {
             id: req.tech.id,
             login: req.tech.login,
             permissions: req.tech.permissions,
+            mustChangePassword: req.tech.mustChangePassword,
         };
     }
     @Post('me/password') async ownPassword(@Req() req: any, @Body() b: any) {
@@ -237,11 +242,14 @@ export class TechnicalController {
         await this.tech.prisma.$transaction([
             this.tech.prisma.techAccount.update({
                 where: { id: req.tech.id },
-                data: { passwordHash: await bcrypt.hash(b.newPassword, 12) },
+                data: { passwordHash: await bcrypt.hash(b.newPassword, 12), mustChangePassword: false, temporaryPasswordExpiresAt: null },
             }),
             this.tech.prisma.techSession.updateMany({
                 where: { accountId: req.tech.id },
                 data: { revokedAt: new Date() },
+            }),
+            this.tech.prisma.panelNativePush.deleteMany({
+                where: { audience: 'TECHNICAL', actorId: req.tech.id },
             }),
         ]);
         return { ok: true };
@@ -687,6 +695,14 @@ export class TechnicalController {
             where: { id, accountId: req.tech.id },
             data: { acknowledgedAt: new Date() },
         });
+    }
+    @Post('native-push') nativePush(@Req() req: any, @Body() body: any) {
+        allow(req, 'events');
+        return this.attention.nativeSubscription('TECHNICAL', req.tech.id, body);
+    }
+    @Get('push-key') pushKey(@Req() req: any) {
+        allow(req, 'events');
+        return { publicKey: this.tech.vapid?.publicKey ?? null };
     }
     @Post('push') async push(@Req() req: any, @Body() b: any) {
         allow(req, 'events');

@@ -36,5 +36,32 @@ test('financial dashboard and attention queues use actual isolated PostgreSQL',{
   await delivery.deliver();let receipt=await tx.adminAttentionReceipt.findFirst({where:{alertId:alert.id,deviceId:'device-qa'}});assert.equal(receipt.pushAt,null);assert.match(receipt.lastError,/503/);assert.equal(receipt.attempts,1);await delivery.deliver();assert.equal(sends,1);
   await tx.adminAttentionReceipt.update({where:{id:receipt.id},data:{nextAttemptAt:new Date(Date.now()-1000)}});await delivery.deliver();assert.equal(sends,2);receipt=await tx.adminAttentionReceipt.findUnique({where:{id:receipt.id}});assert(receipt.pushAt);await delivery.deliver();assert.equal(sends,2);
  });
+ await t.test('native panel push uses role-bound subscriptions and the matching route',async()=>{
+  const admin=await tx.user.create({data:{name:'QA admin',phone:'qa:'+randomUUID(),password:'test',refCode:randomUUID(),refLink:'',role:'ADMIN'}});
+  const tech=await tx.techAccount.create({data:{login:'qa:'+randomUUID(),passwordHash:'test',permissions:['events']}});
+  const alert=await tx.adminAttention.findUnique({where:{eventKey:'payout:'+payout.id}});
+  const sends=[];
+  const limited=new Proxy(db,{get(target,key){
+   if(key==='adminAttention')return{findMany:args=>tx.adminAttention.findMany({...args,where:{...args.where,id:alert.id}})};
+   if(key==='adminWebPushSubscription'||key==='techPush')return{findMany:async()=>[]};
+   return target[key];
+  }});
+  const service=new AttentionService(limited,{},{
+   sendToToken:async(token,payload)=>{sends.push([token,payload.data.route]);return true;},
+  });
+  const adminToken='admin:'+randomUUID()+randomUUID();
+  const techToken='tech:'+randomUUID()+randomUUID();
+  const blockedToken='blocked:'+randomUUID()+randomUUID();
+  await service.nativeSubscription('ADMIN',admin.id,{token:adminToken});
+  await service.nativeSubscription('TECHNICAL',tech.id,{token:techToken});
+  await service.nativeSubscription('ADMIN',user.id,{token:blockedToken});
+  await service.nativeSubscription('ADMIN',user.id,{token:adminToken,enabled:false});
+  await service.deliver();
+  assert.deepEqual(sends.sort(),[
+   [adminToken,'/payouts'],[techToken,alert.technicalRoute.startsWith('/')?alert.technicalRoute:'/'+alert.technicalRoute],
+  ].sort());
+  await service.deliver();
+  assert.equal(sends.length,2);
+ });
  throw rollback;},{timeout:60000}),e=>e===rollback);}finally{await p.$disconnect();}
 });

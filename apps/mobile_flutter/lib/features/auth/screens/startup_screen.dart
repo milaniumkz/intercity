@@ -4,18 +4,27 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import '../../../core/api/api_client.dart';
 import '../../../core/services/push_notifications_service.dart';
+import '../../../core/services/driver_offer_launch.dart';
 import '../../../core/utils/app_mode_manager.dart';
+import '../../../core/utils/driver_entry.dart';
 import '../../../core/utils/startup_trace.dart';
 
 class StartupScreen extends StatefulWidget {
-  const StartupScreen({super.key});
+  const StartupScreen({
+    super.key,
+    this.apiClient,
+    this.initialDriverOffer,
+  });
+
+  final ApiClient? apiClient;
+  final Future<DriverOfferLaunch?> Function()? initialDriverOffer;
 
   @override
   State<StartupScreen> createState() => _StartupScreenState();
 }
 
 class _StartupScreenState extends State<StartupScreen> {
-  final _api = ApiClient();
+  late final _api = widget.apiClient ?? ApiClient();
   bool _didNavigate = false;
 
   @override
@@ -28,6 +37,8 @@ class _StartupScreenState extends State<StartupScreen> {
     await Future<void>.delayed(Duration.zero);
     if (!mounted) return;
     startupTraceMark('bootstrap.start');
+    // Consume the native launch event once even when no account is signed in.
+    final initialOffer = _readInitialDriverOffer();
     try {
       final token = await _api.getAccessToken();
       startupTraceMark(
@@ -35,24 +46,38 @@ class _StartupScreenState extends State<StartupScreen> {
         data: <String, Object?>{'hasToken': token != null && token.isNotEmpty},
       );
       if (token == null || token.isEmpty) {
-        startupTraceMark('bootstrap.route',
-            data: <String, Object?>{'route': '/login'});
+        startupTraceMark(
+          'bootstrap.route',
+          data: <String, Object?>{'route': '/login'},
+        );
         _go('/login');
         return;
       }
 
       final res = await _api.get('/me');
       startupTraceMark('bootstrap.me.ok');
-      await PushNotificationsService.instance.syncTokenIfAuthorized();
-      startupTraceMark('bootstrap.push.synced');
+      unawaited(PushNotificationsService.instance.syncTokenIfAuthorized());
       final user =
           res.data is Map ? Map<String, dynamic>.from(res.data as Map) : null;
       final role = (user?['role'] ?? '').toString();
       startupTraceMark('bootstrap.role', data: <String, Object?>{'role': role});
-      final route = await AppModeManager.resolveHomeRoute(_api,
-          role: role, userId: user?['id']?.toString());
-      startupTraceMark('bootstrap.route',
-          data: <String, Object?>{'route': route});
+      final userId = user?['id']?.toString();
+      final route = await AppModeManager.resolveHomeRoute(
+        _api,
+        role: role,
+        userId: userId,
+      );
+      if (role.toUpperCase() == 'DRIVER' && (userId ?? '').isNotEmpty) {
+        final offer = await initialOffer;
+        if (offer != null && await _canOpenDriverOffer()) {
+          _go('/driver/home', driverOffer: offer);
+          return;
+        }
+      }
+      startupTraceMark(
+        'bootstrap.route',
+        data: <String, Object?>{'route': route},
+      );
       _go(route);
     } catch (error) {
       startupTraceMark(
@@ -60,13 +85,36 @@ class _StartupScreenState extends State<StartupScreen> {
         data: <String, Object?>{'error': error.toString()},
       );
       await _api.clearTokens();
-      startupTraceMark('bootstrap.route',
-          data: <String, Object?>{'route': '/login'});
+      startupTraceMark(
+        'bootstrap.route',
+        data: <String, Object?>{'route': '/login'},
+      );
       _go('/login');
     }
   }
 
-  void _go(String route) {
+  Future<DriverOfferLaunch?> _readInitialDriverOffer() async {
+    try {
+      final read = widget.initialDriverOffer ??
+          PushNotificationsService.instance.takeInitialDriverOffer;
+      return await read().timeout(const Duration(seconds: 2));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<bool> _canOpenDriverOffer() async {
+    try {
+      return await driverEntryRedirect(
+            _api,
+          ).timeout(const Duration(seconds: 2)) ==
+          null;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  void _go(String route, {DriverOfferLaunch? driverOffer}) {
     if (!mounted || _didNavigate) return;
     _didNavigate = true;
     startupTraceMark('go.schedule', data: <String, Object?>{'route': route});
@@ -74,7 +122,7 @@ class _StartupScreenState extends State<StartupScreen> {
     void navigate() {
       if (!mounted) return;
       startupTraceMark('go.navigate', data: <String, Object?>{'route': route});
-      context.go(route);
+      context.go(route, extra: driverOffer);
     }
 
     scheduleMicrotask(navigate);

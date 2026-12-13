@@ -74,6 +74,30 @@ export class IntercityController {
     return this.intercityService.getRequest(req.user.sub, id);
   }
 
+  @Get('requests/:id/drivers')
+  @UseGuards(JwtAuthGuard)
+  invitationDrivers(@Request() req, @Param('id') id: string) {
+    return this.intercityService.invitationDrivers(req.user.sub,id);
+  }
+
+  @Post('requests/:id/invite-driver')
+  @UseGuards(JwtAuthGuard)
+  inviteDriver(@Request() req, @Param('id') id: string, @Body('driverId') driverId: string) {
+    return this.intercityService.inviteDriver(req.user.sub,id,driverId);
+  }
+
+  @Post('requests/:id/decline-invitation')
+  @UseGuards(JwtAuthGuard)
+  declineInvitation(@Request() req, @Param('id') id: string) {
+    return this.intercityService.declineInvitation(req.user.sub,id);
+  }
+
+  @Post('requests/:id/increase-price')
+  @UseGuards(JwtAuthGuard)
+  increaseRequestPrice(@Request() req, @Param('id') id: string) {
+    return this.intercityService.increaseRequestPrice(req.user.sub,id);
+  }
+
   @Post('requests/:id/accept-passenger-price')
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
@@ -88,7 +112,7 @@ export class IntercityController {
   async createOffer(
     @Request() req,
     @Param("id") id: string,
-    @Body() body: { price: number; seats?: number; comment?: string },
+    @Body() body: { price: number; seats?: number; comment?: string; departureAt?: string },
   ) {
     return this.intercityService.createOffer(req.user.sub, id, body);
   }
@@ -99,6 +123,12 @@ export class IntercityController {
   @ApiOperation({ summary: "Get offers for request" })
   async getOffers(@Request() req, @Param("id") id: string) {
     return this.intercityService.getOffers(req.user.sub, id);
+  }
+
+  @Post('offers/:offerId/withdraw')
+  @UseGuards(JwtAuthGuard)
+  async withdrawOffer(@Request() req, @Param('offerId') offerId: string) {
+    return this.intercityService.withdrawOffer(req.user.sub, offerId);
   }
 
   @Post('offers/:offerId/reject')
@@ -112,8 +142,8 @@ export class IntercityController {
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
   @ApiOperation({ summary: "Accept offer" })
-  async acceptOffer(@Request() req, @Param("offerId") offerId: string) {
-    return this.intercityService.acceptOffer(req.user.sub, offerId);
+  async acceptOffer(@Request() req, @Param("offerId") offerId: string, @Body('expectedPrice') expectedPrice?: number, @Body('expectedDepartureAt') expectedDepartureAt?: string | null) {
+    return this.intercityService.acceptOffer(req.user.sub, offerId, expectedPrice, expectedDepartureAt);
   }
 
   @Post("requests/:id/cancel")

@@ -1,0 +1,179 @@
+name: Set temporary access for both InterCity panels
+on:
+  workflow_dispatch:
+    inputs:
+      prepare_key:
+        description: Generate a one-time public key for the reset
+        type: boolean
+        default: false
+      expected_release:
+        description: Exact production release commit
+        type: string
+      key_id:
+        description: Workflow run ID that generated the one-time key
+        type: string
+      apk_run:
+        description: Verified APK build run ID
+        type: string
+      encrypted_access:
+        description: Base64url RSA-OAEP encrypted phone, bcrypt hash and download token
+        type: string
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: ${{ inputs.prepare_key && 'intercity-panel-access-key' || 'intercity-production-vps' }}
+  cancel-in-progress: false
+jobs:
+  provision:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: production
+    steps:
+      - name: Configure SSH
+        env:
+          VPS_SSH_PRIVATE_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+          eval "$(ssh-agent -s)"
+          ssh-add - <<< "$VPS_SSH_PRIVATE_KEY"
+          echo "SSH_AUTH_SOCK=$SSH_AUTH_SOCK" >> "$GITHUB_ENV"
+      - name: Generate one-time public key
+        if: inputs.prepare_key
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          ssh "$VPS_USER@$VPS_HOST" "bash -s -- '$GITHUB_RUN_ID'" <<'REMOTE'
+          set -euo pipefail
+          [[ "$1" =~ ^[0-9]+$ ]]
+          umask 077
+          keys=/opt/intercity/panel-access-keys
+          mkdir -p "$keys"
+          find "$keys" -type f -name '*.pem' -mmin +60 -delete
+          openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "$keys/$1.pem" 2>/dev/null
+          openssl pkey -in "$keys/$1.pem" -pubout
+          REMOTE
+      - name: Retrieve the two verified APKs
+        if: '!inputs.prepare_key'
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.apk_run }}
+          name: intercity-panel-apks
+          path: ${{ runner.temp }}/panel-apks
+      - name: Back up database and set temporary access
+        if: '!inputs.prepare_key'
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          RELEASE: ${{ inputs.expected_release }}
+          KEY_ID: ${{ inputs.key_id }}
+          ENCRYPTED_ACCESS: ${{ inputs.encrypted_access }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$KEY_ID" =~ ^[0-9]+$ ]]
+          [[ "$ENCRYPTED_ACCESS" =~ ^[A-Za-z0-9_-]{512}$ ]]
+          ssh "$VPS_USER@$VPS_HOST" "umask 077 && mkdir -p /tmp/intercity-panel-apks-$GITHUB_RUN_ID"
+          for name in admin technical; do
+            scp -q "$RUNNER_TEMP/panel-apks/intercity-$name.apk" \
+              "$VPS_USER@$VPS_HOST:/tmp/intercity-panel-apks-$GITHUB_RUN_ID/"
+          done
+          ssh "$VPS_USER@$VPS_HOST" "bash -s -- '$RELEASE' '$KEY_ID' '$ENCRYPTED_ACCESS' '$GITHUB_RUN_ID'" <<'REMOTE'
+          set -euo pipefail
+          test "$(cat /opt/intercity/current_commit)" = "$1"
+          key="/opt/intercity/panel-access-keys/$2.pem"
+          test -n "$(find "$key" -type f -mmin -60 -print)"
+          read -r phone hash download_token < <(
+            printf '%s' "$3" | tr '_-' '/+' | openssl base64 -d -A |
+              openssl pkeyutl -decrypt -inkey "$key" -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256
+          )
+          [[ "$phone" =~ ^\+7[0-9]{10}$ ]]
+          [[ "$hash" =~ ^[A-Za-z0-9_-]{80}$ ]]
+          [[ "$download_token" =~ ^[a-f0-9]{48}$ ]]
+          [[ "$4" =~ ^[0-9]+$ ]]
+          apk_stage="/tmp/intercity-panel-apks-$4"
+          trap 'rm -rf "$apk_stage"' EXIT
+          download_dir="/opt/intercity/current/infra/vps/web/admin/downloads/$download_token"
+          install -d -m 755 "$download_dir"
+          for name in admin technical; do
+            install -m 644 "$apk_stage/intercity-$name.apk" "$download_dir/"
+          done
+          echo 'PANEL_DOWNLOADS_READY'
+          umask 077
+          backup="/opt/intercity/backups/$(date -u +%Y%m%d-%H%M%S)-panel-access"
+          mkdir -p "$backup"
+          docker exec intercity-postgres sh -c 'exec pg_dump -Fc -U "$POSTGRES_USER" -d "$POSTGRES_DB"' > "$backup/database.dump"
+          test -s "$backup/database.dump"
+          docker exec -i intercity-postgres pg_restore --list < "$backup/database.dump" > "$backup/contents.txt"
+          test -s "$backup/contents.txt"
+          docker exec -i -e PANEL_PHONE="$phone" -e PASSWORD_HASH_B64="$hash" intercity-backend node <<'JS'
+          const { PrismaClient } = require('@prisma/client');
+          const { TechnicalService } = require('./dist/src/technical/technical.service');
+          const fs = require('node:fs/promises');
+          const path = require('node:path');
+          const { randomUUID } = require('node:crypto');
+          const db = new PrismaClient();
+          const tech = new TechnicalService(db);
+
+          async function provision() {
+            const phone = process.env.PANEL_PHONE;
+            const hash = Buffer.from(process.env.PASSWORD_HASH_B64, 'base64url').toString('utf8');
+            if (!/^\+7\d{10}$/.test(phone) || !/^\$2[aby]\$12\$[./A-Za-z0-9]{53}$/.test(hash)) throw Error('INVALID_INPUT');
+            const deadline = new Date(Date.now() + 30 * 60 * 1000);
+            const [alias, direct, superRole, roleCount] = await Promise.all([
+              db.user.findUnique({ where: { adminLoginPhone: phone } }),
+              db.user.findUnique({ where: { phone } }),
+              db.adminRole.findUnique({ where: { code: 'SUPER_ADMIN' } }),
+              db.adminRole.count(),
+            ]);
+            const admin = alias ?? (direct?.role === 'ADMIN' ? direct : null);
+            if (admin && (admin.role !== 'ADMIN' || admin.blockedAt)) throw Error('ADMIN_PHONE_CONFLICT');
+            if (!admin && roleCount && !superRole) throw Error('ADMIN_ROLE_CONFIGURATION');
+            const [owner, sameLogin] = await Promise.all([
+              db.techAccount.findUnique({ where: { login: 'owner' } }),
+              db.techAccount.findUnique({ where: { loginPhone: phone } }),
+            ]);
+            const technical = owner ?? sameLogin;
+            if (!technical || technical.disabled || !technical.permissions.includes('settings') ||
+                (sameLogin && sameLogin.id !== technical.id)) throw Error('TECH_OWNER_CONFLICT');
+            await tech.onModuleInit();
+            await tech.audit('server-operator', 'account.owner.password.reset.requested', technical.id, { reason: 'Explicit owner request' });
+            await db.$transaction(async tx => {
+              const target = admin ? await tx.user.update({ where: { id: admin.id }, data: {
+                adminLoginPhone: phone, password: hash, mustChangePassword: true,
+                temporaryPasswordExpiresAt: deadline, authVersion: { increment: 1 },
+              } }) : await tx.user.create({ data: {
+                phone: 'admin:' + randomUUID(), adminLoginPhone: phone, role: 'ADMIN',
+                name: 'Администратор InterCity', password: hash, mustChangePassword: true,
+                temporaryPasswordExpiresAt: deadline, refCode: randomUUID(), refLink: '',
+                wallet: { create: {} },
+                ...(superRole ? { adminRoles: { create: { roleId: superRole.id } } } : {}),
+              } });
+              await tx.refreshToken.deleteMany({ where: { userId: target.id } });
+              await tx.adminAuditLog.create({ data: {
+                adminId: target.id, action: 'account.temporary-password.issued',
+                targetId: target.id, targetType: 'User',
+              } });
+              await tx.techAccount.update({ where: { id: technical.id }, data: {
+                loginPhone: phone, passwordHash: hash, mustChangePassword: true, temporaryPasswordExpiresAt: deadline,
+              } });
+              await tx.techSession.updateMany({ where: { accountId: technical.id, revokedAt: null }, data: { revokedAt: new Date() } });
+            });
+            await tech.audit('server-operator', 'account.owner.password.reset.completed', technical.id, { requiresPasswordChange: true });
+            await fs.unlink(path.join(tech.storage, 'owner-access.json')).catch(error => { if (error.code !== 'ENOENT') throw error; });
+            console.log('PANEL_ACCESS_UPDATED', deadline.toISOString());
+          }
+
+          provision().catch(error => {
+            console.error('PANEL_ACCESS_BLOCKED', ['INVALID_INPUT', 'ADMIN_PHONE_CONFLICT', 'ADMIN_ROLE_CONFIGURATION', 'TECH_OWNER_CONFLICT'].includes(error.message) ? error.message : 'check operational audit');
+            process.exitCode = 1;
+          }).finally(async () => { tech.onModuleDestroy(); await db.$disconnect(); });
+          JS
+          rm -f "$key"
+          REMOTE

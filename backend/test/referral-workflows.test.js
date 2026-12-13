@@ -39,6 +39,24 @@ test('referral registration, real completed trips, review decisions and summary 
   const admin=new AdminService(db,{publish(){}},{});await admin.decideTripReview('CITY:'+held.id,'APPROVE','Verified by QA fixture',refPassenger.id);assert.equal((await auth.getReferralSummary(refPassenger.id)).earned.KZT,50);await assert.rejects(admin.decideTripReview('CITY:'+held.id,'APPROVE','Duplicate approval',refPassenger.id));assert.equal((await auth.getReferralSummary(refPassenger.id)).earned.KZT,50);
   const rejected=await trip('KZT',false);await admin.decideTripReview('CITY:'+rejected.id,'REJECT','Rejected by QA fixture',refPassenger.id);assert.equal((await auth.getReferralSummary(refPassenger.id)).earned.KZT,50);
   const cancelled=await trip('KZT',false,'SEARCHING_DRIVER');await orders.cancelOrder(cancelled.id,passenger.id);assert.equal((await auth.getReferralSummary(refPassenger.id)).earned.KZT,50);
+  const {IntercityService}=require('../dist/src/intercity/intercity.service');
+  await tx.appSettings.upsert({where:{key:'intercityAcceptedRequestFee'},create:{key:'intercityAcceptedRequestFee',value:'200'},update:{value:'200'}});
+  const market=await tx.intercityRequest.create({data:{passengerId:passenger.id,selectedDriverId:driver.id,requestType:'INTERCITY',status:'IN_PROGRESS',fromCity:'Астана',toCity:'Караганда',fromLat:51.1,fromLng:71.4,toLat:49.8,toLng:73.1,date:new Date(),currency:'KZT',price:3000}});
+  const marketService=new IntercityService(db,{});
+  await marketService.chargeDriverForAcceptedIntercityRequest(tx,market,driver.id);
+  const marketDebit=await tx.walletTransaction.findFirstOrThrow({where:{intercityRequestId:market.id,type:'DEBIT_INTERCITY_ACCEPTED_REQUEST'}});
+  await marketService.updateDriverRequestStatus(driver.id,market.id,'COMPLETED');
+  assert.equal((await auth.getReferralSummary(refPassenger.id)).earned.KZT,50);
+  assert.equal((await tx.tripVerification.findUniqueOrThrow({where:{id:'INTERCITY:'+market.id}})).status,'REVIEW');
+  await admin.decideTripReview('INTERCITY:'+market.id,'APPROVE','Verified intercity trip',refPassenger.id);
+  await assert.rejects(admin.decideTripReview('INTERCITY:'+market.id,'APPROVE','Duplicate approval',refPassenger.id));
+  for(const inviter of [refPassenger,refDriver]){
+   const reward=await tx.taxIncomeEntry.findMany({where:{ownerKey:inviter.id,sourceId:market.id,sourceKind:'REFERRAL'}});
+   const summary=await auth.getReferralSummary(inviter.id);
+   assert.equal(summary.earned.KZT,50+Math.round(marketDebit.amount*25)/100);
+   assert.equal(reward.length,1);
+   assert.equal(Number(reward[0].gross),Math.round(marketDebit.amount*25)/100);
+  }
   await tx.user.update({where:{id:passenger.id},data:{referredBy:passenger.refCode}});await creditRideReferrals(db,{id:'self-invite-test',currency:'KZT',commissionAmount:100,passengerId:passenger.id});assert.equal(Number((await tx.wallet.findUnique({where:{userId:passenger.id}})).referralMoney),0);
   checked=true;throw rollback;
  },{timeout:60000}),e=>e===rollback);assert(checked);}finally{await p.$disconnect()}

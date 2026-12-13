@@ -47,6 +47,9 @@ printf 'Verified database and uploads backups: %s\n' "$BACKUP_DIR"
 cp "$SHARED_DIR/.env" "$RELEASE_DIR/infra/vps/.env"
 chmod 600 "$RELEASE_DIR/infra/vps/.env"
 ln -s "$SHARED_DIR/uploads" "$RELEASE_DIR/uploads"
+mkdir -p "$SHARED_DIR/panel-links/admin" "$SHARED_DIR/panel-links/technical"
+chmod 755 "$SHARED_DIR/panel-links" "$SHARED_DIR/panel-links/admin" "$SHARED_DIR/panel-links/technical"
+ln -s "$SHARED_DIR/panel-links" "$RELEASE_DIR/panel-links"
 mkdir -p "$SHARED_DIR/technical-data"
 chmod 700 "$SHARED_DIR/technical-data"
 ln -s "$SHARED_DIR/technical-data" "$RELEASE_DIR/technical-data"
@@ -169,11 +172,13 @@ compose build backend identity routing
 compose run --rm --no-deps backend npx prisma migrate deploy
 compose run --rm --no-deps backend node dist/src/geo/import-city-catalog.js
 # Downloads run while the previous application is still serving traffic.
-python3 "$RELEASE_DIR/scripts/prepare_brouter_data.py" "$RELEASE_DIR/services/routing/segments-manifest.json" "$SHARED_DIR/brouter/segments4"
+ROUTING_STATUS="$(docker inspect --format '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' intercity-routing 2>/dev/null || true)"
+python3 "$RELEASE_DIR/scripts/prepare_brouter_data.py" "$RELEASE_DIR/services/routing/segments-manifest.json" "$SHARED_DIR/brouter/segments4" "$ROUTING_STATUS"
 ln -s "$SHARED_DIR/brouter/segments4" "$RELEASE_DIR/routing-data"
 switch_started=1
 compose up -d --no-build identity routing backend caddy
-compose --profile whatsapp up -d whatsapp
+# Keep the WhatsApp browser and its linked session running during app releases.
+compose --profile whatsapp up -d --no-recreate whatsapp
 
 # Verify a real private car route before accepting the new release.
 docker exec -i intercity-backend node <<'JSROUTING'

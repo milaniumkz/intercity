@@ -16,7 +16,7 @@ test('passenger and driver requests reject same-day duplicates but retain indepe
   const passenger=await tx.user.create({data:{phone:'duplicate-passenger:'+key,password:'qa',name:'QA',refCode:randomUUID(),refLink:'qa'}});
   const driver=await tx.user.create({data:{phone:'duplicate-driver:'+key,password:'qa',name:'QA',refCode:randomUUID(),refLink:'qa',role:'DRIVER',driverProfile:{create:{status:'ACTIVE',acceptIntercity:true}}},include:{driverProfile:true}});
   const geo={departureCurrency:async()=> 'KZT'},intercity=new IntercityService(db,geo),drivers=new DriverService(db,geo,{}, {},{},{}),trips=new RidesharingService(db,geo);
-  const route={fromCity:'From '+key,toCity:'To '+key};const request={...route,date:at(0),departureOffsetMinutes:300,seats:1};
+  const route={fromCity:'From '+key,toCity:'To '+key};const request={...route,price:500,date:at(0),departureOffsetMinutes:300,seats:1};
   const a=await intercity.createRequest(passenger.id,request);
   await assert.rejects(intercity.createRequest(passenger.id,{...request,date:at(2),fromCity:route.fromCity.toUpperCase()}),e=>e.getStatus()===409&&e.getResponse().code==='DUPLICATE_INTERCITY_DEPARTURE');
   const b=await intercity.createRequest(passenger.id,{...request,date:at(24)});assert.notEqual(a.id,b.id);

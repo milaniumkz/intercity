@@ -32,7 +32,7 @@ test('new-city preview provisions country rates once and respects manual tariff 
    assert.equal(await p.tariffCity.count({where:{cityId:city.id}}),1);
    assert.equal(results[0].currency,countryCode==='RU'?'RUB':'KZT');assert.equal(results[0].price,countryCode==='RU'?112:550);assert.equal(results[0].tariff.id,results[1].tariff.id);
    await p.tariffCity.update({where:{id:results[0].tariff.id},data:{isActive:false}});
-   await assert.rejects(service.previewOrder(dto),/City tariff is not configured/);
+   await assert.rejects(service.previewOrder(dto),/Для города не настроен тариф/);
    assert.equal(await p.tariffCity.count({where:{cityId:city.id}}),1);
   }
  } finally {await p.tariffCity.deleteMany({where:{cityId:{in:cities.map(c=>c.id)}}});await p.city.deleteMany({where:{id:{in:cities.map(c=>c.id)}}});await p.$disconnect();}

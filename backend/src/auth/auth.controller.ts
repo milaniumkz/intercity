@@ -30,6 +30,13 @@ export class AuthController {
         return result;
     }
 
+    @Post('admin/login')
+    async adminLogin(@Body() dto: LoginDto, @Request() req) {
+        const result = await this.authService.login(dto, true);
+        req.techUserId = result.user.id;
+        return result;
+    }
+
     @Post('refresh')
     @ApiOperation({ summary: 'Refresh access token' })
     async refresh(@Body() dto: RefreshTokenDto) {

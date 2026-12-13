@@ -8,7 +8,7 @@ const messages = [
 ];
 for (const viewer of ['passenger','driver']) {
  test(`chat uses participant identity for ${viewer} even when both accounts are drivers`, async () => {
-  const service=new OrdersService({order:{findUnique:async()=>order}, orderChatMessage:{findMany:async()=>messages}},null,null,null,null);
+  const service=new OrdersService({order:{findUnique:async()=>order}, orderChatMessage:{findMany:async({orderBy,take})=>{assert.deepEqual(orderBy,[{createdAt:'desc'},{id:'desc'}]);assert.equal(take,200);return [...messages].reverse();}}},null,null,null,null);
   const result=await service.getOrderChat('ride',{userId:viewer,role:'DRIVER'});
   assert.deepEqual(result.map(m=>m.isMine), viewer==='passenger'?[true,false]:[false,true]);
   assert.deepEqual(result.map(m=>m.participantRole),['PASSENGER','DRIVER']);

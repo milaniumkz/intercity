@@ -458,12 +458,13 @@ export class TechnicalService implements OnModuleInit, OnModuleDestroy {
             if (r && r.until > new Date() && r.failures >= 8)
                 throw new UnauthorizedException('Вход временно ограничен');
         }
-        const account = await this.prisma.techAccount.findUnique({
-            where: { login: login.toLowerCase() },
+        const account = await this.prisma.techAccount.findFirst({
+            where: { OR: [{ loginPhone: login }, { login: login.toLowerCase(), loginPhone: null }] },
         });
         const valid =
             account &&
             !account.disabled &&
+            (!account.mustChangePassword || !account.temporaryPasswordExpiresAt || account.temporaryPasswordExpiresAt > new Date()) &&
             (await bcrypt.compare(password, account.passwordHash));
         if (!valid) {
             for (const key of keys)
@@ -499,8 +500,9 @@ export class TechnicalService implements OnModuleInit, OnModuleDestroy {
             token,
             account: {
                 id: account.id,
-                login: account.login,
+                login: account.loginPhone ?? account.login,
                 permissions: account.permissions,
+                mustChangePassword: account.mustChangePassword,
             },
         };
     }
@@ -513,11 +515,13 @@ export class TechnicalService implements OnModuleInit, OnModuleDestroy {
         const a = await this.prisma.techAccount.findUnique({
             where: { id: s.accountId },
         });
-        return a && !a.disabled
+        const expired = a?.mustChangePassword && a.temporaryPasswordExpiresAt && a.temporaryPasswordExpiresAt <= new Date();
+        return a && !a.disabled && !expired
             ? {
                   id: a.id,
-                  login: a.login,
+                  login: a.loginPhone ?? a.login,
                   permissions: a.permissions,
+                  mustChangePassword: a.mustChangePassword,
                   sessionId: s.id,
               }
             : null;

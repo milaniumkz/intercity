@@ -38,7 +38,11 @@ class _OrderPageState extends State<OrderPage> {
       _error = null;
     });
     try {
-      final response = await _api.get('/orders/active');
+      final openingIntercity =
+          widget.routeStage?.startsWith('intercity_') == true;
+      final response = await _api.get('/orders/active',
+          queryParameters:
+              openingIntercity ? {'requestType': 'INTERCITY'} : null);
       if (!mounted) return;
       final data = response.data;
       if (data is Map && (data['id'] ?? '').toString().isNotEmpty) {
@@ -48,7 +52,8 @@ class _OrderPageState extends State<OrderPage> {
           return;
         }
         if (data['type'] == 'INTERCITY') {
-          if (data['requestType'] == 'INTERCITY' &&
+          if (!openingIntercity &&
+              data['requestType'] == 'INTERCITY' &&
               ['OPEN', 'DRIVER_ASSIGNED'].contains(data['status'])) {
             setState(() => _checking = false);
             return;

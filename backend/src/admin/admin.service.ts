@@ -1,3 +1,4 @@
+import { isPassengerMinPriceKzt, PASSENGER_MIN_PRICE_KZT_KEY } from '../common/passenger-min-price';
 import { PushService } from '../notifications/push.service';
 import { DRIVER_TAX_PAUSED_KEY, offlineUnverifiedTaxDrivers } from '../tax/driver-tax-mode';
 import { lockIncomeAccounting } from '../tax/tax-ledger';
@@ -698,6 +699,9 @@ export class AdminService {
     }
 
     async setSetting(key: string, value: string) {
+        if (key === PASSENGER_MIN_PRICE_KZT_KEY && !isPassengerMinPriceKzt(value)) {
+            throw new BadRequestException('Укажите целую сумму от 1 до 10 000 000 ₸');
+        }
         if (key === ROUTE_TOP_POLICY_KEY) {
             const policy = parseRouteTopPolicy(value);
             value = JSON.stringify(policy);
@@ -1888,7 +1892,7 @@ export class AdminService {
     }
 
     private resolveModel(collection: string) {
-        if (/^(Biometric|AdminWebPush)/i.test(collection)) throw new BadRequestException('Биометрические данные доступны только в закрытой очереди проверок');
+        if (/^(Biometric|AdminWebPush|PanelNativePush)/i.test(collection)) throw new BadRequestException('Биометрические данные доступны только в закрытой очереди проверок');
         const model = Prisma.dmmf.datamodel.models.find((m) => m.name === collection);
         if (!model) {
             throw new NotFoundException(`Collection not supported: ${collection}`);

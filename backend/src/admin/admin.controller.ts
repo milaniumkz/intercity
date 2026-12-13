@@ -2,7 +2,8 @@ import {randomInt,randomUUID} from 'crypto';
 import {PrismaService} from '../prisma.service';
 import {channelRequest, channelState, sendRecoveryCode} from '../attention/whatsapp.channel';
 import {AccountDeletionService} from '../auth/account-deletion.service';
-import { Controller, Get, Post, Body, Param, Patch, Delete, UseGuards, Request, ForbiddenException, Query, BadRequestException, Header } from '@nestjs/common';
+import { Controller, Get, Post, Body, Param, Patch, Delete, UseGuards, Request, ForbiddenException, Query, BadRequestException, Header, ServiceUnavailableException } from '@nestjs/common';
+import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { AdminService } from './admin.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -67,6 +68,29 @@ export class AdminController {
         return {status, image:qr?.data || null};
     }
 
+    @Post('whatsapp/pairing-code')
+    @Header('Cache-Control', 'no-store')
+    @UseGuards(ThrottlerGuard)
+    @Throttle({default: {limit: 2, ttl: 60000}})
+    async whatsappPairingCode(@Request() req, @Body('phone') phone: unknown) {
+        await this.ensurePermission(req, 'settings.manage');
+        if (typeof phone !== 'string' || !/^\+[\d ()-]{8,24}$/.test(phone.trim())) {
+            throw new BadRequestException('Укажите номер WhatsApp с кодом страны, например +7');
+        }
+        const phoneNumber = phone.replace(/\D/g, '');
+        if (!/^[1-9]\d{7,14}$/.test(phoneNumber)) {
+            throw new BadRequestException('Укажите номер WhatsApp с кодом страны');
+        }
+        if (await channelState() !== 'SCAN_QR_CODE') {
+            throw new BadRequestException('Запустите подключение WhatsApp и дождитесь QR-кода');
+        }
+        const result = await channelRequest('/api/default/auth/request-code', {phoneNumber});
+        if (typeof result?.code !== 'string' || !/^[A-Z0-9]{4}-?[A-Z0-9]{4}$/i.test(result.code)) {
+            throw new ServiceUnavailableException('WhatsApp не выдал код привязки');
+        }
+        return {code: result.code};
+    }
+
     @Post('whatsapp/test')
     async testWhatsapp(@Request() req, @Body('phone') phone?: string) {
         await this.ensurePermission(req,'settings.manage');
@@ -84,8 +108,6 @@ export class AdminController {
             const value=String(Date.now());
             await tx.appSettings.upsert({where:{key:rateKey},create:{key:rateKey,value},update:{value}});
         });
-        const recipient = await channelRequest('/api/contacts/check-exists?session=default&phone='+digits);
-        if (recipient.numberExists === false) throw new BadRequestException('Этот номер не зарегистрирован в WhatsApp. Введите номер телефона с WhatsApp.');
         await sendRecoveryCode(this.db,digits,String(randomInt(100000,1000000)),randomUUID(),true);
         return {sent:true};
     }

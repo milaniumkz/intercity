@@ -4,12 +4,13 @@ import {Injectable,OnApplicationBootstrap,OnModuleDestroy,BadRequestException,Fo
 import {PrismaService} from '../prisma.service';
 import {IdentityPushService} from '../identity/identity-push.service';
 import {promises as fs} from 'fs';import {join} from 'path';import * as webpush from 'web-push';
+import {PushService} from '../notifications/push.service';
 import {safeMessage} from '../technical/technical-utils';
 import {recordDates,recordPage} from '../admin/customer-records';
 @Injectable()
 export class AttentionService implements OnApplicationBootstrap,OnModuleDestroy {
  private timer:any;private running=false;private pending:any;
- constructor(private readonly db:PrismaService,private readonly push:IdentityPushService){}
+ constructor(private readonly db:PrismaService,private readonly push:IdentityPushService,private readonly nativePush:PushService){}
  onApplicationBootstrap(){if(process.env.NODE_ENV!=='test'){this.timer=setInterval(()=>void this.scan().catch(()=>{}),10000);this.timer.unref();this.schedule();}}
  onModuleDestroy(){clearInterval(this.timer);clearTimeout(this.pending);}
  schedule(){if(this.pending||process.env.NODE_ENV==='test')return;this.pending=setTimeout(()=>{this.pending=null;void this.scan().catch(()=>{});},250);this.pending.unref();}
@@ -22,17 +23,42 @@ export class AttentionService implements OnApplicationBootstrap,OnModuleDestroy 
    ['payout',await this.db.payoutRequest.findMany({where:{status:'PENDING',kaspiPhone:null},take:500,select:{id:true}}),'Выплата ожидает проверки','Поступила заявка на вывод средств.','finance.view','/payouts','data/PayoutRequest'],
    ['kaspi-payout',await this.db.payoutRequest.findMany({where:{status:'PENDING',kaspiPhone:{not:null}},take:500,select:{id:true}}),'Вывод через Kaspi','Поступила заявка на ручной перевод.','finance.view','/kaspi-payouts','data/PayoutRequest'],
    ['trip-review',await this.db.tripVerification.findMany({where:{status:'REVIEW'},take:500,select:{id:true}}),'Поездка требует проверки','Автоматическая проверка обнаружила отклонения. Требуется решение администратора.','orders.view','/trip-reviews','data/TripVerification'],
-   ['complaint',await this.db.complaint.findMany({where:{status:'NEW'},take:500,select:{id:true}}),'Новое обращение','Поступила жалоба или обращение пользователя.','support.view','/attention','data/Complaint'],
-   ['technical',await this.db.techIssue.findMany({where:{status:{notIn:['RESOLVED','NOT_CONFIRMED']}},take:500,select:{id:true,title:true,severity:true,lastAt:true}}),'Техническая проблема','Зафиксирована проблема, требующая проверки.','system.view','/attention','issues']
+   ['complaint',await this.db.complaint.findMany({where:{status:'NEW'},take:500,select:{id:true}}),'Новое обращение','Поступила жалоба или обращение пользователя.','support.view','/attention?category=complaint','data/Complaint'],
+   ['technical',await this.db.techIssue.findMany({where:{status:{notIn:['RESOLVED','NOT_CONFIRMED']}},take:500,select:{id:true,title:true,severity:true,lastAt:true}}),'Техническая проблема','Зафиксирована проблема, требующая проверки.','system.view','/attention?category=technical','issues']
   ];
-  for(const [category,rows,title,body,permission,adminRoute,technical]of specs){const active:string[]=[];for(const row of rows){const eventKey=category+':'+row.id+(category==='technical'?':'+row.lastAt.toISOString().slice(0,13):'');active.push(eventKey);await this.db.adminAttention.upsert({where:{eventKey},create:{eventKey,category,severity:row.severity||(category==='topup-completed'?'INFO':'WARNING'),title:row.title||title,body,permission,adminRoute:category==='driver'?'/person/'+row.userId:adminRoute,technicalRoute:category==='driver'?'users/'+row.userId:category==='technical'?'issues/'+row.id:technical.startsWith('data/')?technical+'?record='+row.id:(category==='identity-failed'?'identity?status=FAILURES':'identity?status=REVIEW'),sourceId:row.id},update:{}});}if(rows.length<500)await this.db.adminAttention.updateMany({where:{category,resolvedAt:null,eventKey:{notIn:active}},data:{resolvedAt:new Date()}});}
+  for(const [category,rows,title,body,permission,adminRoute,technical]of specs){const active:string[]=[];for(const row of rows){const eventKey=category+':'+row.id+(category==='technical'?':'+row.lastAt.toISOString().slice(0,13):'');active.push(eventKey);
+   const route = category==='driver'?'/person/'+row.userId:adminRoute;
+   const technicalRoute = category==='driver'?'users/'+row.userId:category==='technical'?'issues/'+row.id:technical.startsWith('data/')?technical+'?record='+row.id:(category==='identity-failed'?'identity?status=FAILURES':'identity?status=REVIEW');
+   await this.db.adminAttention.upsert({where:{eventKey},create:{eventKey,category,severity:row.severity||(category==='topup-completed'?'INFO':'WARNING'),title:row.title||title,body,permission,adminRoute:route,technicalRoute,sourceId:row.id},update:{adminRoute:route,technicalRoute}});}if(rows.length<500)await this.db.adminAttention.updateMany({where:{category,resolvedAt:null,eventKey:{notIn:active}},data:{resolvedAt:new Date()}});}
   await monitorWhatsapp(this.db).catch(() => {});
   await this.deliver();
  }finally{this.running=false;}}
+ async nativeSubscription(audience: 'ADMIN' | 'TECHNICAL', actorId: string, input: any) {
+  const token = input?.token;
+  if (typeof token !== 'string' || !/^[A-Za-z0-9_:-]{40,2048}$/.test(token)) {
+   throw new BadRequestException('Некорректный токен уведомлений');
+  }
+  if (input.enabled === false) {
+   await this.db.panelNativePush.deleteMany({where:{token,audience,actorId}});
+  } else {
+   await this.db.panelNativePush.upsert({
+    where:{token}, create:{token,audience,actorId}, update:{audience,actorId},
+   });
+   this.schedule();
+  }
+  return {success:true};
+ }
  async deliver(){
   const admins=await this.db.adminWebPushSubscription.findMany({where:{user:{role:'ADMIN',blockedAt:null}}}),tech=await this.db.techPush.findMany({where:{}});let keys:any=process.env.TECH_VAPID_PUBLIC_KEY&&process.env.TECH_VAPID_PRIVATE_KEY?{publicKey:process.env.TECH_VAPID_PUBLIC_KEY,privateKey:process.env.TECH_VAPID_PRIVATE_KEY}:null;try{if(!keys)keys=JSON.parse(await fs.readFile(join(process.env.TECH_STORAGE_DIR||join(process.cwd(),'technical-data'),'vapid.json'),'utf8'));}catch{}
-  for(const [audience,devices]of [['ADMIN',admins],['TECHNICAL',tech]] as const)for(const device of devices){
-   const actorId=audience==='ADMIN'?(device as any).userId:(device as any).accountId;
+  const native = await this.db.panelNativePush.findMany();
+  const devices = [
+   ...admins.map(device => ({id:device.id,actorId:device.userId,audience:'ADMIN',subscription:device.subscription,token:null})),
+   ...tech.map(device => ({id:device.id,actorId:device.accountId,audience:'TECHNICAL',subscription:device.subscription,token:null})),
+   ...native.map(device => ({id:device.id,actorId:device.actorId,audience:device.audience,subscription:null,token:device.token})),
+  ];
+  for (const device of devices) {
+   const audience = device.audience;
+   const actorId=device.actorId;
    if(audience==='TECHNICAL'){const account=await this.db.techAccount.findUnique({where:{id:actorId},select:{disabled:true,permissions:true}});if(!account||account.disabled||!account.permissions.includes('events'))continue;}
    const delivery={audience,deviceId:device.id};
    const alerts=await this.db.adminAttention.findMany({where:{resolvedAt:null,AND:[{receipts:{none:{audience,actorId,acknowledgedAt:{not:null}}}},{OR:[{receipts:{none:delivery}},{receipts:{some:{...delivery,pushAt:null,attempts:{lt:12},nextAttemptAt:{lte:new Date()}}}}]}]},orderBy:{createdAt:'asc'},take:100});
@@ -40,7 +66,13 @@ export class AttentionService implements OnApplicationBootstrap,OnModuleDestroy 
    const receipt=await this.db.adminAttentionReceipt.upsert({where:{alertId_audience_deviceId:{alertId:alert.id,audience,deviceId:device.id}},create:{alertId:alert.id,audience,actorId,deviceId:device.id},update:{}});if(receipt.pushAt||receipt.acknowledgedAt||receipt.nextAttemptAt>new Date()||receipt.attempts>=12)continue;
    // Claim before network I/O; another process must not send the same event concurrently.
    const claimed=await this.db.adminAttentionReceipt.updateMany({where:{id:receipt.id,pushAt:null,nextAttemptAt:{lte:new Date()}},data:{nextAttemptAt:new Date(Date.now()+60000),attempts:{increment:1}}});if(!claimed.count)continue;
-   try{const payload={title:alert.title,body:alert.body,url:audience==='ADMIN'?'/#'+alert.adminRoute:'/api/technical/panel/#attention',tag:'attention-'+alert.id};if(audience==='ADMIN')await this.push.sendAttention(device.subscription,payload);else{if(!keys)throw Error('Ключи технических push ещё не готовы');await webpush.sendNotification(device.subscription as any,JSON.stringify(payload),{vapidDetails:{subject:'https://api.intercity.89-207-255-27.sslip.io',...keys},TTL:3600,urgency:'high',timeout:10000});}await this.db.adminAttentionReceipt.update({where:{id:receipt.id},data:{pushAt:new Date(),lastError:null}});if(audience==='TECHNICAL'&&alert.category==='technical')await this.db.techNotification.updateMany({where:{accountId:actorId,issueId:alert.sourceId,pushAt:null},data:{pushAt:new Date()}});}catch(e:any){if([404,410].includes(e.statusCode)){if(audience==='ADMIN')await this.db.adminWebPushSubscription.deleteMany({where:{id:device.id}});else await this.db.techPush.deleteMany({where:{id:device.id}});}await this.db.adminAttentionReceipt.update({where:{id:receipt.id},data:{lastError:'Push не доставлен. Код сервиса: '+(e.statusCode||'нет ответа'),nextAttemptAt:new Date(Date.now()+Math.min(3600000,30000*2**Math.min(receipt.attempts,7)))}});}
+   try{const payload={title:alert.title,body:alert.body,url:audience==='ADMIN'?'/#'+alert.adminRoute:'/api/technical/panel/#'+alert.technicalRoute,tag:'attention-'+alert.id};if(device.token){
+     const route = audience === 'ADMIN' ? alert.adminRoute : '/' + alert.technicalRoute;
+     const delivered = await this.nativePush.sendToToken(device.token,{
+      title:payload.title,body:payload.body,data:{route,type:'panel_attention',eventId:alert.id},
+     });
+     if (!delivered) throw Error('Firebase не принял уведомление');
+    }else if(audience==='ADMIN')await this.push.sendAttention(device.subscription,payload);else{if(!keys)throw Error('Ключи технических push ещё не готовы');await webpush.sendNotification(device.subscription as any,JSON.stringify(payload),{vapidDetails:{subject:'https://api.intercity.89-207-255-27.sslip.io',...keys},TTL:3600,urgency:'high',timeout:10000});}await this.db.adminAttentionReceipt.update({where:{id:receipt.id},data:{pushAt:new Date(),lastError:null}});if(audience==='TECHNICAL'&&alert.category==='technical')await this.db.techNotification.updateMany({where:{accountId:actorId,issueId:alert.sourceId,pushAt:null},data:{pushAt:new Date()}});}catch(e:any){if([404,410].includes(e.statusCode)){if(audience==='ADMIN')await this.db.adminWebPushSubscription.deleteMany({where:{id:device.id}});else await this.db.techPush.deleteMany({where:{id:device.id}});}await this.db.adminAttentionReceipt.update({where:{id:receipt.id},data:{lastError:'Push не доставлен. Код сервиса: '+(e.statusCode||'нет ответа'),nextAttemptAt:new Date(Date.now()+Math.min(3600000,30000*2**Math.min(receipt.attempts,7)))}});}
   }}
  }
  async list(audience:string,actorId:string,q:any){const page=recordPage(q),where:any={};const dates=recordDates(q);if(dates)where.createdAt=dates;if(q.category)where.category=String(q.category);if(q.severity)where.severity=String(q.severity);if(q.state!=='ALL')where.resolvedAt=q.state==='DONE'?{not:null}:null;if(q.unread==='true')where.receipts={none:{audience,actorId,acknowledgedAt:{not:null}}};if(audience==='ADMIN'){const keys=['identity.review','drivers.view','finance.view','support.view','settings.manage','system.view','orders.view'];const allowed=[];for(const key of keys)if(await this.allowed(actorId,key))allowed.push(key);where.permission={in:allowed};}

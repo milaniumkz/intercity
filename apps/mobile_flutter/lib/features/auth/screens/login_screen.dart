@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import '../../shared/widgets/legal_documents.dart';
 import '../../../core/services/pwa_support.dart';
 import '../../../core/utils/password_policy.dart';
@@ -60,7 +62,7 @@ class _LoginScreenState extends State<LoginScreen> {
           return;
         }
       }
-      await PushNotificationsService.instance.syncTokenIfAuthorized();
+      unawaited(PushNotificationsService.instance.syncTokenIfAuthorized());
       final role = (response.data['user']?['role'] ?? '').toString();
       final route = widget.driverEnrollment && role != 'ADMIN'
           ? await driverEntryRedirect(apiClient) ?? '/driver/home'

@@ -101,7 +101,7 @@ void main() {
     ('/register', 'Кто вы?'),
     ('/register/driver', 'Регистрация водителя'),
     ('/login', 'Войдите'),
-    ('/order/mode', 'Что нужно заказать?'),
+    ('/order/mode', 'Заказ поездки'),
     ('/order/address', 'Заказ поездки'),
     ('/order/map', 'Заказ поездки'),
     ('/order/fixed', 'Заказ поездки'),
@@ -277,12 +277,6 @@ void main() {
       tester,
       startRoute: '/order/routeprice',
       tapText: 'Далее',
-      expectedText: 'Выберите класс',
-    );
-    await tapTextAndExpect(
-      tester,
-      startRoute: '/order/class',
-      tapText: 'Комфорт',
       expectedText: 'Способ оплаты',
     );
     await tapTextAndExpect(
@@ -586,23 +580,24 @@ void main() {
     await tapTextAndExpect(
       tester,
       startRoute: '/driver/home/driver_home',
-      tapText: 'Сообщения',
-      expectedText: 'Сообщения доступны',
+      tapText: 'Кошелёк',
+      expectedText: 'Кошелёк',
     );
     await tapTextAndExpect(
       tester,
       startRoute: '/driver/home/driver_home',
-      tapText: 'Заказы',
-      expectedText: 'Доступные заказы',
+      tapText: 'Профиль',
+      expectedText: 'Показатели водителя',
     );
   });
 
-  testWidgets('driver chosen trip call action is connected', (tester) async {
+  testWidgets('driver cannot call a passenger before accepting an order',
+      (tester) async {
     await tapTextAndExpect(
       tester,
       startRoute: '/driver/home/chosen',
       tapText: 'Позвонить',
-      expectedText: 'Звонок пассажиру',
+      expectedText: 'Звонок пассажиру доступен после принятия заказа.',
     );
   });
 

@@ -1,18 +1,26 @@
-import { ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { PrismaService } from '../prisma.service';
 
 const host = 'http://whatsapp:3000';
-export async function channelRequest(path: string, body?: object) {
+const logger = new Logger('WhatsAppChannel');
+export async function channelRequest(path: string, body?: object, timeoutMs = 8000) {
     const key = process.env.WHATSAPP_CHANNEL_KEY;
     if (!key) throw new ServiceUnavailableException('Канал WhatsApp ещё не настроен');
     const response = await fetch(host + path, {
         method: body ? 'POST' : 'GET',
         headers: {'X-Api-Key':key,'Content-Type':'application/json','Accept':'application/json'},
         body: body ? JSON.stringify(body) : undefined,
-        signal: AbortSignal.timeout(8000),
+        signal: AbortSignal.timeout(timeoutMs),
     });
-    if (!response.ok) throw new ServiceUnavailableException('Канал WhatsApp временно недоступен');
+    if (!response.ok) {
+        // Neither the query string nor the provider body belongs in logs.
+        const endpoint = path.split("?")[0];
+        if (endpoint === '/api/contacts/check-exists' || endpoint === '/api/sendText') {
+            logger.warn(`WhatsApp ${endpoint} returned HTTP ${response.status}`);
+        }
+        throw new ServiceUnavailableException('Канал WhatsApp временно недоступен');
+    }
     const content = await response.text();
     return content.trim() ? JSON.parse(content) : null;
 }
@@ -26,31 +34,88 @@ export async function channelState() {
 export async function monitorWhatsapp(db: PrismaService) {
     if (!process.env.WHATSAPP_CHANNEL_KEY) return;
     const state = await channelState().catch(() => 'UNREACHABLE');
-    await db.$transaction(async tx => {
+    const restart = await db.$transaction(async tx => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(17031687)`;
         const previous = await tx.appSettings.findUnique({where:{key:'whatsapp.channel.state'}});
         const wasOnline = previous?.value === 'WORKING';
+        let restartFailedSession = false;
+        if (state === 'FAILED' && (wasOnline || previous?.value === 'UNREACHABLE')) {
+            const key = 'whatsapp.channel.restart-at';
+            const lastRestart = await tx.appSettings.findUnique({where:{key}});
+            const now = Date.now();
+            if (now - (Number(lastRestart?.value) || 0) >= 30 * 60 * 1000) {
+                const value = String(now);
+                await tx.appSettings.upsert({where:{key},create:{key,value},update:{value}});
+                restartFailedSession = true;
+            }
+        }
         if (state === 'WORKING') {
             await tx.adminAttention.updateMany({where:{category:'whatsapp-channel',resolvedAt:null},data:{resolvedAt:new Date()}});
-        } else if (wasOnline || (previous?.value === 'UNREACHABLE' && state === 'SCAN_QR_CODE')) {
-            const needsQr = state === 'SCAN_QR_CODE' || state === 'STOPPED' || state === 'FAILED';
+        } else if (wasOnline || (state === 'SCAN_QR_CODE' && previous?.value !== state) ||
+            (state === 'FAILED' && previous?.value === 'UNREACHABLE')) {
+            const needsQr = state === 'SCAN_QR_CODE' || state === 'STOPPED';
             await tx.adminAttention.create({data:{eventKey:'whatsapp:'+randomUUID(),category:'whatsapp-channel',severity:'WARNING',
                 title:needsQr?'WhatsApp требует подключения':'Канал WhatsApp недоступен',
                 body:needsQr?'Откройте канал в админке и проверьте, нужен ли новый QR-код.':'Проверьте состояние серверного канала.',
-                permission:'settings.manage',adminRoute:'/whatsapp',technicalRoute:'attention',sourceId:'default'}});
+                permission:'settings.manage',adminRoute:'/whatsapp',technicalRoute:'attention?category=whatsapp-channel',sourceId:'default'}});
         }
         if (previous?.value !== state) await tx.appSettings.upsert({where:{key:'whatsapp.channel.state'},create:{key:'whatsapp.channel.state',value:state},update:{value:state}});
+        return restartFailedSession;
     });
+    if (restart) {
+        try {
+            if (await channelState() === 'FAILED') {
+                await channelRequest('/api/sessions/default/restart', {}, 25000);
+            }
+        } catch {
+            logger.warn('Could not restart the failed WhatsApp session');
+        }
+    }
 }
 
 export async function sendRecoveryCode(db: PrismaService, digits: string, code: string, attemptId: string, test = false) {
+    let stage = 'contact';
     try {
-        await channelRequest('/api/sendText',{session:'default',chatId:digits+'@c.us',text:(test?'Тестовый код InterCity: ':'Код восстановления InterCity: ')+code+'. Никому его не сообщайте.'});
-    } catch {
+        const recipient = await channelRequest('/api/contacts/check-exists?session=default&phone=' + encodeURIComponent(digits));
+        if (test && recipient?.numberExists === false) {
+            throw new BadRequestException('Этот номер не зарегистрирован в WhatsApp. Введите номер телефона с WhatsApp.');
+        }
+        if (recipient?.numberExists !== true || typeof recipient.chatId !== 'string' ||
+            !/^\d+@(c\.us|lid|s\.whatsapp\.net)$/.test(recipient.chatId)) {
+            throw new ServiceUnavailableException('WhatsApp не подтвердил адрес получателя');
+        }
+
+        let chatId = recipient.chatId;
+        if (!chatId.endsWith('@lid')) {
+            // WEBJS can return a phone-based address from check-exists even
+            // when sending requires the recipient's WhatsApp LID.
+            const number = chatId.split('@')[0];
+            const mapping = await channelRequest('/api/default/lids/pn/' + number, undefined, 4000)
+                .catch(() => null);
+            if (typeof mapping?.lid === 'string' && /^\d+@lid$/.test(mapping.lid)) {
+                chatId = mapping.lid;
+            }
+        }
+
+        stage = 'send';
+        const result = await channelRequest('/api/sendText', {
+            session: 'default',
+            chatId,
+            text: (test ? 'Тестовый код InterCity: ' : 'Код восстановления InterCity: ') +
+                code + '. Никому его не сообщайте.',
+        }, 15000);
+        if (!result?.id || result.ack === -1) {
+            throw new ServiceUnavailableException('WhatsApp не подтвердил отправку');
+        }
+    } catch (error) {
+        if (error instanceof BadRequestException) throw error;
+        logger.warn(`WhatsApp code delivery failed at ${stage} (${error instanceof Error ? error.name : 'unknown'})`);
         await db.adminAttention.upsert({where:{eventKey:'whatsapp-send:'+attemptId},update:{},create:{
             eventKey:'whatsapp-send:'+attemptId,category:'whatsapp-send',severity:'WARNING',sourceId:attemptId,
             title:'Не отправлен код восстановления',body:'WhatsApp не подтвердил отправку кода. Проверьте канал в админке.',
-            permission:'settings.manage',adminRoute:'/whatsapp',technicalRoute:'attention'}});
-        throw new ServiceUnavailableException('Не удалось отправить код. Попробуйте позже или обратитесь к администратору');
+            permission:'settings.manage',adminRoute:'/whatsapp',technicalRoute:'attention?category=whatsapp-send'}});
+        throw new ServiceUnavailableException(test
+            ? (stage === 'contact' ? 'WhatsApp не подтвердил номер получателя. Проверьте номер и состояние канала.' : 'WhatsApp не подтвердил отправку тестового кода. Повторите через 30 секунд.')
+            : 'Не удалось отправить код в WhatsApp. Попробуйте позже или обратитесь к администратору');
     }
 }

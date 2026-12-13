@@ -18,12 +18,20 @@ class _FlowApi extends ApiClient {
   final orders = <Map<String, dynamic>>[];
   final reverses = <double, Completer<Response<dynamic>>>{};
   bool delayReverse = false;
+  num bonus = 0;
   Completer<Response<dynamic>>? create;
   @override
   Future<Response<dynamic>> get(String path,
       {Map<String, dynamic>? queryParameters, Options? options}) async {
     dynamic data = <String, dynamic>{};
     if (path == '/geo/cities') data = [];
+    if (path == '/wallet') {
+      data = {
+        'balances': {
+          'KZT': {'bonus': bonus}
+        }
+      };
+    }
     if (path == '/app/runtime-settings') {
       data = {'passengerMapHomeEnabled': false};
     }
@@ -78,7 +86,7 @@ class _FlowApi extends ApiClient {
     if (path == '/orders/preview') {
       previews.add(body);
       return Response(requestOptions: RequestOptions(path: path), data: {
-        'price': body['vehicleClass'] == 'COMFORT' ? 900 : 700,
+        'price': 700,
         'currency': 'KZT',
         'distance': 2.1,
         'duration': 4
@@ -140,6 +148,31 @@ Future<GoRouter> _open(WidgetTester tester, _FlowApi api,
 
 void main() {
   testWidgets(
+      'bonus checkbox sends partial bonus payment with a cash remainder',
+      (tester) async {
+    final api = _FlowApi()..bonus = 200;
+    await _open(tester, api, auction: true);
+    final bonuses = find.byKey(const ValueKey('city-payment-BONUS'));
+    final kaspi = find.byKey(const ValueKey('city-payment-KASPI_TRANSFER'));
+    final halyk = find.byKey(const ValueKey('city-payment-HALYK_TRANSFER'));
+    expect(tester.getCenter(bonuses).dy, tester.getCenter(kaspi).dy);
+    expect(tester.getCenter(bonuses).dy, tester.getCenter(halyk).dy);
+    await tester.tap(bonuses);
+    await tester.pump();
+    expect(find.byIcon(Icons.check_box_outlined), findsOneWidget);
+    final price = find.byKey(const ValueKey('taxi-passenger-price'));
+    await tester.ensureVisible(price);
+    await tester.enterText(price, '700');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('city-order-submit')));
+    await tester.pumpAndSettle();
+    expect(api.orders.single['paymentMethod'], 'CASH_BONUS');
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 20));
+  });
+
+  testWidgets(
       'taxi uses one booking screen and sends passenger price without a fare preview',
       (tester) async {
     final api = _FlowApi();
@@ -159,13 +192,13 @@ void main() {
     expect(api.previews, isEmpty);
     expect(api.orders.single['requestType'], 'CITY_AUCTION');
     expect(api.orders.single['desiredPrice'], 725);
-    expect(api.orders.single['vehicleClass'], 'ECONOMY');
+    expect(api.orders.single, isNot(contains('vehicleClass')));
     expect(find.text('Поиск водителя'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
   testWidgets(
-      'default economy prices the selected destination on the same screen',
+      'the base fare prices the selected destination on the same screen',
       (tester) async {
     final api = _FlowApi();
     final router = await _open(tester, api, destination: false);
@@ -180,25 +213,24 @@ void main() {
     await tester.pumpAndSettle();
     await tester.pump(const Duration(seconds: 1));
     await tester.pumpAndSettle();
-    expect(api.previews.last['vehicleClass'], 'ECONOMY');
+    expect(api.previews.last, isNot(contains('vehicleClass')));
     expect(find.text('700 ₸'), findsOneWidget);
     expect(router.routeInformationProvider.value.uri.path, '/order/fixed');
     expect(find.text('Оплата'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
-  testWidgets(
-      'tariff changes reprice inline and duplicate submission is disabled',
+  testWidgets('city booking has one fare and duplicate submission is disabled',
       (tester) async {
     final api = _FlowApi();
     api.create = Completer();
     await _open(tester, api, payment: 'CARD_TRANSFER');
-    await tester.tap(find.byKey(const ValueKey('city-class-COMFORT')));
     await tester.pump(const Duration(seconds: 1));
     await tester.pumpAndSettle();
-    expect(find.text('900 ₸'), findsOneWidget);
+    expect(find.text('700 ₸'), findsOneWidget);
+    expect(find.text('Комфорт'), findsNothing);
     await tester.tap(find.byKey(const ValueKey('city-order-submit')));
     await tester.pump();
-    expect(api.orders.single['vehicleClass'], 'COMFORT');
+    expect(api.orders.single, isNot(contains('vehicleClass')));
     expect(api.orders.single['paymentMethod'], 'CASH');
     expect(
         tester

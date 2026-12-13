@@ -115,6 +115,7 @@ services:
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - ./app-links:/srv/intercity/app-links:ro
+      - ../../panel-links:/srv/intercity/panel-links:ro
       - ./web/mobile:/srv/intercity/mobile:ro
       - ./web/admin:/srv/intercity/admin:ro
       - caddy_data:/data

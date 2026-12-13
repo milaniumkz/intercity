@@ -204,7 +204,7 @@ void main() {
     expect(tester.getSize(car).width, greaterThan(150));
     final card = tester
         .getRect(find.byKey(const ValueKey('passenger-active-driver-card')));
-    final nav = tester.getRect(find.text('Главная'));
+    final nav = tester.getRect(find.byKey(const ValueKey('passenger-nav-0')));
     expect(nav.top - card.bottom, lessThan(65));
     expect(card.top, greaterThan(300));
     expect(tester.takeException(), isNull);
@@ -248,7 +248,7 @@ void main() {
                       {Map<String, dynamic>? queryParameters}) async =>
                   null)),
       GoRoute(
-          path: '/order',
+          path: '/order/auction',
           builder: (_, state) => const Text('New booking form')),
     ]);
     addTearDown(router.dispose);

@@ -14,6 +14,10 @@ import {
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class CreateOrderDto {
+    @IsOptional()
+    @IsBoolean()
+    noBargain?: boolean;
+
     @ApiPropertyOptional({ description: 'Required future pickup date/time for CARGO, including timezone' })
     @IsOptional()
     @IsISO8601()

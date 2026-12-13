@@ -58,6 +58,12 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
   final _activeSheetController = DraggableScrollableController();
   bool _hasFittedMap = false;
   Map<String, dynamic>? _request;
+  List<Map<String, dynamic>> _matchingDrivers = const [];
+  final _driversFeedKey = GlobalKey();
+  bool _matchingDriversLoading = false;
+  bool _matchingDriversLoaded = false;
+  String? _matchingDriversError;
+  final Set<String> _invitingDrivers = {};
   bool _loading = true;
   bool _actionBusy = false;
   bool _ratingDialogOpen = false;
@@ -191,12 +197,21 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
           offers.length,
         );
       });
+      if (status == 'OPEN' && request['requestType'] == 'INTERCITY') {
+        unawaited(_loadMatchingDrivers());
+      }
       _openLinkedChatIfNeeded();
       _promptRatingIfNeeded();
       unawaited(_refreshPickupEta(request));
       _fitMap();
-      if (_isFinalStatus((request['status'] ?? '').toString())) {
+      if (_isFinalStatus(status)) {
         _stopPolling();
+        if (!_actionBusy &&
+            !_canRateDriver &&
+            !_ratingDialogOpen &&
+            ModalRoute.of(context)?.isCurrent == true) {
+          context.go(freshPassengerBookingRoute(_requestTypeOf(request)));
+        }
       }
     } catch (e) {
       if (!mounted) return;
@@ -206,6 +221,150 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
       });
     }
   }
+
+  Future<void> _loadMatchingDrivers() async {
+    if (_matchingDriversLoading) return;
+    setState(() => _matchingDriversLoading = true);
+    try {
+      final response =
+          await _api.get('/intercity/requests/${widget.requestId}/drivers');
+      if (!mounted || _request?['status'] != 'OPEN') return;
+      final drivers = (response.data as List)
+          .whereType<Map>()
+          .map(Map<String, dynamic>.from)
+          .toList();
+      setState(() {
+        _matchingDrivers = drivers;
+        _matchingDriversLoaded = true;
+        _matchingDriversError = null;
+      });
+    } catch (error) {
+      if (mounted) {
+        setState(() => _matchingDriversError = errorMessageRu(error));
+      }
+    } finally {
+      if (mounted) setState(() => _matchingDriversLoading = false);
+    }
+  }
+
+  Future<void> _showDriverRoutes() async {
+    unawaited(_loadMatchingDrivers());
+    if (!_sheetController.isAttached) return;
+    await _sheetController.animateTo(0.88,
+        duration: const Duration(milliseconds: 220), curve: Curves.easeOut);
+    final feedContext = _driversFeedKey.currentContext;
+    if (feedContext != null && feedContext.mounted) {
+      await Scrollable.ensureVisible(feedContext);
+    }
+  }
+
+  Future<void> _inviteDriver(Map<String, dynamic> driver) async {
+    final id = '${driver['driverId']}';
+    if (_invitingDrivers.contains(id)) return;
+    setState(() => _invitingDrivers.add(id));
+    try {
+      await _api.post('/intercity/requests/${widget.requestId}/invite-driver',
+          data: {'driverId': id});
+      if (!mounted) return;
+      setState(() {
+        _matchingDrivers = [
+          for (final entry in _matchingDrivers)
+            entry['driverId'] == id ? {...entry, 'status': 'INVITED'} : entry,
+        ];
+      });
+      await _loadMatchingDrivers();
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(errorMessageRu(error))));
+      }
+    } finally {
+      if (mounted) setState(() => _invitingDrivers.remove(id));
+    }
+  }
+
+  Future<void> _raiseRequestPrice() async {
+    if (_actionBusy) return;
+    setState(() => _actionBusy = true);
+    try {
+      await _api.post('/intercity/requests/${widget.requestId}/increase-price');
+      await _loadRequest();
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(errorMessageRu(error))));
+      }
+    } finally {
+      if (mounted) setState(() => _actionBusy = false);
+    }
+  }
+
+  Widget _publishedDriverRoutes() => Column(
+        key: _driversFeedKey,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('Маршруты водителей на эту дату',
+              style: TextStyle(fontWeight: FontWeight.bold)),
+          if (_matchingDriversError != null)
+            TextButton.icon(
+              onPressed: _loadMatchingDrivers,
+              icon: const Icon(Icons.refresh),
+              label: const Text('Не удалось загрузить маршруты. Повторить'),
+            )
+          else if (!_matchingDriversLoaded)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 8),
+              child: Text('Загружаем маршруты водителей…'),
+            )
+          else if (_matchingDrivers.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 8),
+              child: Text('Подходящих опубликованных маршрутов пока нет'),
+            ),
+          for (final driver in _matchingDrivers)
+            ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              title: Text('${driver['name'] ?? 'Водитель'}'),
+              subtitle: Text([
+                if (driver['carModel'] case final String model
+                    when model.isNotEmpty)
+                  model,
+                formatRouteDeparture(
+                    DateTime.tryParse('${driver['departureAt']}'),
+                    offsetMinutes:
+                        (driver['departureOffsetMinutes'] as num?)?.toInt()),
+                '${driver['seatsAvailable']} мест',
+              ].join(' · ')),
+              onTap: !const [
+                        'INVITED',
+                        'INVITE_DECLINED',
+                        'PENDING',
+                        'ACCEPTED'
+                      ].contains(driver['status']) &&
+                      !_invitingDrivers.contains('${driver['driverId']}')
+                  ? () => _inviteDriver(driver)
+                  : null,
+              trailing: TextButton(
+                onPressed: !const [
+                          'INVITED',
+                          'INVITE_DECLINED',
+                          'PENDING',
+                          'ACCEPTED'
+                        ].contains(driver['status']) &&
+                        !_invitingDrivers.contains('${driver['driverId']}')
+                    ? () => _inviteDriver(driver)
+                    : null,
+                child: Text(switch (driver['status']) {
+                  'INVITED' => 'Отправлено',
+                  'INVITE_DECLINED' => 'Отклонено',
+                  'PENDING' || 'ACCEPTED' => 'Есть ответ',
+                  _ => 'Предложить заказ',
+                }),
+              ),
+            ),
+        ],
+      );
 
   Future<void> _passengerLeaving() async {
     if (_leavingBusy || _request?['passengerLeavingAt'] != null) return;
@@ -269,7 +428,7 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
     final offers = (_request?['offers'] as List? ?? []).whereType<Map>();
     final accepted = offers.where((o) => o['status'] == 'ACCEPTED').firstOrNull;
     try {
-      final submitted = await showDriverRatingDialog(
+      await showDriverRatingDialog(
           context: context,
           driverName: accepted?['driver']?['name']?.toString(),
           allowSkip: true,
@@ -293,9 +452,9 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
               throw Exception(errorMessageRu(error));
             }
           });
-      if (submitted && mounted) {
+      if (mounted) {
         _stopPolling();
-        context.go('/order');
+        context.go(freshPassengerBookingRoute(_requestTypeOf(_request)));
       }
     } finally {
       _ratingDialogOpen = false;
@@ -389,6 +548,7 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
     try {
       final messenger = ScaffoldMessenger.of(context);
       final router = GoRouter.of(context);
+      final requestType = _requestTypeOf(_request);
       await _api.post('/intercity/requests/${widget.requestId}/cancel');
       if (!mounted) return;
       await _loadRequest();
@@ -396,7 +556,7 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
       messenger.showSnackBar(
         const SnackBar(content: Text('Межгородняя заявка отменена')),
       );
-      router.go('/order?reset=${DateTime.now().millisecondsSinceEpoch}');
+      router.go(freshPassengerBookingRoute(requestType));
     } catch (e) {
       if (!mounted) return;
       setState(() => _actionError = errorMessageRu(e));
@@ -417,7 +577,10 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
     try {
       unawaited(TripStatusSound.prepare());
       unawaited(PushNotificationsService.instance.enableDriverNotifications());
-      await _api.post('/intercity/offers/$offerId/accept');
+      await _api.post('/intercity/offers/$offerId/accept', data: {
+        'expectedPrice': offer['price'],
+        'expectedDepartureAt': offer['departureAt']
+      });
       if (!mounted) return;
       await _loadRequest();
       if (!mounted) return;
@@ -427,6 +590,14 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
     } finally {
       if (mounted) setState(() => _actionBusy = false);
     }
+  }
+
+  String? _offeredDepartureLabel(Map<String, dynamic> offer) {
+    final time = DateTime.tryParse('${offer['departureAt']}');
+    if (time == null) return null;
+    return formatRouteDeparture(time,
+        offsetMinutes:
+            (_request?['departureOffsetMinutes'] as num?)?.toInt() ?? 300);
   }
 
   void _fitMap({bool force = false}) {
@@ -1426,6 +1597,13 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
                             fontSize: 22,
                             fontWeight: FontWeight.w900)))),
           ]),
+          if (_offeredDepartureLabel(offer) case final departure?)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text('Предложенное время: $departure',
+                  style: const TextStyle(
+                      color: Colors.white, fontWeight: FontWeight.w700)),
+            ),
           const SizedBox(height: 8),
           if (timed) ...[
             Row(children: [
@@ -1678,6 +1856,9 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
                               letterSpacing: 0,
                             ),
                           ),
+                          if (_offeredDepartureLabel(offer)
+                              case final departure?)
+                            Text('Предложенное время: $departure'),
                         ],
                       ),
                     ),
@@ -2019,13 +2200,16 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
             hasUnconfirmedLocation(request, isFrom: false));
     final normalizedStatus = status.toUpperCase();
     final timedOffers = requestType == 'INTERCITY';
+    final showDriverRoutes = timedOffers && normalizedStatus == 'OPEN';
     final useTopOffers = (timedOffers || requestType.startsWith('DELIVERY')) &&
         normalizedStatus == 'OPEN';
     final topOffers = useTopOffers
         ? offers
             .where((offer) =>
                 offer['status'] == 'PENDING' &&
-                (!timedOffers || _intercityOfferSeconds(offer) > 0))
+                (!timedOffers ||
+                    offer['isDirect'] == true ||
+                    _intercityOfferSeconds(offer) > 0))
             .toList()
         : <Map<String, dynamic>>[];
 
@@ -2050,7 +2234,9 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
             kind: 'INTERCITY',
             tripId: widget.requestId,
             trip: _request),
-        const PassengerBottomNav(currentIndex: 1),
+        PassengerBottomNav(
+            currentIndex:
+                _isDeliveryRequestType(_requestTypeOf(_request)) ? 2 : 1),
       ]),
       body: SafeArea(
         child: Stack(
@@ -2112,16 +2298,37 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
                             ),
                           ),
                           const SizedBox(height: 2),
-                          Text(
-                            status.isEmpty
-                                ? 'Загружаем...'
-                                : status == 'OPEN'
-                                    ? 'Поиск водителя'
-                                    : 'Статус: $status',
-                            style: const TextStyle(
-                              color: Colors.white70,
-                              fontSize: 12,
-                            ),
+                          Row(
+                            children: [
+                              Expanded(
+                                  child: Text(
+                                status.isEmpty
+                                    ? 'Загружаем...'
+                                    : status == 'OPEN'
+                                        ? 'Поиск водителя'
+                                        : 'Статус: $status',
+                                style: const TextStyle(
+                                  color: Colors.white70,
+                                  fontSize: 12,
+                                ),
+                              )),
+                              if (showDriverRoutes)
+                                TextButton(
+                                  key: const ValueKey(
+                                      'passenger-matching-drivers'),
+                                  onPressed: _showDriverRoutes,
+                                  style: TextButton.styleFrom(
+                                    foregroundColor: Colors.white,
+                                    minimumSize: const Size(0, 30),
+                                    tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                    visualDensity: VisualDensity.compact,
+                                  ),
+                                  child: Text(_matchingDriversLoaded
+                                      ? 'Водители (${_matchingDrivers.length})'
+                                      : 'Водители'),
+                                ),
+                            ],
                           ),
                         ],
                       ),
@@ -2159,11 +2366,13 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
             Positioned.fill(
               child: DraggableScrollableSheet(
                 controller: _sheetController,
-                initialChildSize: topOffers.isNotEmpty ? 0.32 : 0.50,
+                initialChildSize: topOffers.isNotEmpty
+                    ? 0.32
+                    : (showDriverRoutes ? 0.64 : 0.50),
                 minChildSize: 0.18,
                 maxChildSize: 0.90,
                 snap: true,
-                snapSizes: const [0.18, 0.32, 0.50, 0.90],
+                snapSizes: const [0.18, 0.32, 0.50, 0.64, 0.90],
                 builder: (context, scrollController) => Container(
                   decoration: BoxDecoration(
                     color: isDark
@@ -2200,6 +2409,21 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
                         ),
                       ),
                       const SizedBox(height: 10),
+                      if (normalizedStatus == 'OPEN') ...[
+                        if (requestType == 'INTERCITY')
+                          _publishedDriverRoutes(),
+                        Row(children: [
+                          Expanded(
+                              child: Text(
+                            '${request?['noBargain'] == true ? 'Без торга · ' : ''}'
+                            '${request?['price'] ?? 0} ${rideCurrencySymbol(request)}',
+                          )),
+                          TextButton(
+                            onPressed: _actionBusy ? null : _raiseRequestPrice,
+                            child: const Text('Повысить цену'),
+                          ),
+                        ]),
+                      ],
                       if (_loading)
                         ClipRRect(
                           borderRadius: BorderRadius.circular(999),
@@ -2317,7 +2541,8 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
                       offerCount: topOffers.length,
                       itemBuilder: (_, index) => _intercityOfferTile(
                           topOffers[index],
-                          timed: timedOffers))),
+                          timed: timedOffers &&
+                              topOffers[index]['isDirect'] != true))),
           ],
         ),
       ),
@@ -2377,10 +2602,15 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
     final pickup = request?['pickupProgress'];
     final route =
         pickup is Map && pickup['route'] is Map ? pickup['route'] as Map : null;
-    final departure = DateTime.tryParse('${route?['departureAt']}');
+    final agreedDeparture = pickup is Map ? pickup['agreedDepartureAt'] : null;
+    final departure =
+        DateTime.tryParse('${agreedDeparture ?? route?['departureAt']}');
+    final departureOffset = (agreedDeparture is String
+        ? (request?['departureOffsetMinutes'])
+        : (route?['departureOffsetMinutes'])) as num?;
     final departureText = departure == null
         ? 'Время отправления пока не указано'
-        : 'Отправление ${formatRouteDeparture(departure, offsetMinutes: route?['departureOffsetMinutes'] as int?)}';
+        : 'Отправление ${formatRouteDeparture(departure, offsetMinutes: departureOffset?.toInt())}';
     final phaseText = switch (status) {
       'ACCEPTED' || 'DRIVER_ASSIGNED' => _requestTypeOf(request) != 'INTERCITY'
           ? 'Водитель принял ваш заказ.'
@@ -2408,7 +2638,9 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
             kind: 'INTERCITY',
             tripId: widget.requestId,
             trip: _request),
-        const PassengerBottomNav(currentIndex: 1),
+        PassengerBottomNav(
+            currentIndex:
+                _isDeliveryRequestType(_requestTypeOf(_request)) ? 2 : 1),
       ]),
       body: SafeArea(
         child: Stack(
@@ -2604,14 +2836,16 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
                         const SizedBox(height: 12),
                         Row(
                           children: [
-                            Expanded(
-                              child: _boardOutlinedAction(
-                                Icons.call_rounded,
-                                'Позвонить',
-                                onPressed: () => _callDriver(phone),
+                            if (phone.isNotEmpty) ...[
+                              Expanded(
+                                child: _boardOutlinedAction(
+                                  Icons.call_rounded,
+                                  'Позвонить',
+                                  onPressed: () => _callDriver(phone),
+                                ),
                               ),
-                            ),
-                            const SizedBox(width: 8),
+                              const SizedBox(width: 8),
+                            ],
                             Expanded(
                               child: _boardOutlinedAction(
                                 Icons.chat_bubble_outline_rounded,

@@ -2,7 +2,9 @@ import 'core/api/review_demo.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart' show kIsWeb, defaultTargetPlatform;
 import 'core/utils/driver_entry.dart';
+import 'core/utils/driver_invitation_navigation.dart';
 import 'core/services/auth_return.dart';
+import 'core/services/driver_offer_launch.dart';
 import 'features/auth/screens/linked_accounts_page.dart';
 import 'core/services/chat_message_notices.dart';
 import 'core/services/sse_service.dart';
@@ -53,9 +55,13 @@ GoRouter createRouter({
   ApiClient? orderApiClient,
   ApiClient? driverVerificationApiClient,
   TileProvider? mapTileProvider,
+  DriverInvitationNavigation? driverInvitationNavigation,
 }) =>
     GoRouter(
       initialLocation: initialLocation,
+      observers: [
+        if (driverInvitationNavigation != null) driverInvitationNavigation,
+      ],
       redirect: (context, state) async {
         if (disableAuthRedirect) return null;
         final tokenStore = SecureApiTokenStore();
@@ -138,16 +144,14 @@ GoRouter createRouter({
         ),
         GoRoute(
           path: '/order',
-          builder: (context, state) => OrderPage(
-            apiClient: orderApiClient,
-            mapTileProvider: mapTileProvider,
-            key: ValueKey(state.uri.toString()),
-            resetToken: state.uri.queryParameters['reset'],
-            initialStep: int.tryParse(state.uri.queryParameters['step'] ?? ''),
-          ),
+          redirect: (_, state) =>
+              state.uri.replace(path: '/order/auction').toString(),
         ),
         GoRoute(
           path: '/order/:stage',
+          redirect: (_, state) => state.pathParameters['stage'] == 'mode'
+              ? state.uri.replace(path: '/order/auction').toString()
+              : null,
           builder: (context, state) => OrderPage(
             apiClient: orderApiClient,
             mapTileProvider: mapTileProvider,
@@ -222,6 +226,11 @@ GoRouter createRouter({
           path: '/driver/home',
           builder: (context, state) => DriverHomePage(
               key: ValueKey(state.uri.toString()),
+              initialOffer: state.extra is DriverOfferLaunch
+                  ? state.extra as DriverOfferLaunch
+                  : null,
+              deferInvitationTap: () =>
+                  driverInvitationNavigation?.handlesCurrentPage == true,
               mapTileProvider: mapTileProvider),
         ),
         GoRoute(
@@ -229,6 +238,8 @@ GoRouter createRouter({
           builder: (context, state) => DriverHomePage(
             mapTileProvider: mapTileProvider,
             routeStage: state.pathParameters['stage'],
+            deferInvitationTap: () =>
+                driverInvitationNavigation?.handlesCurrentPage == true,
           ),
         ),
         GoRoute(
@@ -317,9 +328,22 @@ class _IntercityAppState extends ConsumerState<IntercityApp> {
 
   static const _referralLinks = MethodChannel('intercity/referral_links');
 
-  void _openNativeReferral(String? code) {
-    if (code == null || !RegExp(r'^[A-Za-z0-9]{1,64}$').hasMatch(code)) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+  void _openNativeReferral(Object? code) {
+    if (code is! String || !RegExp(r'^[A-Za-z0-9]{1,64}$').hasMatch(code)) {
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      try {
+        // Referral codes apply only to registration. Do not take a signed-in
+        // account through startup (or interrupt its current trip).
+        final token =
+            await SecureApiTokenStore().read(AppConstants.accessTokenKey);
+        if (token != null && token.isNotEmpty) return;
+      } catch (_) {
+        // Without a reliable session check, preserve the current screen.
+        return;
+      }
       if (mounted) _router.go('/ref/$code');
     });
     WidgetsBinding.instance.ensureVisualUpdate();
@@ -334,14 +358,16 @@ class _IntercityAppState extends ConsumerState<IntercityApp> {
     if (!_hasNativeReferralLinks) return;
     _referralLinks.setMethodCallHandler((call) async {
       if (call.method == 'onReferral') {
-        _openNativeReferral(call.arguments as String?);
+        _openNativeReferral(call.arguments);
       }
     });
     try {
       _openNativeReferral(
-          await _referralLinks.invokeMethod<String>('initialReferral'));
+          await _referralLinks.invokeMethod<Object?>('initialReferral'));
     } on MissingPluginException {
       // Still support referral restoration from Google Play.
+    } on PlatformException {
+      // The native invitation must not prevent normal app startup.
     }
   }
 
@@ -355,8 +381,10 @@ class _IntercityAppState extends ConsumerState<IntercityApp> {
   }
 
   final _chatMessenger = GlobalKey<ScaffoldMessengerState>();
+  final _driverInvitationNavigation = DriverInvitationNavigation();
   late final GoRouter _router = createRouter(
     initialLocation: _initialLocationFromUri(),
+    driverInvitationNavigation: _driverInvitationNavigation,
     disableAuthRedirect:
         const bool.fromEnvironment('INTERCITY_DISABLE_AUTH_REDIRECT'),
   );
@@ -406,6 +434,7 @@ class _IntercityAppState extends ConsumerState<IntercityApp> {
             child: _ModeSwitcherOverlay(
               router: _router,
               messengerKey: _chatMessenger,
+              driverInvitationNavigation: _driverInvitationNavigation,
               child: ValueListenableBuilder<bool>(
                 valueListenable: ReviewDemo.active,
                 builder: (context, demo, _) {
@@ -443,11 +472,13 @@ class _ModeSwitcherOverlay extends StatefulWidget {
   const _ModeSwitcherOverlay({
     required this.router,
     required this.messengerKey,
+    required this.driverInvitationNavigation,
     required this.child,
   });
 
   final GoRouter router;
   final GlobalKey<ScaffoldMessengerState> messengerKey;
+  final DriverInvitationNavigation driverInvitationNavigation;
   final Widget child;
 
   @override
@@ -474,6 +505,9 @@ class _ModeSwitcherOverlayState extends State<_ModeSwitcherOverlay>
         .listen((payload) {
       if (payload['type'] == 'chat_message' && payload['route'] is String) {
         _openChatNotice(payload['route'] as String);
+      } else if (payload['type'] == 'intercity_invitation') {
+        unawaited(
+            widget.driverInvitationNavigation.open(widget.router, payload));
       }
     });
     _syncPath();

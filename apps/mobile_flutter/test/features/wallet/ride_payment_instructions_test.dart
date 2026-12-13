@@ -5,11 +5,11 @@ import 'package:intercity_mobile/features/wallet/widgets/ride_payment_instructio
 
 void main() {
   const phone = '+77001234567';
-  const bankApps = MethodChannel('intercity/bank_apps');
+  const launcher = MethodChannel('plugins.flutter.io/url_launcher');
 
   for (final scenario in [
     (bank: 'Kaspi', url: null, opens: true),
-    (bank: 'Kaspi', url: 'https://pay.kaspi.kz/pay/driver-test', opens: false),
+    (bank: 'Kaspi', url: 'https://pay.kaspi.kz/pay/driver-test', opens: true),
     (bank: 'Halyk', url: null, opens: false),
   ]) {
     testWidgets('copy for ${scenario.bank}, link ${scenario.url}',
@@ -23,13 +23,13 @@ void main() {
         }
         return null;
       });
-      messenger.setMockMethodCallHandler(bankApps, (call) async {
-        events.add(call.method);
+      messenger.setMockMethodCallHandler(launcher, (call) async {
+        events.add('open:${(call.arguments as Map)['url']}');
         return true;
       });
       addTearDown(() {
         messenger.setMockMethodCallHandler(SystemChannels.platform, null);
-        messenger.setMockMethodCallHandler(bankApps, null);
+        messenger.setMockMethodCallHandler(launcher, null);
       });
 
       await tester.pumpWidget(MaterialApp(
@@ -53,7 +53,13 @@ void main() {
       await tester.tap(find.byIcon(Icons.copy));
       await tester.pumpAndSettle();
 
-      expect(events, ['copy:$phone', if (scenario.opens) 'openKaspi']);
+      expect(
+          events, ['copy:$phone', if (scenario.opens) 'open:https://kaspi.kz']);
+      if (scenario.url != null) {
+        await tester.tap(find.text('Перейти к оплате'));
+        await tester.pumpAndSettle();
+        expect(events.last, 'open:${scenario.url}');
+      }
     });
   }
 }

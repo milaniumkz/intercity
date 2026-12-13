@@ -297,7 +297,7 @@ class _OrdersHistoryPageState extends State<OrdersHistoryPage> {
     return Scaffold(
       backgroundColor:
           isDark ? AppTheme.darkBackground : AppTheme.lightBackground,
-      bottomNavigationBar: const PassengerBottomNav(currentIndex: 1),
+      bottomNavigationBar: const PassengerBottomNav(currentIndex: 3),
       body: SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(18, 12, 18, 0),

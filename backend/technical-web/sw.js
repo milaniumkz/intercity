@@ -6,15 +6,15 @@ self.addEventListener('push', (event) => {
     } catch {}
     const url =
         typeof data.url === 'string' &&
-        (data.url.startsWith('/api/technical/panel/#issues/')||data.url==='/api/technical/panel/#attention')
+        data.url.startsWith('/api/technical/panel/#')
             ? data.url
             : '/api/technical/panel/';
     event.waitUntil(
         self.registration.showNotification(
-            'INTERCITY: техническое уведомление',
+            data.title || 'INTERCITY: техническое уведомление',
             {
-                body: 'Откройте техническую панель для просмотра события',
-                tag: url,
+                body: data.body || 'Откройте техническую панель для просмотра события',
+                tag: data.tag || url,
                 data: { url },
             },
         ),

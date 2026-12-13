@@ -1,0 +1,39 @@
+{
+  "project_info": {
+    "project_number": "176647550231",
+    "project_id": "inter-city-pkzpps",
+    "storage_bucket": "inter-city-pkzpps.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:176647550231:android:8317c8cf44372d8e6d7352",
+        "android_client_info": {
+          "package_name": "kz.intercity.panel.technical"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "176647550231-64lm473ssldv60se3tm45br78732l4hg.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyC1DhcnvHMItFX_pxJfBXG-geQTmhd3QHw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "176647550231-64lm473ssldv60se3tm45br78732l4hg.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

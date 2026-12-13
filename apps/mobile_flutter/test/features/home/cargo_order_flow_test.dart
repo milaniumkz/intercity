@@ -181,7 +181,7 @@ void main() {
     expect(find.text('Повторить расчёт'), findsNothing);
   });
   testWidgets(
-      'cargo draft preserves freight details and submits a fixed cargo order',
+      'cargo draft preserves freight details and submits the passenger price',
       (tester) async {
     FlutterSecureStorage.setMockInitialValues({});
     tester.view.physicalSize = const Size(390, 844);
@@ -266,12 +266,22 @@ void main() {
     expect(find.text('Класс'), findsNothing);
     expect(find.text('25'), findsOneWidget);
     expect(find.text('Шкаф'), findsOneWidget);
+    final priceField = find.byKey(const ValueKey('passenger-feed-price'));
+    await tester.scrollUntilVisible(priceField, 100,
+        scrollable: find.byType(Scrollable).first);
+    await tester.enterText(priceField, '1800');
+    await tester.scrollUntilVisible(find.text('Без торга'), 70,
+        scrollable: find.byType(Scrollable).first);
+    await tester.tap(find.text('Без торга'));
+    await tester.pump();
     await tester.tap(find.text('Создать заказ'));
     await tester.pumpAndSettle();
     expect(find.text('Cargo created'), findsOneWidget);
     expect(api.created!['requestType'], 'CARGO');
     expect(api.created!['scheduledFor'], selected.toUtc().toIso8601String());
     expect(api.created!['mode'], 'CARGO');
+    expect(api.created!['desiredPrice'], 1800);
+    expect(api.created!['noBargain'], true);
     expect(api.created!['itemWeightKg'], 25);
     expect(api.created!['itemDescription'], 'Шкаф');
     expect(api.created!['itemDimensions'], '80x60x100');

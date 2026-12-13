@@ -39,6 +39,44 @@ class _HomeApi extends ApiClient {
 }
 
 void main() {
+  testWidgets(
+      'intercity routes open in sheets and deletion refreshes the count',
+      (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    tester.view.physicalSize = const Size(420, 840);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final api = _RouteSheetApi();
+    await tester.pumpWidget(MaterialApp(
+        home: DriverHomePage(
+      apiClient: api,
+      mapTileProvider: MemoryTileProvider(),
+      realtimeConnector: (_) async =>
+          SseConnection(stream: const Stream.empty(), close: () async {}),
+    )));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Межгород'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Опубликовать маршрут'));
+    await tester.pumpAndSettle();
+    expect(find.byType(BottomSheet), findsOneWidget);
+    expect(find.text('Свободных мест'), findsOneWidget);
+    await tester.tap(find.byTooltip('Закрыть'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Мои маршруты (1)'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Удалить маршрут'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Удалить'));
+    await tester.pumpAndSettle();
+    expect(api.deleted, isTrue);
+    expect(find.text('Активных маршрутов пока нет'), findsOneWidget);
+    await tester.tap(find.byTooltip('Закрыть'));
+    await tester.pumpAndSettle();
+    expect(find.text('Мои маршруты (0)'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('new future delivery is announced once in the open driver app',
       (tester) async {
     FlutterSecureStorage.setMockInitialValues({});
@@ -128,14 +166,19 @@ void main() {
                 stream: const Stream.empty(), close: () async {}))));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
+    await tester.tap(find.text('Межгород'));
+    await tester.pump();
+    final riders = find.text('Мои пассажиры (1)');
+    expect(riders, findsOneWidget);
+    expect(find.byType(FlutterMap), findsNothing);
+    await tester.tap(riders);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Пассажир'));
+    await tester.pump();
     expect(find.text('Активный заказ'), findsOneWidget);
     await tester.tap(find.byIcon(Icons.arrow_back));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('Забронированная поездка'), findsOneWidget);
-    await tester.tap(find.text('Забронированная поездка'));
-    await tester.pump();
-    expect(find.text('Активный заказ'), findsOneWidget);
+    await tester.pumpAndSettle();
+    expect(riders, findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     await tester.pump();
   });
@@ -150,14 +193,15 @@ void main() {
             realtimeConnector: (_) async => null)));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.byKey(const ValueKey('driver-primary-ride-action')),
-        findsOneWidget);
-    expect(find.text('Начать поездку'), findsOneWidget);
+    await tester.tap(find.text('Межгород'));
+    await tester.pump();
+    expect(find.text('Мои пассажиры (1)'), findsOneWidget);
+    expect(find.byType(FlutterMap), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets(
-      'registered route request appears on the map and accepts a price offer',
+      'direct invitation stays at the top of the intercity feed and accepts a price offer',
       (tester) async {
     FlutterSecureStorage.setMockInitialValues({});
     final api = _MatchingRouteApi();
@@ -168,6 +212,15 @@ void main() {
             realtimeConnector: (_) async => null)));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('Межгород'));
+    await tester.pump();
+    final invitation = find.byKey(const ValueKey('driver-feed-order-planned'));
+    final nearby = find.byKey(const ValueKey('driver-feed-order-closer'));
+    expect(tester.getTopLeft(invitation).dy,
+        lessThan(tester.getTopLeft(nearby).dy));
+    expect(find.textContaining('Предложено вам'), findsOneWidget);
+    await tester.tap(invitation);
+    await tester.pumpAndSettle();
     expect(find.text('Усть-Каменогорск, Назарбаева 8/1'), findsOneWidget);
     expect(find.text('Семей, Абая 10'), findsOneWidget);
     await tester.ensureVisible(find.text('Предложить цену'));
@@ -184,7 +237,7 @@ void main() {
   });
 
   testWidgets(
-      'intercity leaving reaches a driver on the map without opening the trip',
+      'intercity leaving reaches a driver in the feed without opening the trip',
       (tester) async {
     FlutterSecureStorage.setMockInitialValues({});
     final events = StreamController<Map<String, dynamic>>.broadcast();
@@ -198,7 +251,9 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     expect(events.hasListener, isTrue);
-    expect(find.text('Активный заказ'), findsOneWidget);
+    await tester.tap(find.text('Межгород'));
+    await tester.pump();
+    expect(find.text('Мои пассажиры (1)'), findsOneWidget);
     api.leaving = '2026-10-12T08:00:00Z';
     events.add({
       'event': 'driver-event',
@@ -273,6 +328,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('Ждём подтверждения пассажира'), findsOneWidget);
     expect(events.hasListener, isTrue);
+    expect(api.feedLoads, greaterThan(0));
+    api.showNewOrder = true;
     events.add({
       'event': 'order-event',
       'data': {
@@ -288,6 +345,8 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(find.text('Ждём подтверждения пассажира'), findsNothing);
+    expect(
+        find.byKey(const ValueKey('driver-feed-order-next')), findsOneWidget);
     api.pending.complete(Response(
         requestOptions: RequestOptions(path: '/orders/auction'),
         data: {
@@ -305,7 +364,8 @@ void main() {
     await events.close();
   });
 
-  testWidgets('the auction button opens still available city orders',
+  testWidgets(
+      'city feed shows open orders in distance order and accepts a price',
       (tester) async {
     FlutterSecureStorage.setMockInitialValues({});
     tester.view.physicalSize = const Size(360, 740);
@@ -318,9 +378,20 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
 
-    await tester.tap(find.byKey(const ValueKey('driver-auction-board-button')));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
+    final rows = [
+      'still-open',
+      'near-1',
+      'near-2',
+      'near-3',
+      'near-4',
+    ].map((id) => find.byKey(ValueKey('driver-feed-order-$id'))).toList();
+    for (final row in rows) {
+      expect(row.hitTestable(), findsOneWidget);
+    }
+    for (var index = 1; index < rows.length; index++) {
+      expect(tester.getTopLeft(rows[index]).dy,
+          greaterThan(tester.getTopLeft(rows[index - 1]).dy));
+    }
     expect(find.text('Сатпаева → Абая'), findsOneWidget);
     await tester.tap(find.text('Сатпаева → Абая'));
     await tester.pump();
@@ -336,7 +407,7 @@ void main() {
 
   for (final size in [const Size(360, 740), const Size(320, 568)]) {
     testWidgets(
-        'full screen driver map and anchored metrics remain usable at $size',
+        'compact driver feed and anchored metrics remain usable at $size',
         (tester) async {
       FlutterSecureStorage.setMockInitialValues({});
       tester.view.physicalSize = size;
@@ -348,21 +419,14 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
       await tester.pump();
-      final mapFinder = find.byType(FlutterMap);
-      expect(tester.getRect(mapFinder),
-          Rect.fromLTWH(0, 0, size.width, size.height));
+      expect(find.byType(FlutterMap), findsNothing);
       expect(find.byKey(const ValueKey('driver-online-toggle')).hitTestable(),
           findsOneWidget);
-      expect(
-          find.byKey(const ValueKey('driver-metric-Активность')), findsNothing);
-      final controller = tester.widget<FlutterMap>(mapFinder).mapController;
-      final old = MapCamera.of(tester.element(find.byType(TileLayer))).center;
-      await tester.drag(mapFinder, const Offset(70, 20));
-      await tester.pump(const Duration(milliseconds: 300));
-      final moved = MapCamera.of(tester.element(find.byType(TileLayer))).center;
-      expect(moved, isNot(old));
-      expect(
-          tester.widget<FlutterMap>(mapFinder).mapController, same(controller));
+      expect(find.text('Город'), findsOneWidget);
+      expect(find.text('Межгород'), findsOneWidget);
+      expect(find.text('Доставка'), findsOneWidget);
+      expect(find.text('Кошелёк'), findsOneWidget);
+      expect(find.text('Профиль'), findsOneWidget);
       await tester
           .tap(find.byKey(const ValueKey('driver-metrics-popover-button')));
       await tester.pump();
@@ -412,7 +476,17 @@ class _AuctionBoardApi extends _HomeApi {
           'toAddress': 'Абая',
           'price': 700,
           'currency': 'KZT',
-        }
+          'distanceKm': 0.2,
+        },
+        for (final km in [6, 4, 2, 1, 3])
+          {
+            'id': 'near-$km',
+            'requestType': 'CITY_AUCTION',
+            'fromAddress': 'Подача $km',
+            'toAddress': 'Назначение',
+            'price': 700,
+            'distanceKm': km,
+          },
       ]);
     }
     return super.get(path, queryParameters: queryParameters, options: options);
@@ -434,11 +508,26 @@ class _AuctionBoardApi extends _HomeApi {
 }
 
 class _WaitingApi extends _HomeApi {
+  int feedLoads = 0;
+  bool showNewOrder = false;
   final pending = Completer<Response<dynamic>>();
   @override
   Future<Response<dynamic>> get(String path,
       {Map<String, dynamic>? queryParameters, Options? options}) async {
     if (path == '/orders/auction') return pending.future;
+    if (path == '/driver/orders/auction') {
+      feedLoads++;
+      return Response(requestOptions: RequestOptions(path: path), data: [
+        if (showNewOrder)
+          {
+            'id': 'next',
+            'requestType': 'CITY_AUCTION',
+            'fromAddress': 'Точка подачи',
+            'toAddress': 'Назначение',
+            'price': 950,
+          },
+      ]);
+    }
     final response = await super
         .get(path, queryParameters: queryParameters, options: options);
     if (path == '/driver/profile') {
@@ -531,6 +620,9 @@ class _MatchingRouteApi extends _HomeApi {
       return Response(requestOptions: RequestOptions(path: path), data: [
         {
           'id': 'planned',
+          'requestType': 'INTERCITY',
+          'invited': true,
+          'distanceKm': 12,
           'fromCity': 'Усть-Каменогорск',
           'toCity': 'Семей',
           'fromManualAddress': 'Назарбаева 8/1',
@@ -541,7 +633,14 @@ class _MatchingRouteApi extends _HomeApi {
           'currency': 'KZT',
           if (sentPrice != null)
             'myOffer': {'price': sentPrice, 'status': 'PENDING'},
-        }
+        },
+        {
+          'id': 'closer',
+          'requestType': 'INTERCITY',
+          'distanceKm': 1,
+          'fromCity': 'А',
+          'toCity': 'Б',
+        },
       ]);
     }
     return super.get(path, queryParameters: queryParameters, options: options);
@@ -639,5 +738,38 @@ class _DeliveryFeedApi extends _HomeApi {
       ]);
     }
     return super.get(path, queryParameters: queryParameters, options: options);
+  }
+}
+
+class _RouteSheetApi extends _HomeApi {
+  bool deleted = false;
+
+  @override
+  Future<Response<dynamic>> get(String path,
+      {Map<String, dynamic>? queryParameters, Options? options}) async {
+    if (path != '/driver/intercity/routes') {
+      return super
+          .get(path, queryParameters: queryParameters, options: options);
+    }
+    return Response(requestOptions: RequestOptions(path: path), data: [
+      if (!deleted)
+        {
+          'id': 'route1',
+          'fromCity': 'Алматы',
+          'toCity': 'Астана',
+          'seatsAvailable': 2,
+          'departureAt': '2099-01-01T10:00:00Z',
+        },
+    ]);
+  }
+
+  @override
+  Future<Response<dynamic>> post(String path,
+      {dynamic data,
+      Map<String, dynamic>? queryParameters,
+      Options? options}) async {
+    expect(path, '/driver/intercity/routes/route1/delete');
+    deleted = true;
+    return Response(requestOptions: RequestOptions(path: path), data: {});
   }
 }

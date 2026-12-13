@@ -3,10 +3,23 @@ import 'package:intercity_mobile/core/utils/request_flow_utils.dart';
 
 void main() {
   group('request flow utils', () {
+    test('a completed order goes to the matching booking form', () {
+      for (final (type, path) in [
+        (requestTypeCityAuction, '/order/auction'),
+        (requestTypeIntercity, '/order/intercity_start'),
+        (requestTypeDeliveryCity, '/order/delivery_city'),
+        (requestTypeDeliveryIntercity, '/order/delivery_intercity'),
+        (requestTypeCargo, '/order/delivery_cargo'),
+      ]) {
+        final route = Uri.parse(freshPassengerBookingRoute(type));
+        expect(route.path, path);
+        expect(route.queryParameters['reset'], isNotEmpty);
+      }
+    });
+
     test('city fixed requires confirmed coordinates and system price', () {
       expect(requiresConfirmedCoordinates(requestTypeCityFixed), isTrue);
       expect(supportsSystemPriceForRequestType(requestTypeCityFixed), isTrue);
-      expect(supportsVehicleClassForRequestType(requestTypeCityFixed), isTrue);
       expect(
         paymentMethodsForRequestType(requestTypeCityFixed),
         contains(paymentMethodBonus),
@@ -19,8 +32,6 @@ void main() {
       expect(requiresConfirmedCoordinates(requestTypeCityAuction), isFalse);
       expect(
           supportsSystemPriceForRequestType(requestTypeCityAuction), isFalse);
-      expect(
-          supportsVehicleClassForRequestType(requestTypeCityAuction), isFalse);
     });
 
     test('delivery supports saved cards and transfers without bonus payment',
@@ -48,7 +59,6 @@ void main() {
       expect(paymentMethodLabel(paymentMethodCardTransfer), 'переводом');
       expect(paymentMethodLabel(paymentMethodCard), 'банковской картой');
       expect(paymentMethodLabel(paymentMethodBonus), 'бонусами');
-      expect(vehicleClassLabel(vehicleClassBusiness), 'Бизнес');
     });
   });
 }

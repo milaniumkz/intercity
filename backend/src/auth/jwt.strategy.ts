@@ -29,6 +29,9 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
         if (!user || (payload.ver ?? 0) !== user.authVersion) {
             throw new UnauthorizedException();
         }
+        if (user.mustChangePassword && user.temporaryPasswordExpiresAt && user.temporaryPasswordExpiresAt <= new Date()) {
+            throw new UnauthorizedException('Срок временного пароля истёк');
+        }
         return {...payload, role:user.role, mustChangePassword:user.mustChangePassword,identityRequired:user.identityRequired,driverDocumentsRequired:user.driverDocumentsRequired};
     }
 }

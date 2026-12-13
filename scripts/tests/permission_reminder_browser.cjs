@@ -110,6 +110,16 @@ async function run(round){
   t=await pageFor({ios:true,geo:'granted',push:'unsupported'});await t.page.clock.fastForward(600000);
   assert.equal(await t.prompt.count(),0);assert.equal(await t.page.locator('main').evaluate(e=>e.inert),false);await close(t);
 
+  // Optional install and push reminders must not cover an active order.
+  t=await pageFor({geo:'granted',push:'granted',registered:false,dismissInstall:false,dismissPush:false,route:'/order/searching/qa'});
+  await t.page.clock.fastForward(6000);
+  assert.equal(await t.page.locator('#intercity-pwa-prompt').count(),0);
+  await t.page.evaluate(()=>location.hash='/profile');
+  await t.page.locator('[data-kind="push"]').waitFor();
+  await t.page.evaluate(()=>location.hash='/driver/home');
+  await t.page.waitForFunction(()=>!document.querySelector('#intercity-pwa-prompt'));
+  await close(t);
+
   // Settings changes are detected on return; hidden pages do not poll.
   t=await pageFor();await t.prompt.waitFor();
   await t.page.evaluate(()=>{permissionFixture.hidden=true;Object.defineProperty(document,'hidden',{get:()=>permissionFixture.hidden});document.dispatchEvent(new Event('visibilitychange'))});

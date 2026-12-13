@@ -1,4 +1,10 @@
 api.intercity.89-207-255-27.sslip.io, api.intercity.89-207-255-27.nip.io {
+	handle /.well-known/assetlinks.json {
+		root * /srv/intercity/panel-links/technical
+		uri strip_prefix /.well-known
+		header Content-Type application/json
+		file_server
+	}
 	encode gzip
 
 	@kaspiBlocked {
@@ -54,13 +60,25 @@ intercity.89-207-255-27.sslip.io {
 }
 
 admin.intercity.89-207-255-27.sslip.io {
+	handle /.well-known/assetlinks.json {
+		root * /srv/intercity/panel-links/admin
+		uri strip_prefix /.well-known
+		header Content-Type application/json
+		file_server
+	}
+	handle /downloads/* {
+		root * /srv/intercity/panel-links
+		file_server
+	}
 	encode gzip
 	header {
 		Cache-Control "no-cache, no-store, max-age=0, must-revalidate"
 		Pragma "no-cache"
 		Expires "0"
 	}
-	root * /srv/intercity/admin
-	try_files {path} /index.html
-	file_server
+	handle {
+		root * /srv/intercity/admin
+		try_files {path} /index.html
+		file_server
+	}
 }

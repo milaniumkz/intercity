@@ -1,4 +1,5 @@
 import '../../../core/api/review_demo.dart';
+import 'driver_trip_create_page.dart';
 import '../../../core/utils/location_permission_events.dart';
 import '../../../core/widgets/passenger_map_tiles.dart';
 import '../../../core/utils/freight_details.dart';
@@ -32,6 +33,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../../core/api/api_client.dart';
 import '../../../core/services/push_notifications_service.dart';
+import '../../../core/services/driver_offer_launch.dart';
 import '../../../core/services/sse_service.dart';
 import '../../../core/theme/theme_controller.dart';
 import '../../../core/utils/app_mode_manager.dart';
@@ -59,11 +61,17 @@ class DriverHomePage extends StatefulWidget {
       this.routeStage,
       this.apiClient,
       this.mapTileProvider,
+      this.offerNotificationTaps,
+      this.initialOffer,
+      this.deferInvitationTap,
       this.realtimeConnector = SseService.connect});
 
   final String? routeStage;
   final ApiClient? apiClient;
   final TileProvider? mapTileProvider;
+  final Stream<Map<String, dynamic>>? offerNotificationTaps;
+  final DriverOfferLaunch? initialOffer;
+  final bool Function()? deferInvitationTap;
   final Future<SseConnection?> Function(String path) realtimeConnector;
 
   @override
@@ -92,6 +100,11 @@ class _DriverHomePageState extends State<DriverHomePage>
   List<dynamic> _nearby = [];
   List<Map<String, dynamic>> _activeIntercityRequests = const [];
   List<Map<String, dynamic>> _matchingIntercityRequests = const [];
+  String? _pendingInvitationId;
+  String? _highlightedInvitationId;
+  int _invitationTapVersion = 0;
+  int _matchingFeedVersion = 0;
+  int _lastAppliedMatchingFeedVersion = 0;
   final Set<String> _acceptingIntercityRequests = {};
   List<Map<String, dynamic>> _myIntercityTrips = const [];
   Map<String, dynamic>? _activeOrder;
@@ -113,8 +126,15 @@ class _DriverHomePageState extends State<DriverHomePage>
   bool _loadingNearby = false;
   bool _nearbyRefreshQueued = false;
   bool _auctionBoardOpen = false;
+  int _feedTab = 0;
+  int? _publishedRouteCount;
+  int _routeCountGeneration = 0;
+  int _deliveryFeedTab = 0;
+  List<Map<String, dynamic>> _cityFeedOrders = const [];
+  int _cityFeedRequestId = 0;
   final _homeControlsKey = GlobalKey();
   bool _showHomeWithActiveTrip = false;
+  String? _openedIntercityTripFromFeed;
   final Set<String> _notifiedDeliveryIds = {};
   bool _updatingLocation = false;
   final Set<String> _declinedNextOfferIds = <String>{};
@@ -126,12 +146,17 @@ class _DriverHomePageState extends State<DriverHomePage>
   String? _activeRoutePhase;
   DateTime? _activeRouteStartedAt;
   final Set<String> _notifiedOfferIds = <String>{};
+  final Set<String> _handledIntercityAlerts = {};
+  final Set<String> _pendingIntercityAlerts = {};
   String? _pendingOfferOrderId;
+  String? _pendingTappedOfferOrderId;
+  bool _tappedOfferAwaitingRefresh = false;
+  String? _openOfferOrderId;
   StreamSubscription<Map<String, dynamic>>? _notificationTapSub;
   SseConnection? _driverSse;
   StreamSubscription<Map<String, dynamic>>? _driverSseSub;
   AppLifecycleState _appLifecycleState = AppLifecycleState.resumed;
-  bool _offerDialogOpen = false;
+  bool get _offerDialogOpen => _openOfferOrderId != null;
   bool _topupRequiredDialogOpen = false;
   String? _waitingAuctionOrderId;
   String? _waitingAuctionOfferId;
@@ -174,6 +199,13 @@ class _DriverHomePageState extends State<DriverHomePage>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    final initialOffer = widget.initialOffer;
+    if (initialOffer?.isInvitation == true) {
+      _takeRouteInvitation(initialOffer);
+    } else {
+      _pendingTappedOfferOrderId = initialOffer?.takeOrderId();
+      _tappedOfferAwaitingRefresh = _pendingTappedOfferOrderId != null;
+    }
     _boardOfferPriceCtrl.addListener(_refreshBoardOfferPriceSelection);
     _locationPermission = locationPermissionGrantedEvents().listen((_) {
       if (!mounted) return;
@@ -193,18 +225,51 @@ class _DriverHomePageState extends State<DriverHomePage>
       unawaited(_loadIntercityMainState());
       if (_driverSse == null) unawaited(_connectDriverRealtime());
     });
-    _notificationTapSub = PushNotificationsService
-        .instance.onNotificationPayload
+    _notificationTapSub = (widget.offerNotificationTaps ??
+            PushNotificationsService.instance.onNotificationPayload)
         .listen((payload) async {
       if (!mounted) return;
       final type = (payload['type'] ?? '').toString().toLowerCase();
+      if (type == 'intercity_invitation') {
+        if (widget.deferInvitationTap?.call() == true) return;
+        final id = parseDriverOfferLaunch(payload)?.takeOrderId();
+        if (id == null) return;
+        setState(() {
+          _pendingInvitationId = id;
+          _invitationTapVersion++;
+          _highlightedInvitationId = null;
+        });
+        await _loadIntercityMainState();
+        return;
+      }
       if (type != 'driver_offer' && type != 'order_offer') return;
-      final orderId = (payload['orderId'] ?? '').toString();
-      if (orderId.isEmpty) return;
-      _pendingOfferOrderId = orderId;
+      final orderId = (payload['orderId'] ?? '').toString().trim();
+      if (orderId.isEmpty || orderId == _openOfferOrderId) return;
+      _pendingTappedOfferOrderId = orderId;
+      _tappedOfferAwaitingRefresh = true;
       await _loadNearby(silent: true, urgent: true);
-      await _showPendingOfferDialogIfNeeded();
     });
+  }
+
+  bool _takeRouteInvitation(DriverOfferLaunch? offer) {
+    if (offer?.isInvitation != true) return false;
+    final id = offer?.takeOrderId();
+    if (id == null) return false;
+    _pendingInvitationId = id;
+    _highlightedInvitationId = null;
+    _invitationTapVersion++;
+    return true;
+  }
+
+  @override
+  void didUpdateWidget(covariant DriverHomePage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // A pushed wallet/profile can cover an existing home; GoRouter may
+    // preserve that home's State when bringing it back with an invitation.
+    if (!identical(oldWidget.initialOffer, widget.initialOffer) &&
+        _takeRouteInvitation(widget.initialOffer)) {
+      unawaited(_loadIntercityMainState());
+    }
   }
 
   @override
@@ -248,9 +313,12 @@ class _DriverHomePageState extends State<DriverHomePage>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (mounted) setState(() => _appLifecycleState = state);
+    if (state == AppLifecycleState.resumed && _pendingInvitationId != null) {
+      unawaited(_loadIntercityMainState());
+    }
     if (state == AppLifecycleState.resumed &&
         _isOnline &&
-        _activeOrder == null) {
+        (_activeOrder == null || _pendingTappedOfferOrderId != null)) {
       _loadDriverProfileState()
           .then((_) => _loadNearby(silent: true))
           .then((_) => _showPendingOfferDialogIfNeeded());
@@ -269,10 +337,18 @@ class _DriverHomePageState extends State<DriverHomePage>
       _seedBoardDriverHome();
       return;
     }
+    if (Uri.tryParse(currentRouteText(context))?.queryParameters['feed'] ==
+        'intercity') {
+      _feedTab = 1;
+    }
     await _loadDriverProfileState();
     unawaited(_loadDriverWallet());
     unawaited(_loadIntercityMainState());
+    if (_feedTab == 1) unawaited(_refreshPublishedRouteCount());
     await _restoreActiveOrderIfAny();
+    if (mounted && _isOnline && _pendingTappedOfferOrderId != null) {
+      unawaited(_loadNearby(silent: true, urgent: true));
+    }
     try {
       await _fillLocationFromDevice();
       if (mounted) {
@@ -581,6 +657,8 @@ class _DriverHomePageState extends State<DriverHomePage>
   void _clearNearbyDiscoveryState() {
     _nearbyPollTimer?.cancel();
     _pendingOfferOrderId = null;
+    _pendingTappedOfferOrderId = null;
+    _tappedOfferAwaitingRefresh = false;
     _notifiedOfferIds.clear();
     _spokenOfferIds.clear();
     _stopOfferAlarm();
@@ -684,6 +762,7 @@ class _DriverHomePageState extends State<DriverHomePage>
       return;
     }
     _loadingNearby = true;
+    final tappedOfferId = _pendingTappedOfferOrderId;
     try {
       final oldIds = _nearby
           .whereType<Map>()
@@ -714,7 +793,17 @@ class _DriverHomePageState extends State<DriverHomePage>
           _stopOfferAlarm();
         }
       }
-      await _handleIncomingOffers(oldIds, normalized);
+      if (tappedOfferId != null &&
+          tappedOfferId == _pendingTappedOfferOrderId) {
+        _tappedOfferAwaitingRefresh = false;
+      }
+      if (_pendingTappedOfferOrderId != null) {
+        unawaited(_showPendingOfferDialogIfNeeded());
+      }
+      // A stale or unrelated tap must not swallow a newly arriving offer.
+      if (_pendingTappedOfferOrderId == null) {
+        await _handleIncomingOffers(oldIds, normalized);
+      }
       _startOfferCountdownTicker();
       unawaited(_loadIntercityMainState());
     } catch (e) {
@@ -732,6 +821,9 @@ class _DriverHomePageState extends State<DriverHomePage>
     }
   }
 
+  bool _isDeliveryTrip(Map<String, dynamic>? order) =>
+      order?['requestType']?.toString().startsWith('DELIVERY') == true;
+
   Future<void> _loadIntercityMainState() async {
     Future<void> loadActive() async {
       try {
@@ -746,12 +838,21 @@ class _DriverHomePageState extends State<DriverHomePage>
         final selected =
             active.where((item) => item['id'] == requestedId).firstOrNull ??
                 active.firstOrNull;
+        final previous = _activeOrder;
+        final isNewDelivery = _isDeliveryTrip(selected) &&
+            selected?['id'] != previous?['id'] &&
+            (previous == null ||
+                (previous['requestType'] == 'INTERCITY' &&
+                    ['ACCEPTED', 'DRIVER_ASSIGNED']
+                        .contains(previous['status'])));
         final restore = selected != null &&
-            (_activeOrder == null ||
-                (requestedId != null && _activeOrder?['id'] != selected['id']));
+            (previous == null ||
+                isNewDelivery ||
+                (requestedId != null && previous['id'] != selected['id']));
         setState(() {
           _activeIntercityRequests = active;
           if (restore) _activeOrder = selected;
+          if (isNewDelivery) _showHomeWithActiveTrip = false;
         });
         if (restore) {
           _startActiveOrderPolling('${selected['id']}');
@@ -772,14 +873,23 @@ class _DriverHomePageState extends State<DriverHomePage>
     }
 
     Future<void> loadList(String path, bool trips) async {
+      final feedVersion = trips ? 0 : ++_matchingFeedVersion;
+      final tapVersion = _invitationTapVersion;
+      final invitationId = trips ? null : _pendingInvitationId;
       try {
         final response = await _api.get(path);
-        if (!mounted) return;
+        if (!mounted ||
+            (!trips &&
+                (tapVersion != _invitationTapVersion ||
+                    feedVersion < _lastAppliedMatchingFeedVersion))) {
+          return;
+        }
         final items = (response.data as List)
             .whereType<Map>()
             .map((item) => Map<String, dynamic>.from(item))
             .toList();
         if (!trips) {
+          _lastAppliedMatchingFeedVersion = feedVersion;
           final fresh = items
               .where((item) =>
                   '${item['requestType']}'.startsWith('DELIVERY') &&
@@ -804,6 +914,21 @@ class _DriverHomePageState extends State<DriverHomePage>
                 .toList();
           } else {
             _matchingIntercityRequests = items;
+            if (invitationId != null &&
+                invitationId == _pendingInvitationId &&
+                _hasResolvedDriverProfile &&
+                _appLifecycleState == AppLifecycleState.resumed) {
+              _pendingInvitationId = null;
+              if (items.any((row) => _isLiveInvitation(row, invitationId))) {
+                _highlightedInvitationId = invitationId;
+                _feedTab = 1;
+              }
+            }
+            if (_highlightedInvitationId != null &&
+                !items.any((row) =>
+                    _isLiveInvitation(row, _highlightedInvitationId))) {
+              _highlightedInvitationId = null;
+            }
           }
         });
       } catch (_) {
@@ -814,8 +939,23 @@ class _DriverHomePageState extends State<DriverHomePage>
     await Future.wait([
       loadActive(),
       loadList('/ridesharing/trips/my', true),
-      loadList('/driver/intercity/matching', false)
+      loadList('/driver/intercity/matching', false),
+      if (_isOnline) _refreshCityFeed(),
     ]);
+  }
+
+  bool _isLiveInvitation(Map<String, dynamic> row, String? id) {
+    if (id == null ||
+        row['id'] != id ||
+        row['requestType'] != 'INTERCITY' ||
+        row['status'] != 'OPEN' ||
+        row['invited'] != true ||
+        !_isDriverApproved ||
+        !_acceptIntercity) {
+      return false;
+    }
+    final departure = DateTime.tryParse('${row['date'] ?? ''}');
+    return departure != null && departure.isAfter(DateTime.now());
   }
 
   Future<void> _acceptMatchedPassengerPrice(
@@ -825,6 +965,7 @@ class _DriverHomePageState extends State<DriverHomePage>
     setState(() => _acceptingIntercityRequests.add(id));
     try {
       await _api.post('/intercity/requests/$id/accept-passenger-price');
+      if (mounted) setState(() => _showHomeWithActiveTrip = true);
       await _loadActiveIntercityById(id);
       if (_activeOrder != null) _startActiveOrderPolling(id);
       await _loadIntercityMainState();
@@ -844,12 +985,23 @@ class _DriverHomePageState extends State<DriverHomePage>
         context: context,
         builder: (_) => IntercityPriceProposalDialog(
             request: request,
-            onSubmit: (price) async {
-              await _api.post('/intercity/requests/${request['id']}/offers',
-                  data: {'price': price, 'seats': request['seats'] ?? 1});
+            onSubmit: (price, departureAt) async {
+              await _api
+                  .post('/intercity/requests/${request['id']}/offers', data: {
+                'price': price,
+                'seats': request['seats'] ?? 1,
+                if (departureAt != null)
+                  'departureAt': departureAt.toIso8601String(),
+              });
               await _loadIntercityMainState();
+              await _loadDriverProfileState(metricsOnly: true);
             }),
       );
+
+  bool _canShowIncomingOffer(Map<String, dynamic> offer) =>
+      _activeOrder == null ||
+      (offer['isNextCityOffer'] == true &&
+          _activeOrder?['status'] == 'IN_PROGRESS');
 
   Future<void> _handleIncomingOffers(
     Set<String> oldIds,
@@ -861,15 +1013,15 @@ class _DriverHomePageState extends State<DriverHomePage>
         .toSet();
     _notifiedOfferIds.removeWhere((id) => !currentIds.contains(id));
     _spokenOfferIds.removeWhere((id) => !currentIds.contains(id));
-    if (!_isOnline ||
-        _activeOrder != null ||
-        _isWaitingAuctionDecision ||
-        normalized.isEmpty) {
+    if (!_isOnline || _isWaitingAuctionDecision || normalized.isEmpty) {
       return;
     }
     final newOffers = normalized.where((o) {
       final id = (o['id'] ?? '').toString();
-      return id.isNotEmpty && !oldIds.contains(driverOfferIdentity(o));
+      return id.isNotEmpty &&
+          _canShowIncomingOffer(o) &&
+          !_handledIntercityAlerts.contains(id) &&
+          !oldIds.contains(driverOfferIdentity(o));
     }).toList();
     if (newOffers.isEmpty) return;
     final first = newOffers.first;
@@ -878,6 +1030,12 @@ class _DriverHomePageState extends State<DriverHomePage>
     final offerIdentity = driverOfferIdentity(first);
     if (_notifiedOfferIds.contains(offerIdentity)) return;
     _notifiedOfferIds.add(offerIdentity);
+    if (isIntercityRideOffer(first)) {
+      if (!await _claimIntercityAlert(firstId) || !mounted || !_isOnline) {
+        return;
+      }
+      _pendingIntercityAlerts.add(firstId);
+    }
     unawaited(PushNotificationsService.instance
         .showDriverOfferNotification(
           orderId: firstId,
@@ -887,10 +1045,12 @@ class _DriverHomePageState extends State<DriverHomePage>
         )
         .catchError((Object _) {}));
     if (_appLifecycleState == AppLifecycleState.resumed) {
-      if (_offerDialogOpen || _auctionBoardOpen) {
+      if (_offerDialogOpen ||
+          _auctionBoardOpen ||
+          _pendingTappedOfferOrderId != null) {
         _pendingOfferOrderId = firstId;
       } else {
-        unawaited(_showOfferAcceptDialog(first));
+        unawaited(_showAutomaticOfferDialog(first));
       }
       return;
     }
@@ -902,11 +1062,14 @@ class _DriverHomePageState extends State<DriverHomePage>
     if (!mounted ||
         _offerDialogOpen ||
         _auctionBoardOpen ||
-        _activeOrder != null ||
-        !_isOnline) {
+        !_isOnline ||
+        _isWaitingAuctionDecision ||
+        _appLifecycleState != AppLifecycleState.resumed) {
       return;
     }
-    final pendingId = _pendingOfferOrderId;
+    final tappedId = _pendingTappedOfferOrderId;
+    if (tappedId != null && _tappedOfferAwaitingRefresh) return;
+    final pendingId = tappedId ?? _pendingOfferOrderId;
     if (pendingId == null || pendingId.isEmpty) return;
     final order = _nearby
         .whereType<Map>()
@@ -915,8 +1078,47 @@ class _DriverHomePageState extends State<DriverHomePage>
           (o) => (o['id'] ?? '').toString() == pendingId,
           orElse: () => <String, dynamic>{},
         );
-    _pendingOfferOrderId = null;
-    if (order.isEmpty || _offerSecondsLeft(order) <= 0) return;
+    if (tappedId != null) _pendingTappedOfferOrderId = null;
+    if (tappedId == null || _pendingOfferOrderId == pendingId) {
+      _pendingOfferOrderId = null;
+    }
+    if (order.isEmpty ||
+        !_canShowIncomingOffer(order) ||
+        _offerSecondsLeft(order) <= 0) {
+      return;
+    }
+    if (tappedId != null) {
+      // The driver's explicit intent takes precedence over automatic popup
+      // deduplication, but only after the eligible orders feed was refreshed.
+      if (isIntercityRideOffer(order)) {
+        _pendingIntercityAlerts.remove(pendingId);
+        unawaited(_claimIntercityAlert(pendingId));
+      }
+      await _showOfferAcceptDialog(order);
+      return;
+    }
+    await _showAutomaticOfferDialog(order);
+  }
+
+  Future<bool> _claimIntercityAlert(String orderId) async {
+    if (!_handledIntercityAlerts.add(orderId)) return false;
+    final driverId = _driverProfile?['id']?.toString();
+    if (driverId == null || driverId.isEmpty) return true;
+    try {
+      return await AppPreferences.claimIntercityOfferAlert(driverId, orderId);
+    } catch (_) {
+      return true;
+    }
+  }
+
+  Future<void> _showAutomaticOfferDialog(Map<String, dynamic> order) async {
+    final id = order['id']?.toString() ?? '';
+    if (isIntercityRideOffer(order) &&
+        !_pendingIntercityAlerts.remove(id) &&
+        !await _claimIntercityAlert(id)) {
+      return;
+    }
+    if (!mounted || _pendingTappedOfferOrderId != null) return;
     await _showOfferAcceptDialog(order);
   }
 
@@ -944,7 +1146,7 @@ class _DriverHomePageState extends State<DriverHomePage>
     _offerAlarmTimer = Timer.periodic(const Duration(seconds: 2), (
       timer,
     ) async {
-      if (!mounted || !_isOnline || _activeOrder != null) {
+      if (!mounted || !_isOnline) {
         _stopOfferAlarm();
         return;
       }
@@ -955,7 +1157,7 @@ class _DriverHomePageState extends State<DriverHomePage>
             (o) => (o['id'] ?? '').toString() == orderId,
             orElse: () => <String, dynamic>{},
           );
-      if (offer.isEmpty) {
+      if (offer.isEmpty || !_canShowIncomingOffer(offer)) {
         _stopOfferAlarm();
         return;
       }
@@ -978,7 +1180,7 @@ class _DriverHomePageState extends State<DriverHomePage>
   Future<void> _showTaxiPriceOffer(Map<String, dynamic> order) async {
     final orderId = '${order['id'] ?? ''}';
     if (orderId.isEmpty) return;
-    _offerDialogOpen = true;
+    _openOfferOrderId = orderId;
     _playNewOfferSoundOnce(driverOfferIdentity(order));
     _startOfferAlarm(orderId);
     var completed = false;
@@ -993,7 +1195,9 @@ class _DriverHomePageState extends State<DriverHomePage>
                       final live = _nearby
                           .where((item) => '${item['id'] ?? ''}' == orderId)
                           .firstOrNull;
-                      return live == null || !_isOnline || _activeOrder != null
+                      return live == null ||
+                              !_isOnline ||
+                              !_canShowIncomingOffer(live)
                           ? 0
                           : _offerSecondsLeft(live);
                     },
@@ -1039,7 +1243,7 @@ class _DriverHomePageState extends State<DriverHomePage>
                         }),
                   )));
     } finally {
-      _offerDialogOpen = false;
+      _openOfferOrderId = null;
       _stopOfferAlarmIfMatches(orderId);
       if (mounted) unawaited(_showPendingOfferDialogIfNeeded());
     }
@@ -1047,19 +1251,21 @@ class _DriverHomePageState extends State<DriverHomePage>
 
   Future<void> _showOfferAcceptDialog(Map<String, dynamic> order) async {
     _offerCurrencySymbol = rideCurrencySymbol(order);
-    if (!mounted || _offerDialogOpen || _activeOrder != null || !_isOnline) {
+    if (!mounted ||
+        _offerDialogOpen ||
+        !_canShowIncomingOffer(order) ||
+        !_isOnline) {
       return;
     }
-    if ((order['requestType'] ?? '').toString().toUpperCase() ==
-            'CITY_AUCTION' &&
-        (order['sourceType'] ?? '').toString().toUpperCase() !=
-            'INTERCITY_REQUEST') {
+    if ((order['requestType'] == 'CITY_AUCTION' ||
+            order['priceSource'] == 'DRIVER_OFFER') &&
+        order['sourceType'] != 'INTERCITY_REQUEST') {
       await _showTaxiPriceOffer(order);
       return;
     }
     final orderId = (order['id'] ?? '').toString();
     if (orderId.isEmpty) return;
-    _offerDialogOpen = true;
+    _openOfferOrderId = orderId;
     _playNewOfferSoundOnce(driverOfferIdentity(order));
     _startOfferAlarm(orderId);
     var secondsLeft = _offerSecondsLeft(order);
@@ -1085,15 +1291,15 @@ class _DriverHomePageState extends State<DriverHomePage>
         : isAuction
             ? Icons.gavel_rounded
             : Icons.local_taxi_rounded;
+    final popupDeadline = isIntercityRideOffer(order)
+        ? DateTime.now().add(Duration(seconds: secondsLeft))
+        : null;
     final priceLabel = requiresPriceOffer
         ? 'Предложите цену'
         : '${order['price'] ?? '-'} ${rideCurrencySymbol(order)}';
     final fromAddress = (order['fromAddress'] ?? 'Точка подачи').toString();
     final toAddress = (order['toAddress'] ?? 'Точка назначения').toString();
     final paymentLabel = paymentMethodLabel(order['paymentMethod']?.toString());
-    final vehicleLabel = vehicleClassLabel(
-      order['vehicleClass']?.toString() ?? '',
-    );
     final auctionPriceController = TextEditingController();
     final suggestedOfferPrices = _buildAuctionOfferPriceSuggestions(order);
     var completed = false;
@@ -1112,9 +1318,15 @@ class _DriverHomePageState extends State<DriverHomePage>
                         (o) => (o['id'] ?? '').toString() == orderId,
                         orElse: () => <String, dynamic>{},
                       );
-                  return liveOrder.isEmpty || !_isOnline || _activeOrder != null
-                      ? 0
-                      : _offerSecondsLeft(liveOrder);
+                  if (liveOrder.isEmpty ||
+                      !_isOnline ||
+                      !_canShowIncomingOffer(liveOrder)) {
+                    return 0;
+                  }
+                  if (popupDeadline != null) {
+                    return popupDeadline.difference(DateTime.now()).inSeconds;
+                  }
+                  return _offerSecondsLeft(liveOrder);
                 },
                 onTick: (remaining) {
                   if (!completed && context.mounted) {
@@ -1445,13 +1657,6 @@ class _DriverHomePageState extends State<DriverHomePage>
                                           icon: Icons.credit_card_rounded,
                                           label: 'Оплата: $paymentLabel',
                                         ),
-                                      if ((order['vehicleClass'] ?? '')
-                                          .toString()
-                                          .isNotEmpty)
-                                        _offerInfoChip(
-                                          icon: Icons.event_seat_rounded,
-                                          label: 'Класс: $vehicleLabel',
-                                        ),
                                       if (order['distanceKm'] is num)
                                         _offerInfoChip(
                                           icon: Icons.near_me_rounded,
@@ -1629,15 +1834,12 @@ class _DriverHomePageState extends State<DriverHomePage>
                                                   .add(orderId);
                                               if (mounted) {
                                                 setState(() {
-                                                  _nearby.removeWhere(
-                                                    (o) =>
-                                                        (o['id'] ?? '')
-                                                            .toString() ==
-                                                        orderId,
-                                                  );
-                                                  _message = 'Заявка скрыта.';
+                                                  _message =
+                                                      'Уведомление закрыто.';
                                                 });
                                               }
+                                              unawaited(
+                                                  _loadIntercityMainState());
                                             } else {
                                               await _rejectNearby(orderId);
                                             }
@@ -1707,7 +1909,7 @@ class _DriverHomePageState extends State<DriverHomePage>
       },
     );
     auctionPriceController.dispose();
-    _offerDialogOpen = false;
+    _openOfferOrderId = null;
     _stopOfferAlarmIfMatches(orderId);
     if (mounted) unawaited(_showPendingOfferDialogIfNeeded());
   }
@@ -2005,8 +2207,13 @@ class _DriverHomePageState extends State<DriverHomePage>
 
   Future<void> _accept(String id) async {
     try {
-      await _api.post('/driver/orders/$id/accept');
+      final response = await _api.post('/driver/orders/$id/accept');
       _stopOfferAlarmIfMatches(id);
+      if (response.data is Map && response.data['status'] == 'DRIVER_QUEUED') {
+        if (mounted) setState(() => _message = 'Следующий заказ в очереди.');
+        await _loadDriverProfileState(metricsOnly: true);
+        return;
+      }
       setState(() => _message = 'Заказ $id принят');
       await _loadOrderById(id);
       _startActiveOrderPolling(id);
@@ -2073,6 +2280,7 @@ class _DriverHomePageState extends State<DriverHomePage>
       setState(() => _message = 'Отклик на межгород отправлен пассажиру.');
       await _loadNearby(silent: true);
       await _loadIntercityMainState();
+      await _loadDriverProfileState(metricsOnly: true);
     } catch (e) {
       if (!mounted) return;
       setState(() => _message = errorMessageRu(e));
@@ -2097,10 +2305,42 @@ class _DriverHomePageState extends State<DriverHomePage>
             : 'Вы отказались от предложения. Активность: ${activity ?? '-'}';
       });
       _stopOfferAlarmIfMatches(id);
-      await _loadDriverProfileState();
+      await Future.wait([
+        _loadDriverProfileState(),
+        if (_isOnline && blockedUntil == null) _refreshCityFeed(),
+      ]);
     } catch (e) {
       if (!mounted) return;
       setState(() => _message = errorMessageRu(e));
+    }
+  }
+
+  bool _withdrawingOffer = false;
+
+  Future<void> _withdrawPendingOffer(
+      {required String id, required bool market}) async {
+    if (_withdrawingOffer) return;
+    setState(() => _withdrawingOffer = true);
+    try {
+      final prefix = market ? 'intercity' : 'orders';
+      await _api.post('/$prefix/offers/$id/withdraw');
+      if (!mounted) return;
+      if (!market && _waitingAuctionOfferId == id) {
+        _finishAuctionOfferWait('Предложение отозвано.');
+      } else {
+        setState(() => _message = 'Предложение отозвано.');
+      }
+      await Future.wait([
+        _loadDriverProfileState(metricsOnly: true),
+        _loadIntercityMainState(),
+      ]);
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(errorMessageRu(error))));
+      }
+    } finally {
+      if (mounted) setState(() => _withdrawingOffer = false);
     }
   }
 
@@ -2146,18 +2386,25 @@ class _DriverHomePageState extends State<DriverHomePage>
   }
 
   Future<void> _loadOrderById(String id) async {
+    final previousId = _activeOrder?['id'];
     try {
       final res = await _api.get('/orders/$id');
       if (!mounted) return;
       final order = Map<String, dynamic>.from(res.data as Map);
       final status = (order['status'] ?? '').toString().toUpperCase();
+      final currentId = _activeOrder?['id'];
+      if (status == 'DRIVER_QUEUED') {
+        _openLinkedChatIfNeeded(order);
+        return;
+      }
+      if (currentId != null && currentId != previousId && currentId != id) {
+        return;
+      }
       unawaited(_paymentNotifier.notify(context, order, 'DRIVER'));
-      setState(() => _activeOrder = order);
-      _notifyPassengerLeaving(order);
-      _openLinkedChatIfNeeded(order);
-      unawaited(_syncActiveRoutePolyline(order));
       if (const ['COMPLETED', 'CANCELLED'].contains(status)) {
+        if (_activeOrder?['id'] != id) return;
         _activeOrderPollTimer?.cancel();
+        setState(() => _activeOrder = null);
         _activeRoutePolyline = [];
         _activeRouteCacheKey = null;
         _navSteps = const [];
@@ -2167,7 +2414,15 @@ class _DriverHomePageState extends State<DriverHomePage>
           _startNearbyPolling();
           await _loadNearby(silent: true);
         }
+        if (mounted && _activeOrder == null) {
+          await _restoreActiveOrderIfAny(ignoreDeepLink: true);
+        }
+        return;
       }
+      setState(() => _activeOrder = order);
+      _notifyPassengerLeaving(order);
+      _openLinkedChatIfNeeded(order);
+      unawaited(_syncActiveRoutePolyline(order));
     } catch (e) {
       if (!mounted) return;
       setState(() => _message = errorMessageRu(e));
@@ -2342,9 +2597,11 @@ class _DriverHomePageState extends State<DriverHomePage>
     }
   }
 
-  Future<void> _restoreActiveOrderIfAny() async {
-    final cityId =
-        Uri.tryParse(currentRouteText(context))?.queryParameters['orderId'];
+  Future<void> _restoreActiveOrderIfAny({bool ignoreDeepLink = false}) async {
+    if (!mounted) return;
+    final route =
+        ignoreDeepLink ? null : Uri.tryParse(currentRouteText(context));
+    final cityId = route?.queryParameters['orderId'];
     if (cityId != null && cityId.isNotEmpty) {
       await _loadOrderById(cityId);
       if (_activeOrder?['id'] == cityId) {
@@ -2353,8 +2610,7 @@ class _DriverHomePageState extends State<DriverHomePage>
       }
     }
     if (!mounted) return;
-    final requestedId = Uri.tryParse(currentRouteText(context))
-        ?.queryParameters['intercityRequestId'];
+    final requestedId = route?.queryParameters['intercityRequestId'];
     if (requestedId != null && requestedId.isNotEmpty) {
       await _loadActiveIntercityById(requestedId);
       if (_activeOrder?['id'] == requestedId) {
@@ -2401,6 +2657,10 @@ class _DriverHomePageState extends State<DriverHomePage>
       } else {
         await _loadOrderById(id);
       }
+      if (!_activeOrderIsIntercity &&
+          _activeOrder?['status'] == 'IN_PROGRESS') {
+        unawaited(_loadNearby(silent: true));
+      }
       final status = (_activeOrder?['status'] ?? '').toString().toUpperCase();
       if (const ['COMPLETED', 'CANCELLED'].contains(status)) {
         _activeOrderPollTimer?.cancel();
@@ -2412,8 +2672,9 @@ class _DriverHomePageState extends State<DriverHomePage>
   Future<void> _setActiveOrderStatus(String status) async {
     final id = _activeOrder?['id']?.toString();
     if (id == null || id.isEmpty) return;
+    final isIntercity = _activeOrderIsIntercity;
     try {
-      if (_activeOrderIsIntercity) {
+      if (isIntercity) {
         await _api.post(
           '/intercity/requests/$id/status',
           data: {'status': status},
@@ -2434,8 +2695,20 @@ class _DriverHomePageState extends State<DriverHomePage>
       } else {
         await _api.post('/orders/$id/status', data: {'status': status});
         if (!mounted) return;
-        setState(() => _activeOrder = {...?_activeOrder, 'status': status});
-        unawaited(_loadOrderById(id));
+        if (status == 'COMPLETED' || status == 'CANCELLED') {
+          if (_activeOrder?['id'] == id) {
+            setState(() {
+              _activeOrder = null;
+              _activeRoutePolyline = [];
+              _activeRouteCacheKey = null;
+              _navSteps = const [];
+              _navStepIndex = 0;
+            });
+          }
+        } else {
+          setState(() => _activeOrder = {...?_activeOrder, 'status': status});
+          unawaited(_loadOrderById(id));
+        }
       }
       if (status == 'DRIVER_ARRIVED' && _navSteps.isNotEmpty) {
         _announceManeuver(_navSteps.last, 0);
@@ -2448,6 +2721,9 @@ class _DriverHomePageState extends State<DriverHomePage>
         await _loadDriverProfileState();
         await _loadDriverWallet();
         if (_isOnline) _startNearbyPolling();
+        if (!isIntercity && status == 'COMPLETED' && _activeOrder == null) {
+          await _restoreActiveOrderIfAny(ignoreDeepLink: true);
+        }
         await _loadNearby(silent: true);
       }
     } catch (e) {
@@ -2573,6 +2849,10 @@ class _DriverHomePageState extends State<DriverHomePage>
       final payload = data['payload'] is Map
           ? Map<String, dynamic>.from(data['payload'] as Map)
           : <String, dynamic>{};
+      if (type == 'intercity.requests.changed' &&
+          _driverProfile?['pendingMarketOffer'] is Map) {
+        unawaited(_loadDriverProfileState(metricsOnly: true));
+      }
       if (type == 'intercity.requests.changed' ||
           type == 'driver.route.top.updated') {
         unawaited(_loadIntercityMainState());
@@ -2904,7 +3184,23 @@ class _DriverHomePageState extends State<DriverHomePage>
   String _navInstructionRu(Map<String, dynamic> step) => navigationAction(
       step, LocalizationService.currentLanguage == AppLanguage.kazakh);
 
+  bool get _canSpeakNavigation {
+    if (!_activeOrderIsIntercity) return true;
+    if (_showHomeWithActiveTrip ||
+        !const ['DRIVER_EN_ROUTE', 'IN_PROGRESS']
+            .contains(_activeOrder?['status'])) {
+      return false;
+    }
+    final orderId = '${_activeOrder?['id']}';
+    final openedPassenger = Uri.tryParse(currentRouteText(context))
+        ?.queryParameters['intercityRequestId'];
+    return _openedIntercityTripFromFeed == orderId ||
+        openedPassenger == orderId ||
+        _routeStage('active');
+  }
+
   void _announceManeuver(Map<String, dynamic> step, double km) {
+    if (!mounted || !_canSpeakNavigation) return;
     final maneuver =
         step['maneuver'] is Map ? step['maneuver'] as Map : const {};
     if (maneuver['type'] == 'depart' ||
@@ -2938,6 +3234,7 @@ class _DriverHomePageState extends State<DriverHomePage>
         '${_activeOrder?['id']}:${_activeOrder?['status'] == 'IN_PROGRESS' ? 'trip' : 'pickup'}:${maneuver['location']}:${maneuver['type']}:${maneuver['modifier']}:$kazakh';
     final previous = _spokenManeuvers[key];
     if (previous != null && previous <= threshold) return;
+    final spokenOrderId = _activeOrder?['id'];
     _spokenManeuvers[key] = threshold;
     if (_spokenManeuvers.length > 300) {
       _spokenManeuvers.remove(_spokenManeuvers.keys.first);
@@ -2948,6 +3245,11 @@ class _DriverHomePageState extends State<DriverHomePage>
         await _navigationSpeech.setSpeechRate(0.9);
         await _navigationSpeech.setPitch(1.05);
         await _navigationSpeech.setVolume(1);
+        if (!mounted ||
+            _activeOrder?['id'] != spokenOrderId ||
+            !_canSpeakNavigation) {
+          return;
+        }
         await _navigationSpeech
             .speak(navigationSpeech(step, threshold, kazakh));
       } catch (_) {
@@ -3135,6 +3437,13 @@ class _DriverHomePageState extends State<DriverHomePage>
         return;
       }
       final driverId = (order['driverId'] ?? '').toString();
+      if (status == 'DRIVER_QUEUED' &&
+          driverId == (_driverProfile?['id'] ?? '').toString()) {
+        _finishAuctionOfferWait('Следующий заказ в очереди.');
+        unawaited(_loadDriverProfileState(metricsOnly: true));
+        return;
+      }
+
       if (driverId.isNotEmpty &&
           status != 'SEARCHING_DRIVER' &&
           driverId == (_driverProfile?['id'] ?? '').toString()) {
@@ -3204,7 +3513,8 @@ class _DriverHomePageState extends State<DriverHomePage>
     });
     if (_isOnline && _activeOrder == null) {
       _startNearbyPolling();
-      unawaited(_loadNearby(silent: true));
+      unawaited(_refreshCityFeed());
+      unawaited(_loadNearby(silent: true, urgent: true));
     }
   }
 
@@ -4054,6 +4364,8 @@ class _DriverHomePageState extends State<DriverHomePage>
       onTap: () async {
         setState(() {
           _activeOrder = request;
+          _showHomeWithActiveTrip = false;
+          _openedIntercityTripFromFeed = '${request['id']}';
           _message = 'Заказ открыт.';
         });
         _notifyPassengerLeaving(request);
@@ -4168,7 +4480,13 @@ class _DriverHomePageState extends State<DriverHomePage>
           (_activeOrder?['status'] ?? '').toString().toUpperCase();
       final hasActiveOrder = _activeOrder != null &&
           !const ['COMPLETED', 'CANCELLED'].contains(activeOrderStatus);
-      return hasActiveOrder
+      final openedPassenger = Uri.tryParse(currentRouteText(context))
+          ?.queryParameters['intercityRequestId'];
+      return hasActiveOrder &&
+              (!_activeOrderIsIntercity ||
+                  _isDeliveryTrip(_activeOrder) ||
+                  _openedIntercityTripFromFeed == '${_activeOrder?['id']}' ||
+                  openedPassenger == '${_activeOrder?['id']}')
           ? _activeDriverTripScaffold(activeOrderStatus)
           : _boardDriverHomeScreen();
     }
@@ -4202,6 +4520,7 @@ class _DriverHomePageState extends State<DriverHomePage>
 
   Widget _activeDriverTripScaffold(String activeOrderStatus) {
     final order = _activeOrder!;
+    final queued = _driverProfile?['queuedCityOrder'];
     final action = _primaryRideAction(activeOrderStatus);
     final nav = _currentNavInfo();
     final remaining = _distanceToActiveDestinationKm();
@@ -4210,6 +4529,7 @@ class _DriverHomePageState extends State<DriverHomePage>
       message: _rideStatusMessage,
       details: [
         ...freightDetails(order),
+        if (queued is Map) 'Следующий заказ в очереди',
         if (_activeOrderIsIntercity &&
             DateTime.tryParse('${order['date']}') != null)
           'Выезд: ${formatRouteDeparture(DateTime.parse(order['date'].toString()))}. Бронь сохранена. Можно вернуться на главную.',
@@ -4232,6 +4552,12 @@ class _DriverHomePageState extends State<DriverHomePage>
       onRefresh: () => _activeOrderIsIntercity
           ? _loadActiveIntercityById(order['id'].toString())
           : _loadOrderById(order['id'].toString()),
+      onQueuedChat: queued is Map
+          ? () => _openActiveOrderChat({
+                'id': queued['id'],
+                'status': 'DRIVER_QUEUED',
+              })
+          : null,
       onCancel: _activeOrderIsIntercity &&
               !['IN_PROGRESS', 'COMPLETED', 'CANCELLED']
                   .contains(activeOrderStatus)
@@ -4337,7 +4663,7 @@ class _DriverHomePageState extends State<DriverHomePage>
       return;
     }
     await _accept(id);
-    if (!mounted) return;
+    if (!mounted || _activeOrder?['id'] != id) return;
     _goDriverBoard('chosen');
   }
 
@@ -4352,22 +4678,19 @@ class _DriverHomePageState extends State<DriverHomePage>
 
   Future<void> _markBoardArrived() async {
     if (_activeOrder == null) {
-      setState(() => _message = 'Статус обновлён: водитель на месте');
-      _goDriverBoard('active');
+      setState(() => _message = 'Сначала откройте принятый заказ.');
       return;
     }
     await _setActiveOrderStatus('DRIVER_ARRIVED');
-    if (!mounted) return;
+    if (!mounted || _activeOrder?['status'] != 'DRIVER_ARRIVED') return;
     _goDriverBoard('active');
   }
 
   Future<void> _callBoardPassenger() async {
-    if (mounted) setState(() => _message = 'Звонок пассажиру запрошен');
     final order = _activeOrder;
     if (order == null) {
-      const phone = '+79991234567';
-      await Clipboard.setData(const ClipboardData(text: phone));
-      if (mounted) setState(() => _message = 'Номер скопирован: $phone');
+      setState(
+          () => _message = 'Звонок пассажиру доступен после принятия заказа.');
       return;
     }
     await _callPassenger(order);
@@ -4402,71 +4725,22 @@ class _DriverHomePageState extends State<DriverHomePage>
         .toList();
   }
 
-  Future<void> _showAuctionBoard() async {
+  Future<void> _refreshCityFeed() async {
+    final requestId = ++_cityFeedRequestId;
+    try {
+      final orders = await _loadOpenAuctions();
+      if (mounted && requestId == _cityFeedRequestId) {
+        setState(() => _cityFeedOrders = orders);
+      }
+    } catch (_) {
+      // Keep the feed available during a temporary network failure.
+    }
+  }
+
+  Future<void> _openCityFeedOrder(Map<String, dynamic> order) async {
     if (_auctionBoardOpen) return;
     _auctionBoardOpen = true;
-    Future<List<Map<String, dynamic>>>? orders =
-        _isOnline ? _loadOpenAuctions() : null;
     try {
-      final order = await showDialog<Map<String, dynamic>>(
-        context: context,
-        builder: (dialog) => StatefulBuilder(
-          builder: (context, update) => AlertDialog(
-            title: const Text('Аукционные заказы'),
-            content: SizedBox(
-              width: 430,
-              child: orders == null
-                  ? const Text(
-                      'Выйдите на линию, чтобы увидеть доступные заказы.')
-                  : FutureBuilder<List<Map<String, dynamic>>>(
-                      future: orders,
-                      builder: (_, snapshot) {
-                        if (snapshot.connectionState != ConnectionState.done) {
-                          return const Center(
-                              child: CircularProgressIndicator());
-                        }
-                        if (snapshot.hasError) {
-                          return Text(errorMessageRu(snapshot.error!));
-                        }
-                        final available = snapshot.data ?? [];
-                        if (available.isEmpty) {
-                          return const Text(
-                              'Пока нет открытых аукционов рядом.');
-                        }
-                        return SingleChildScrollView(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              for (final item in available)
-                                ListTile(
-                                  title: Text(
-                                      '${item['fromAddress']} → ${item['toAddress']}'),
-                                  subtitle: Text(
-                                      '${item['price']} ${rideCurrencySymbol(item)}'),
-                                  trailing: const Icon(Icons.chevron_right),
-                                  onTap: () => Navigator.pop(dialog, item),
-                                ),
-                            ],
-                          ),
-                        );
-                      },
-                    ),
-            ),
-            actions: [
-              if (orders != null)
-                TextButton(
-                  onPressed: () => update(() => orders = _loadOpenAuctions()),
-                  child: const Text('Обновить'),
-                ),
-              TextButton(
-                onPressed: () => Navigator.pop(dialog),
-                child: const Text('Закрыть'),
-              ),
-            ],
-          ),
-        ),
-      );
-      if (!mounted || order == null) return;
       final price = await showDialog<double>(
         context: context,
         builder: (dialog) => TaxiPriceOfferDialog(
@@ -4480,6 +4754,7 @@ class _DriverHomePageState extends State<DriverHomePage>
       if (mounted && price != null) {
         _stopOfferAlarmIfMatches('${order['id']}');
         await _sendAuctionOffer('${order['id']}', price.toString());
+        await _refreshCityFeed();
       }
     } finally {
       _auctionBoardOpen = false;
@@ -4528,6 +4803,12 @@ class _DriverHomePageState extends State<DriverHomePage>
                             onPressed: () => Navigator.pop(ctx),
                             icon: const Icon(Icons.close_rounded)),
                       ]),
+                      DriverDailyBonusCard(
+                        bonus: _driverProfile?['dailyBonus'] is Map
+                            ? Map<String, dynamic>.from(
+                                _driverProfile!['dailyBonus'] as Map)
+                            : null,
+                      ),
                       _driverDashboardMetrics(onBalance: () {
                         Navigator.pop(ctx);
                         context.push('/driver/wallet');
@@ -4564,242 +4845,399 @@ class _DriverHomePageState extends State<DriverHomePage>
     );
   }
 
+  double _feedDistance(Map<String, dynamic> order) {
+    final distance = order['distanceKm'];
+    if (distance is num && distance.isFinite && distance >= 0) {
+      return distance.toDouble();
+    }
+    final lat = order['fromLat'];
+    final lng = order['fromLng'];
+    final position = _lastGpsPoint;
+    if (position != null &&
+        lat is num &&
+        lng is num &&
+        lat.isFinite &&
+        lng.isFinite) {
+      return _distanceKm(position.latitude, position.longitude, lat.toDouble(),
+          lng.toDouble());
+    }
+    return double.infinity;
+  }
+
+  List<Map<String, dynamic>> _feedOrders() {
+    final byId = <String, Map<String, dynamic>>{};
+    final source = [
+      ..._nearby.whereType<Map>().map(Map<String, dynamic>.from),
+      ..._matchingIntercityRequests
+          .map((order) => {'requestType': 'INTERCITY', ...order}),
+      if (_isOnline) ..._cityFeedOrders,
+    ];
+    for (final order in source) {
+      final type = '${order['requestType'] ?? order['mode'] ?? ''}';
+      final belongs = switch (_feedTab) {
+        0 => ['CITY_AUCTION', 'CITY_FIXED', 'CITY'].contains(type),
+        1 => type == 'INTERCITY',
+        _ => switch (_deliveryFeedTab) {
+            0 => ['DELIVERY_CITY', 'DELIVERY'].contains(type),
+            1 => ['DELIVERY_INTERCITY', 'DELIVERY_RF'].contains(type),
+            _ => type == 'CARGO',
+          },
+      };
+      if (belongs) byId['${order['id']}'] = order;
+    }
+    return byId.values.toList()
+      ..sort((a, b) {
+        final notificationPriority =
+            (_isLiveInvitation(b, _highlightedInvitationId) ? 1 : 0)
+                .compareTo(_isLiveInvitation(a, _highlightedInvitationId) ? 1 : 0);
+        if (notificationPriority != 0) return notificationPriority;
+        final priority = (b['invited'] == true ? 1 : 0)
+            .compareTo(a['invited'] == true ? 1 : 0);
+        if (priority != 0) return priority;
+        final distance = _feedDistance(a).compareTo(_feedDistance(b));
+        return distance != 0 ? distance : '${a['id']}'.compareTo('${b['id']}');
+      });
+  }
+
+  Widget _feedTabs(List<String> labels, int index, ValueChanged<int> select) =>
+      Row(children: [
+        for (var i = 0; i < labels.length; i++)
+          Expanded(
+            child: TextButton(
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 2),
+                backgroundColor: index == i
+                    ? Theme.of(context).colorScheme.secondaryContainer
+                    : null,
+              ),
+              onPressed: () => select(i),
+              child: Text(labels[i], textAlign: TextAlign.center),
+            ),
+          ),
+      ]);
+
+  Future<void> _refreshPublishedRouteCount() async {
+    final generation = ++_routeCountGeneration;
+    try {
+      final response = await _api.get('/driver/intercity/routes');
+      if (mounted &&
+          generation == _routeCountGeneration &&
+          response.data is List) {
+        setState(() => _publishedRouteCount = (response.data as List).length);
+      }
+    } catch (_) {
+      // The routes sheet can retry independently of the order feed.
+    }
+  }
+
+  Future<void> _openDriverRoutesSheet(DriverRouteSheet sheet) async {
+    final published = await showModalBottomSheet<bool>(
+      context: context,
+      useSafeArea: true,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (_) => DriverTripCreatePage(apiClient: _api, routeSheet: sheet),
+    );
+    if (!mounted) return;
+    if (published == true) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Маршрут опубликован')));
+    }
+    unawaited(_refreshPublishedRouteCount());
+    unawaited(_loadIntercityMainState());
+  }
+
   Widget _boardDriverHomeScreen() {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    final displayOnline = _pendingOnlineValue ?? _isOnline;
+    final orders = _feedOrders();
+    final passengers = _activeIntercityRequests
+        .where((trip) => trip['requestType'] == 'INTERCITY')
+        .toList();
+    final online = _pendingOnlineValue ?? _isOnline;
+    final marketOffer = _driverProfile?['pendingMarketOffer'];
+    final pendingMarketOfferId =
+        marketOffer is Map ? marketOffer['id']?.toString() : null;
+    final waitingCityOfferId = _waitingAuctionOfferId;
     return Scaffold(
-      extendBody: true,
-      bottomNavigationBar: SafeArea(
-          top: false,
-          child: ClipRRect(
-              borderRadius:
-                  const BorderRadius.vertical(top: Radius.circular(24)),
-              child: _boardDriverBottomNav(isDark, 0))),
-      body: Stack(fit: StackFit.expand, children: [
-        Positioned.fill(child: _boardDriverSoftMap(isDark)),
-        SafeArea(
-            child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
+      bottomNavigationBar: const DriverBottomNav(currentIndex: 0),
+      body: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: Column(children: [
             Row(key: _homeControlsKey, children: [
               Expanded(
-                  child: Material(
-                color: displayOnline
-                    ? AppTheme.primaryColor
-                    : theme.colorScheme.surface,
-                elevation: 4,
-                shadowColor: Colors.black12,
-                borderRadius: BorderRadius.circular(28),
-                child: InkWell(
+                child: OutlinedButton.icon(
                   key: const ValueKey('driver-online-toggle'),
-                  borderRadius: BorderRadius.circular(28),
-                  onTap: _switchBusy ? null : () => _setOnline(!_isOnline),
-                  child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 18, vertical: 16),
-                      child: Row(children: [
-                        Icon(Icons.circle,
-                            size: 10,
-                            color: displayOnline
-                                ? Colors.white
-                                : theme.colorScheme.onSurfaceVariant),
-                        const SizedBox(width: 10),
-                        Expanded(
-                            child: Text(
-                                displayOnline ? 'На линии' : 'Выйти на линию',
-                                style: TextStyle(
-                                    fontWeight: FontWeight.w800,
-                                    fontSize: 15,
-                                    color: displayOnline
-                                        ? Colors.white
-                                        : theme.colorScheme.onSurface))),
-                        if (_switchBusy)
-                          SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: displayOnline
-                                      ? Colors.white
-                                      : AppTheme.primaryColor))
-                        else
-                          Icon(Icons.power_settings_new_rounded,
-                              color: displayOnline
-                                  ? Colors.white
-                                  : theme.colorScheme.onSurface),
-                      ])),
+                  onPressed: _switchBusy ? null : () => _setOnline(!_isOnline),
+                  icon: const Icon(Icons.power_settings_new_rounded),
+                  label: Text(online ? 'На линии' : 'Выйти на линию'),
                 ),
-              )),
-              const SizedBox(width: 10),
-              Material(
-                color: theme.colorScheme.surface,
-                shape: const CircleBorder(),
-                elevation: 4,
-                shadowColor: Colors.black12,
-                child: Builder(
-                    builder: (anchorContext) => IconButton(
+              ),
+              Builder(
+                  builder: (anchor) => IconButton(
                         key: const ValueKey('driver-metrics-popover-button'),
                         tooltip: 'Показатели водителя',
-                        padding: const EdgeInsets.all(14),
+                        onPressed: () => _showDashboardPopover(anchor),
                         icon: const Icon(Icons.dashboard_outlined),
-                        onPressed: () => _showDashboardPopover(anchorContext))),
-              ),
-              const SizedBox(width: 8),
-              Material(
-                color: theme.colorScheme.surface,
-                shape: const CircleBorder(),
-                elevation: 4,
-                child: IconButton(
-                  key: const ValueKey('driver-auction-board-button'),
-                  tooltip: 'Аукционные заказы',
-                  padding: const EdgeInsets.all(14),
-                  icon: const Icon(Icons.list_alt_rounded),
-                  onPressed: _showAuctionBoard,
-                ),
-              ),
+                      )),
             ]),
-            if (_showHomeWithActiveTrip && _activeOrder != null)
-              Card(
-                  child: ListTile(
-                title: const Text('Забронированная поездка'),
-                subtitle: Text(
-                    '${_activeOrder!['fromAddress'] ?? ''} → ${_activeOrder!['toAddress'] ?? ''}'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => setState(() => _showHomeWithActiveTrip = false),
-              )),
-            if (_isWaitingAuctionDecision) ...[
-              const SizedBox(height: 12),
-              Container(
-                key: const ValueKey('driver-auction-response-wait'),
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                    color: theme.colorScheme.surface,
-                    borderRadius: BorderRadius.circular(18)),
-                child: Column(mainAxisSize: MainAxisSize.min, children: [
-                  Row(children: [
-                    const Icon(Icons.hourglass_top_rounded,
-                        color: AppTheme.primaryColor),
-                    const SizedBox(width: 10),
-                    const Expanded(
-                        child: Text('Ждём подтверждения пассажира',
-                            style: TextStyle(fontWeight: FontWeight.w700))),
-                    Text('$_auctionWaitSecondsLeft с'),
-                  ]),
-                  const SizedBox(height: 10),
-                  LinearProgressIndicator(value: _auctionWaitSecondsLeft / 60),
-                ]),
+            _feedTabs(['Город', 'Межгород', 'Доставка'], _feedTab, (index) {
+              setState(() => _feedTab = index);
+              if (index == 1) unawaited(_refreshPublishedRouteCount());
+            }),
+            if (_feedTab == 1)
+              Wrap(
+                spacing: 6,
+                children: [
+                  TextButton.icon(
+                    onPressed: () =>
+                        _openDriverRoutesSheet(DriverRouteSheet.publish),
+                    icon: const Icon(Icons.add),
+                    label: const Text('Опубликовать маршрут'),
+                  ),
+                  TextButton.icon(
+                    onPressed: () =>
+                        _openDriverRoutesSheet(DriverRouteSheet.routes),
+                    icon: const Icon(Icons.route_outlined),
+                    label: Text(_publishedRouteCount == null
+                        ? 'Мои маршруты'
+                        : 'Мои маршруты ($_publishedRouteCount)'),
+                  ),
+                ],
               ),
-            ],
-            const SizedBox(height: 12),
-            DriverDailyBonusCard(
-                bonus: _driverProfile?['dailyBonus'] is Map
-                    ? Map<String, dynamic>.from(
-                        _driverProfile!['dailyBonus'] as Map)
-                    : null),
-          ]),
-        )),
-        if (_matchingIntercityRequests.isNotEmpty)
-          Positioned(
-              left: 16,
-              right: 16,
-              bottom: 12,
-              child: SafeArea(
-                  top: false,
-                  child: ConstrainedBox(
-                      constraints: BoxConstraints(
-                          maxHeight: MediaQuery.sizeOf(context).height * .50),
-                      child: ListView(shrinkWrap: true, children: [
-                        for (final request in _matchingIntercityRequests)
-                          IntercityRequestCard(
-                              request: request,
-                              accepting: _acceptingIntercityRequests
-                                  .contains('${request['id']}'),
-                              onAccept: request['requestType'] == 'INTERCITY'
-                                  ? () => _acceptMatchedPassengerPrice(request)
-                                  : null,
-                              onOffer: () =>
-                                  _showMatchedIntercityOffer(request)),
-                      ])))),
-      ]),
-    );
-  }
-
-  Widget _boardDriverBottomNav(bool isDark, int index) {
-    final items = [
-      (Icons.home_rounded, 'Главная'),
-      (Icons.local_taxi_rounded, 'Заказы'),
-      (Icons.chat_bubble_outline_rounded, 'Сообщения'),
-      (Icons.person_outline_rounded, 'Профиль'),
-    ];
-    return Container(
-      height: 72,
-      decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF0B0D1A) : Colors.white,
-        border: Border(
-          top: BorderSide(
-            color: isDark ? Colors.white12 : const Color(0xFFE8E3F6),
-          ),
-        ),
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceAround,
-        children: [
-          for (var i = 0; i < items.length; i++)
-            Expanded(
-              child: InkWell(
-                onTap: () => _handleBoardDriverBottomNav(i),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(
-                      items[i].$1,
-                      color: i == index
-                          ? AppTheme.primaryColor
-                          : (isDark ? Colors.white54 : const Color(0xFF8B8A9D)),
-                      size: 22,
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      items[i].$2,
-                      style: TextStyle(
-                        color: i == index
-                            ? AppTheme.primaryColor
-                            : (isDark
-                                ? Colors.white54
-                                : const Color(0xFF8B8A9D)),
-                        fontWeight: FontWeight.w700,
-                        fontSize: 10,
+            if (_feedTab == 2)
+              _feedTabs(['По городу', 'Межгород', 'Грузовые'], _deliveryFeedTab,
+                  (index) => setState(() => _deliveryFeedTab = index)),
+            if (_feedTab == 1 && passengers.isNotEmpty)
+              TextButton.icon(
+                icon: const Icon(Icons.people_outline),
+                label: Text('Мои пассажиры (${passengers.length})'),
+                onPressed: () {
+                  showModalBottomSheet<void>(
+                    context: context,
+                    builder: (sheet) => SafeArea(
+                      child: ListView(
+                        shrinkWrap: true,
+                        padding: const EdgeInsets.all(12),
+                        children: [
+                          for (final trip in passengers)
+                            ListTile(
+                              title: Text(
+                                  '${(trip['passenger'] as Map?)?['name'] ?? 'Пассажир'}'),
+                              subtitle: Text(
+                                  '${trip['fromAddress'] ?? trip['fromCity']} → ${trip['toAddress'] ?? trip['toCity']}'),
+                              trailing: const Icon(Icons.chevron_right),
+                              onTap: () {
+                                Navigator.pop(sheet);
+                                setState(() {
+                                  _activeOrder = trip;
+                                  _showHomeWithActiveTrip = false;
+                                  _openedIntercityTripFromFeed =
+                                      '${trip['id']}';
+                                });
+                                _startActiveOrderPolling('${trip['id']}');
+                                unawaited(_syncActiveRoutePolyline(trip));
+                              },
+                            ),
+                        ],
                       ),
                     ),
-                  ],
+                  );
+                },
+              ),
+            if (_isWaitingAuctionDecision)
+              ListTile(
+                key: const ValueKey('driver-auction-response-wait'),
+                dense: true,
+                title: const Text('Ждём подтверждения пассажира'),
+                trailing: waitingCityOfferId == null
+                    ? Text('$_auctionWaitSecondsLeft с')
+                    : TextButton(
+                        onPressed: _withdrawingOffer
+                            ? null
+                            : () => _withdrawPendingOffer(
+                                id: waitingCityOfferId, market: false),
+                        child: Text('Отозвать · $_auctionWaitSecondsLeft с'),
+                      ),
+              )
+            else if (pendingMarketOfferId != null)
+              ListTile(
+                dense: true,
+                title: const Text('Ждём ответа на предложение'),
+                trailing: TextButton(
+                  onPressed: _withdrawingOffer
+                      ? null
+                      : () => _withdrawPendingOffer(
+                          id: pendingMarketOfferId, market: true),
+                  child: const Text('Отозвать'),
                 ),
               ),
+            Expanded(
+              child: LayoutBuilder(builder: (context, constraints) {
+                final extent = (constraints.maxHeight / 5).clamp(48.0, 72.0);
+                return RefreshIndicator(
+                  onRefresh: () async {
+                    await _loadIntercityMainState();
+                    if (_isOnline) await _loadNearby(silent: true);
+                  },
+                  child: orders.isEmpty
+                      ? ListView(
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          children: [
+                            ListTile(
+                                title: Text(online
+                                    ? 'В этом разделе пока нет заказов'
+                                    : 'Выйдите на линию, чтобы получать заказы')),
+                          ],
+                        )
+                      : ListView.builder(
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          itemExtent: extent,
+                          itemCount: orders.length,
+                          itemBuilder: (_, index) =>
+                              _feedOrderTile(orders[index]),
+                        ),
+                );
+              }),
             ),
-        ],
+          ]),
+        ),
       ),
     );
   }
 
-  void _handleBoardDriverBottomNav(int index) {
-    switch (index) {
-      case 0:
-        return;
-      case 1:
-        context.go('/driver/trip-create');
-        return;
-      case 2:
-        if (_activeOrder == null) {
-          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-            content: Text('Сообщения доступны после принятия заказа.'),
-          ));
-          return;
+  Widget _feedOrderTile(Map<String, dynamic> order) {
+    final distance = _feedDistance(order);
+    final title =
+        '${order['fromAddress'] ?? order['fromManualAddress'] ?? order['fromAddressLabel'] ?? order['fromCity'] ?? 'Подача'} → '
+        '${order['toAddress'] ?? order['toManualAddress'] ?? order['toAddressLabel'] ?? order['toCity'] ?? 'Назначение'}';
+    final invited = order['invited'] == true;
+    final fromNotification = _isLiveInvitation(order, _highlightedInvitationId);
+    final subtitle = [
+      if (fromNotification) 'Из уведомления',
+      if (invited) 'Предложено вам',
+      if (order['noBargain'] == true) 'Без торга',
+      if (distance.isFinite) '${distance.toStringAsFixed(1)} км до подачи',
+      if (order['myOffer'] is Map)
+        'Моё предложение: ${(order['myOffer'] as Map)['price']}',
+    ].join(' · ');
+    final colors = Theme.of(context).colorScheme;
+    final border = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(12),
+      side: BorderSide(
+        color: fromNotification || invited
+            ? colors.primary
+            : colors.outlineVariant,
+        width: fromNotification ? 2 : 1,
+      ),
+    );
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Material(
+        color: fromNotification
+            ? colors.secondaryContainer
+            : invited
+                ? colors.primaryContainer
+                : colors.surfaceContainerLow,
+        shape: border,
+        clipBehavior: Clip.antiAlias,
+        child: ListTile(
+          key: ValueKey('driver-feed-order-${order['id']}'),
+          selected: fromNotification,
+          dense: true,
+          minVerticalPadding: 0,
+          visualDensity: VisualDensity.compact,
+          contentPadding: const EdgeInsets.symmetric(horizontal: 10),
+          title: Text(title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontWeight: FontWeight.w700)),
+          subtitle: subtitle.isEmpty
+              ? null
+              : Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis),
+          trailing: order['price'] == null
+              ? const Icon(Icons.chevron_right)
+              : Text(
+                  '${formatWalletAmount(order['price'])} ${rideCurrencySymbol(order)}',
+                  style: TextStyle(
+                      color: colors.primary, fontWeight: FontWeight.w800),
+                ),
+          onTap: () => _openFeedOrder(order),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openFeedOrder(Map<String, dynamic> order) async {
+    final isRequest =
+        _matchingIntercityRequests.any((row) => row['id'] == order['id']);
+    if (!isRequest) {
+      if (order['requestType'] == 'CITY_AUCTION' ||
+          order['priceSource'] == 'DRIVER_OFFER') {
+        await _openCityFeedOrder(order);
+      } else {
+        await _showOfferAcceptDialog(order);
+      }
+      return;
+    }
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheet) => SafeArea(
+        child: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+          IntercityRequestCard(
+            request: order,
+            accepting: _acceptingIntercityRequests.contains('${order['id']}'),
+            onAccept: order['requestType'] == 'INTERCITY' &&
+                    order['noBargain'] != true &&
+                    (order['price'] as num? ?? 0) > 0
+                ? () => Navigator.pop(sheet, 'accept')
+                : null,
+            onOffer: () => Navigator.pop(
+                sheet, order['noBargain'] == true ? 'exact' : 'offer'),
+          ),
+          if (order['requestType'] == 'INTERCITY' && order['noBargain'] == true)
+            TextButton.icon(
+              onPressed: () => Navigator.pop(sheet, 'offer'),
+              icon: const Icon(Icons.schedule),
+              label: const Text('Предложить время'),
+            ),
+          if (order['invited'] == true)
+            TextButton(
+              onPressed: () => Navigator.pop(sheet, 'decline'),
+              child: const Text('Отклонить'),
+            ),
+        ])),
+      ),
+    );
+    if (!mounted) return;
+    if (action == 'offer') await _showMatchedIntercityOffer(order);
+    if (action == 'exact') {
+      try {
+        await _api.post('/intercity/requests/${order['id']}/offers', data: {
+          'price': order['price'],
+          'seats': order['seats'] ?? 1,
+        });
+        await _loadIntercityMainState();
+      } catch (error) {
+        if (mounted) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(SnackBar(content: Text(errorMessageRu(error))));
         }
-        _openActiveOrderChat(_activeOrder!);
-        return;
-      case 3:
-        context.go('/driver/profile');
-        return;
+      }
+    }
+    if (action == 'accept') await _acceptMatchedPassengerPrice(order);
+    if (action == 'decline') {
+      try {
+        await _api
+            .post('/intercity/requests/${order['id']}/decline-invitation');
+        await _loadIntercityMainState();
+      } catch (error) {
+        if (mounted) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(SnackBar(content: Text(errorMessageRu(error))));
+        }
+      }
     }
   }
 
@@ -4917,7 +5355,6 @@ class _DriverHomePageState extends State<DriverHomePage>
     final to = (order?['toAddress'] ?? 'Точка назначения').toString();
     final price = _formatDriverMoney(order?['price']);
     final payment = paymentMethodLabel(order?['paymentMethod']?.toString());
-    final vehicleClass = vehicleClassLabel(order?['vehicleClass']?.toString());
     final distance = (order?['distanceKm'] as num?)?.toStringAsFixed(0);
     final duration = order?['durationMinutes'] is num
         ? '~ ${(order!['durationMinutes'] as num).toStringAsFixed(0)} мин'
@@ -4984,13 +5421,6 @@ class _DriverHomePageState extends State<DriverHomePage>
                       to: to,
                     ),
                     const SizedBox(height: 12),
-                    _boardDriverInfoRow(
-                      icon: Icons.directions_car_filled_rounded,
-                      title: 'Класс',
-                      value: vehicleClass,
-                      trailing: vehicleClass,
-                    ),
-                    const SizedBox(height: 8),
                     _boardDriverInfoRow(
                       icon: Icons.credit_card_rounded,
                       title: 'Оплата',
@@ -5358,7 +5788,6 @@ class _DriverHomePageState extends State<DriverHomePage>
     final to = (order?['toAddress'] ?? 'Точка назначения').toString();
     final price = _formatDriverMoney(order?['price']);
     final payment = paymentMethodLabel(order?['paymentMethod']?.toString());
-    final vehicleClass = vehicleClassLabel(order?['vehicleClass']?.toString());
     final dateText =
         (order?['scheduledAt'] ?? order?['createdAt'] ?? 'Дата уточняется')
             .toString();
@@ -5439,13 +5868,6 @@ class _DriverHomePageState extends State<DriverHomePage>
                     ),
                     const SizedBox(height: 10),
                     _boardDriverInfoRow(
-                      icon: Icons.directions_car_filled_rounded,
-                      title: 'Класс',
-                      value: vehicleClass,
-                      trailing: '',
-                    ),
-                    const SizedBox(height: 8),
-                    _boardDriverInfoRow(
                       icon: Icons.credit_card_rounded,
                       title: 'Оплата',
                       value: payment,
@@ -5497,16 +5919,6 @@ class _DriverHomePageState extends State<DriverHomePage>
                           ),
                         ),
                       ],
-                    ),
-                    const SizedBox(height: 16),
-                    const Center(
-                      child: Text(
-                        'Отменить заказ',
-                        style: TextStyle(
-                          color: AppTheme.primaryColor,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
                     ),
                   ],
                 ),
@@ -5749,7 +6161,6 @@ class _DriverHomePageState extends State<DriverHomePage>
           Row(
             children: [
               Expanded(child: _boardMiniInfoPlain('Пассажир', '1')),
-              Expanded(child: _boardMiniInfoPlain('Класс', 'Комфорт')),
             ],
           ),
         ],

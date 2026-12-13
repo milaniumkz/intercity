@@ -1,5 +1,5 @@
 name: intercity_admin
-description: INTERCITY Admin Web Panel
+description: InterCity administration and mobile technical panels
 publish_to: 'none'
 version: 1.0.0+1
 
@@ -15,6 +15,11 @@ dependencies:
   dio: ^5.4.0
   cupertino_icons: ^1.0.6
   web: ^1.1.1
+  flutter_secure_storage:
+    path: ../../packages/flutter_secure_storage_native
+  firebase_core: ^3.15.1
+  firebase_messaging: ^15.2.6
+  video_player: ^2.10.1
 
 dev_dependencies:
   flutter_test:

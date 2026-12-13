@@ -81,5 +81,14 @@ String _normalizeAddress(dynamic raw, {required String fallback}) {
   return text;
 }
 
-String driverOfferIdentity(Map<String, dynamic> order) =>
-    '${order['id'] ?? ''}:${order['offerExpiresAt'] ?? order['dispatchExpiresAt'] ?? ''}';
+bool isIntercityRideOffer(Map<String, dynamic> offer) {
+  final type = offer['requestType']?.toString().toUpperCase();
+  return type == 'INTERCITY' ||
+      ((type == null || type.isEmpty) && offer['mode'] == 'INTERCITY');
+}
+
+String driverOfferIdentity(Map<String, dynamic> order) {
+  final id = order['id']?.toString() ?? '';
+  if (id.isEmpty || isIntercityRideOffer(order)) return id;
+  return "$id:${order['offerExpiresAt'] ?? order['dispatchExpiresAt'] ?? ''}";
+}

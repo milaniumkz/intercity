@@ -151,6 +151,30 @@ export class DriverIntercityRouteDto {
     @IsString()
     toCity: string;
 
+    @IsOptional()
+    @IsNumber()
+    @Min(-90)
+    @Max(90)
+    fromLat?: number;
+
+    @IsOptional()
+    @IsNumber()
+    @Min(-180)
+    @Max(180)
+    fromLng?: number;
+
+    @IsOptional()
+    @IsNumber()
+    @Min(-90)
+    @Max(90)
+    toLat?: number;
+
+    @IsOptional()
+    @IsNumber()
+    @Min(-180)
+    @Max(180)
+    toLng?: number;
+
     @ApiPropertyOptional({ example: 4 })
     @IsOptional()
     @IsInt()

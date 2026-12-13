@@ -22,6 +22,7 @@ import '../../../core/services/sse_service.dart';
 import '../../../core/theme/theme_controller.dart';
 import '../../../core/utils/error_message_ru.dart';
 import '../../../core/utils/navigation_back.dart';
+import '../../../core/utils/request_flow_utils.dart';
 import '../../../core/widgets/ic_premium.dart';
 import '../../../core/widgets/intercity_map_fallback.dart';
 import '../../../core/widgets/road_route_layer.dart';
@@ -256,7 +257,7 @@ class _OrderSearchingPageState extends State<OrderSearchingPage> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Заказ отменён. Можно создать новый.')),
       );
-      context.go('/order?reset=${DateTime.now().millisecondsSinceEpoch}');
+      context.go(freshPassengerBookingRoute(_bookingRequestType(_order)));
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(
@@ -321,6 +322,14 @@ class _OrderSearchingPageState extends State<OrderSearchingPage> {
     });
   }
 
+  String _bookingRequestType(Map<String, dynamic>? order) =>
+      order?['requestType']?.toString() ??
+      switch (order?['mode']) {
+        'CARGO' => requestTypeCargo,
+        'DELIVERY' => requestTypeDeliveryCity,
+        _ => requestTypeCityAuction,
+      };
+
   Future<void> _loadOrder({bool urgent = false}) async {
     if (!mounted) return;
     if (_refreshing) {
@@ -341,7 +350,7 @@ class _OrderSearchingPageState extends State<OrderSearchingPage> {
       if (status == 'CANCELLED') {
         if (!mounted) return;
         _stopPollingFallback();
-        context.go('/order?reset=${Uri.encodeComponent(widget.orderId)}');
+        context.go(freshPassengerBookingRoute(_bookingRequestType(order)));
         return;
       }
       // A late response must not overwrite cancellation being processed locally.
@@ -452,7 +461,7 @@ class _OrderSearchingPageState extends State<OrderSearchingPage> {
   void _goToOrderComposer() {
     if (!mounted || _completionRedirecting) return;
     _completionRedirecting = true;
-    context.go('/order?reset=${DateTime.now().millisecondsSinceEpoch}');
+    context.go(freshPassengerBookingRoute(_bookingRequestType(_order)));
   }
 
   (LatLng?, LatLng?, LatLng?) _extractPoints(Map<String, dynamic> order) {
@@ -527,7 +536,8 @@ class _OrderSearchingPageState extends State<OrderSearchingPage> {
       _acceptingOfferId = id;
     });
     try {
-      final response = await _api.post('/orders/offers/$id/accept');
+      final response = await _api.post('/orders/offers/$id/accept',
+          data: {'expectedPrice': offer['price']});
       if (!mounted) return;
       final accepted = response.data;
       if (accepted is Map &&
@@ -596,6 +606,8 @@ class _OrderSearchingPageState extends State<OrderSearchingPage> {
         return 'Заказ создан. Начинаем поиск водителя...';
       case 'SEARCHING_DRIVER':
         return 'Ищем ближайшего водителя...';
+      case 'DRIVER_QUEUED':
+        return 'Водитель завершает текущую поездку и затем выедет к вам.';
       case 'DRIVER_ASSIGNED':
         return 'Водитель назначен.';
       case 'DRIVER_EN_ROUTE':
@@ -655,6 +667,8 @@ class _OrderSearchingPageState extends State<OrderSearchingPage> {
         : null;
     final name = (user?['name'] ?? 'Водитель').toString();
     switch (status) {
+      case 'DRIVER_QUEUED':
+        return ('Водитель назначен', '$name завершает текущую поездку.');
       case 'DRIVER_ASSIGNED':
       case 'DRIVER_EN_ROUTE':
         return ('Водитель назначен', '$name принял заказ и едет к вам.');
@@ -695,6 +709,7 @@ class _OrderSearchingPageState extends State<OrderSearchingPage> {
       case 'SEARCHING_DRIVER':
       case 'CREATED':
         return 0;
+      case 'DRIVER_QUEUED':
       case 'DRIVER_ASSIGNED':
         return 1;
       case 'DRIVER_EN_ROUTE':
@@ -801,7 +816,12 @@ class _OrderSearchingPageState extends State<OrderSearchingPage> {
         RidePaymentInstructions(trip: _order),
         VtbTripPaymentPanel(
             api: _api, kind: 'CITY', tripId: widget.orderId, trip: _order),
-        const PassengerBottomNav(currentIndex: 0),
+        PassengerBottomNav(
+          currentIndex:
+              _order?['mode'] == 'CARGO' || _order?['mode'] == 'DELIVERY'
+                  ? 2
+                  : 0,
+        ),
       ]),
       backgroundColor: isDark ? AppTheme.darkBackground : AppTheme.lightSurface,
       resizeToAvoidBottomInset: !showAuctionOffers,
@@ -1003,7 +1023,10 @@ class _OrderSearchingPageState extends State<OrderSearchingPage> {
                             ],
                           ],
                         ),
-                        if (_order?['requestType'] == 'CITY_AUCTION' &&
+                        if ((_order?['requestType'] == 'CITY_AUCTION' ||
+                                (_order?['mode'] == 'CARGO' &&
+                                    _order?['priceSource'] ==
+                                        'DRIVER_OFFER')) &&
                             canCancelOrder) ...[
                           const SizedBox(height: 10),
                           _auctionPriceIncreaseButton(),
@@ -1074,7 +1097,12 @@ class _OrderSearchingPageState extends State<OrderSearchingPage> {
         RidePaymentInstructions(trip: _order),
         VtbTripPaymentPanel(
             api: _api, kind: 'CITY', tripId: widget.orderId, trip: _order),
-        const PassengerBottomNav(currentIndex: 0),
+        PassengerBottomNav(
+          currentIndex:
+              _order?['mode'] == 'CARGO' || _order?['mode'] == 'DELIVERY'
+                  ? 2
+                  : 0,
+        ),
       ]),
       backgroundColor: isDark ? AppTheme.darkBackground : AppTheme.lightSurface,
       body: SafeArea(
@@ -1209,7 +1237,9 @@ class _OrderSearchingPageState extends State<OrderSearchingPage> {
                       const SizedBox(height: 16),
                       _boardRouteLine(from, to),
                       const SizedBox(height: 16),
-                      if (_order?['requestType'] == 'CITY_AUCTION' &&
+                      if ((_order?['requestType'] == 'CITY_AUCTION' ||
+                              (_order?['mode'] == 'CARGO' &&
+                                  _order?['priceSource'] == 'DRIVER_OFFER')) &&
                           canCancel) ...[
                         _auctionPriceIncreaseButton(),
                         const SizedBox(height: 10),
@@ -1217,9 +1247,8 @@ class _OrderSearchingPageState extends State<OrderSearchingPage> {
                       _premiumActionButton(
                         label: 'Отменить заказ',
                         icon: Icons.close_rounded,
-                        onPressed: canCancel
-                            ? _cancelOrder
-                            : () => context.go('/order'),
+                        onPressed:
+                            canCancel ? _cancelOrder : _goToOrderComposer,
                       ),
                     ],
                   ),
@@ -1346,7 +1375,12 @@ class _OrderSearchingPageState extends State<OrderSearchingPage> {
         RidePaymentInstructions(trip: _order),
         VtbTripPaymentPanel(
             api: _api, kind: 'CITY', tripId: widget.orderId, trip: _order),
-        const PassengerBottomNav(currentIndex: 0),
+        PassengerBottomNav(
+          currentIndex:
+              _order?['mode'] == 'CARGO' || _order?['mode'] == 'DELIVERY'
+                  ? 2
+                  : 0,
+        ),
       ]),
       backgroundColor: isDark ? AppTheme.darkBackground : AppTheme.lightSurface,
       body: SafeArea(

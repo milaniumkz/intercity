@@ -142,10 +142,43 @@ class KzLocalPhoneInputFormatter extends TextInputFormatter {
     TextEditingValue oldValue,
     TextEditingValue newValue,
   ) {
-    final formatted = formatKzLocalPhone(newValue.text);
+    final nonDigit = RegExp(r'\D');
+    var digits = newValue.text.replaceAll(nonDigit, '');
+    final rawOffset = newValue.selection.extentOffset;
+    final offset = rawOffset < 0 ? newValue.text.length : rawOffset;
+    var digitsBeforeCursor =
+        newValue.text.substring(0, offset).replaceAll(nonDigit, '').length;
+    final oldDigits = oldValue.text.replaceAll(nonDigit, '');
+    final removedSeparator = newValue.text.length < oldValue.text.length &&
+        digits == oldDigits &&
+        oldValue.selection.isCollapsed &&
+        newValue.selection.isCollapsed;
+
+    if (removedSeparator) {
+      final backspace = offset < oldValue.selection.extentOffset;
+      final digitIndex =
+          backspace ? digitsBeforeCursor - 1 : digitsBeforeCursor;
+      if (digitIndex >= 0 && digitIndex < digits.length) {
+        digits = digits.replaceRange(digitIndex, digitIndex + 1, '');
+        digitsBeforeCursor = digitIndex;
+      }
+    }
+
+    final formatted = formatKzLocalPhone(digits);
+    if (digits.length > 10 &&
+        (digits.startsWith('7') || digits.startsWith('8'))) {
+      digitsBeforeCursor--;
+    }
+    var cursor = 0;
+    var remaining = digitsBeforeCursor;
+    while (cursor < formatted.length && remaining > 0) {
+      if (!nonDigit.hasMatch(formatted[cursor])) remaining--;
+      cursor++;
+    }
+    if (offset == newValue.text.length) cursor = formatted.length;
     return TextEditingValue(
       text: formatted,
-      selection: TextSelection.collapsed(offset: formatted.length),
+      selection: TextSelection.collapsed(offset: cursor),
     );
   }
 }

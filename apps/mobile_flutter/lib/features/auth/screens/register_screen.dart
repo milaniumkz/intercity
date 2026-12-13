@@ -150,7 +150,17 @@ class _RegisterScreenState extends State<RegisterScreen> {
     if (!mounted) {
       return;
     }
-    if (_isLoading || !_formKey.currentState!.validate()) return;
+    if (_isLoading) return;
+    final invalidFields = _formKey.currentState!.validateGranularly();
+    if (invalidFields.isNotEmpty) {
+      final message = _isDriver && !hasFullDriverFio(_nameController.text)
+          ? driverFioRequired
+          : invalidFields.first.errorText ?? 'Проверьте поля регистрации';
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(message)));
+      return;
+    }
     final submittedReferral = _normalizeReferralInput(_referralCode);
 
     setState(() => _isLoading = true);

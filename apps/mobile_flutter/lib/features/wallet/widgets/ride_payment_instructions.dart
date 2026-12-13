@@ -33,7 +33,7 @@ class RidePaymentInstructions extends StatelessWidget {
     final url = payment is Map ? Uri.tryParse('${payment['url'] ?? ''}') : null;
     final canOpen = url?.scheme == 'https' &&
         ['pay.kaspi.kz', 'kaspi.kz'].contains(url?.host);
-    final copyOpensKaspi = bank == 'Kaspi' && !canOpen;
+    final copyOpensKaspi = bank == 'Kaspi';
     final title = split
         ? 'Бонусами: ${_money(bonus)} $currency · Наличными: ${_money(remaining)} $currency'
         : 'Перевод водителю через $bank · ${_money(total)} $currency';
@@ -91,7 +91,7 @@ class RidePaymentInstructions extends StatelessWidget {
     String message;
     try {
       await Clipboard.setData(ClipboardData(text: phone));
-      if (openKaspi && await openKaspiApp()) return;
+      if (openKaspi && await openKaspiHomepage()) return;
       message = openKaspi
           ? 'Номер скопирован. Откройте Kaspi вручную.'
           : 'Номер скопирован';

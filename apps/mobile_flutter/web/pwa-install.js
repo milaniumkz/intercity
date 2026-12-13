@@ -9,6 +9,7 @@
   const gatedElements=new Map();
   const protectedRoute=()=>/^#\/(identity|forgot-password|register|login|startup|onboarding|driver\/verification|privacy|terms)(?:[/?]|$)/.test(location.hash);
   const appRoute=()=>!protectedRoute();
+  const rideRoute=()=>/^#\/(order\/searching|market\/request|intercity\/request|driver\/home|trip)(?:[/?]|$)/.test(location.hash);
   const needsPush=status=>status.signedIn&&appRoute()&&'Notification'in window&&'PushManager'in window&&status.permission!=='unsupported'&&status.permission!=='granted';
   const missingPermissions=status=>status.signedIn&&appRoute()&&(status.locationPermission!=='granted'||needsPush(status));
   function gateContent(blocked){
@@ -128,7 +129,7 @@
     if(missingPermissions(status)){renderPermissions(status);return;}
     gateContent(false);
     if(panel?.dataset.kind==='permissions'){panel.remove();panel=null;permissionInfo='';message='';}
-    if(!forced&&isEditing()){panel?.remove();panel=null;return;}
+    if(!forced&&(isEditing()||rideRoute())){panel?.remove();panel=null;return;}
     if(!forced&&status.signedIn&&status.permission!=='unsupported'&&!status.registered&&read(storageKey('push'))<=Date.now()){renderPush(status);return;}
     if(panel?.dataset.kind==='push'){panel.remove();panel=null;}
     const standalone=installed(),kind=standalone?'push':'install';

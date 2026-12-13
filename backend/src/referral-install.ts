@@ -4,6 +4,9 @@ const escapeHtml = (value: string) =>
     })[character]!);
 
 export function referralInstallPage(code: string, playUrl: string | null, iosUrl: string | null) {
+    const registrationQuery = new URLSearchParams({ ref: code, download: '1' }).toString();
+    const register = (role: 'passenger' | 'driver') =>
+        escapeHtml('/#/register/' + role + '?' + registrationQuery);
     const android = playUrl ? `<a href="${escapeHtml(playUrl)}">Скачать в Google Play</a>` : '';
     const iphone = iosUrl ? `<button type="button" id="iphone" data-store="${escapeHtml(iosUrl)}">Скачать на iPhone</button>
       <a id="iphone-manual" href="${escapeHtml(iosUrl)}" hidden style="display:none">Код скопирован вручную — открыть App Store</a>
@@ -42,12 +45,14 @@ export function referralInstallPage(code: string, playUrl: string | null, iosUrl
         input{box-sizing:border-box;width:100%;padding:.6rem;font:inherit}
       </style>
       <main><h1>Скачать InterCity</h1>
-      <p>Код приглашения <strong>${escapeHtml(code)}</strong>. Создайте аккаунт в приложении после установки.</p>
+      <p>Код приглашения <strong>${escapeHtml(code)}</strong>.</p>
       ${android}
       <p id="status" role="status"></p>
       ${iosUrl ? `<label for="invite">Приглашение для iPhone</label>
       <input id="invite" readonly value=""><p>Кнопка сохранит приглашение. Если iPhone спросит, разрешите вставку при регистрации.</p>
       <script>document.getElementById('invite').value = location.origin + '/ref/' + encodeURIComponent(document.querySelector('strong').textContent);</script>${iphone}` : ''}
-      ${android || iphone ? '' : '<p>Скачивание приложения временно недоступно.</p>'}
+      <p>Можно сначала зарегистрироваться в браузере с этим приглашением, а затем войти в приложение с тем же номером и паролем.</p>
+      <a href="${register('passenger')}">Зарегистрироваться как пассажир</a>
+      <a href="${register('driver')}">Зарегистрироваться как водитель</a>
       </main></html>`;
 }

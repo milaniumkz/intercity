@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'package:flutter/material.dart';
 import '../../../core/api/admin_api_client.dart';
 import '../../../core/services/identity_push.dart';
@@ -77,7 +76,8 @@ class _AdminAttentionBellState extends State<AdminAttentionBell> {
 }
 
 class AdminAttentionPage extends StatefulWidget {
-  const AdminAttentionPage({super.key});
+  const AdminAttentionPage({super.key, this.initialCategory});
+  final String? initialCategory;
   @override
   State<AdminAttentionPage> createState() => _AdminAttentionPageState();
 }
@@ -93,6 +93,9 @@ class _AdminAttentionPageState extends State<AdminAttentionPage> {
   @override
   void initState() {
     super.initState();
+    if (attentionCategories.containsKey(widget.initialCategory)) {
+      _category = widget.initialCategory!;
+    }
     _load();
     _timer = Timer.periodic(const Duration(seconds: 5), (_) => _load());
   }
@@ -134,27 +137,6 @@ class _AdminAttentionPageState extends State<AdminAttentionPage> {
       if (mounted && id == _request) setState(() => _error = recordError(e));
     } finally {
       _busy = false;
-    }
-  }
-
-  Future<void> _push() async {
-    try {
-      if (!await IdentityPush.permission()) throw Exception();
-      final key =
-          await AdminApiClient.instance.get('/admin/attention/push-key');
-      final raw = await IdentityPush.subscribe(key.data['publicKey']);
-      await AdminApiClient.instance
-          .post('/admin/attention/push-subscribe', data: jsonDecode(raw));
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Push-уведомления подключены')));
-      }
-    } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-            content: Text(
-                'Не удалось включить уведомления. Проверьте разрешение браузера.')));
-      }
     }
   }
 
@@ -225,10 +207,8 @@ class _AdminAttentionPageState extends State<AdminAttentionPage> {
                   _load();
                 },
                 child: const Text('Убрать даты')),
-            FilledButton.icon(
-                onPressed: _push,
-                icon: const Icon(Icons.notifications_active),
-                label: const Text('Включить push-уведомления'))
+            const Text(
+                'Push-уведомления подключаются автоматически после разрешения в браузере.')
           ]),
           SwitchListTile(
               title: const Text('Только непрочитанные'),

@@ -11,12 +11,14 @@ class _EntryApi extends ApiClient {
   _EntryApi(this.type);
   final String type;
   int checks = 0;
+  String? requestedType;
   @override
   Future<Response<dynamic>> get(String path,
       {Map<String, dynamic>? queryParameters, Options? options}) async {
     dynamic data = <String, dynamic>{};
     if (path == '/orders/active') {
       checks++;
+      requestedType = queryParameters?['requestType'] as String?;
       data = type == 'NONE'
           ? null
           : type == 'PLANNED'
@@ -72,4 +74,33 @@ void main() {
       await tester.pump(const Duration(seconds: 20));
     });
   }
+
+  testWidgets('returning from profile restores an open intercity request',
+      (tester) async {
+    final api = _EntryApi('PLANNED');
+    final router = GoRouter(initialLocation: '/profile', routes: [
+      GoRoute(
+        path: '/profile',
+        builder: (context, _) => TextButton(
+          onPressed: () => context.go('/order/intercity_start'),
+          child: const Text('Межгород'),
+        ),
+      ),
+      GoRoute(
+        path: '/order/intercity_start',
+        builder: (_, __) =>
+            OrderPage(apiClient: api, routeStage: 'intercity_start'),
+      ),
+      GoRoute(
+          path: '/market/request/:id',
+          builder: (_, state) => Text("Заявка ${state.pathParameters['id']}")),
+    ]);
+    addTearDown(router.dispose);
+    await tester.pumpWidget(MaterialApp.router(routerConfig: router));
+    await tester.tap(find.text('Межгород'));
+    await tester.pumpAndSettle();
+    expect(api.requestedType, 'INTERCITY');
+    expect(find.text('Заявка existing'), findsOneWidget);
+    expect(find.byType(OrderScreen), findsNothing);
+  });
 }

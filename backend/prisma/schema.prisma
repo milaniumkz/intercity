@@ -21,6 +21,7 @@ enum OrderStatus {
   CREATED
   SEARCHING_DRIVER
   DRIVER_ASSIGNED
+  DRIVER_QUEUED
   DRIVER_EN_ROUTE
   DRIVER_ARRIVED
   IN_PROGRESS
@@ -69,10 +70,12 @@ model User {
   id                 String         @id @default(uuid())
   publicId           String?        @unique
   phone              String         @unique
+  adminLoginPhone    String?        @unique
   password           String
   authVersion        Int            @default(0)
   blockedAt          DateTime?
   mustChangePassword Boolean        @default(false)
+  temporaryPasswordExpiresAt DateTime?
   name               String
   role               Role           @default(PASSENGER)
   refCode            String         @unique
@@ -346,6 +349,10 @@ model DriverIntercityRoute {
   driver         DriverProfile @relation(fields: [driverId], references: [id], onDelete: Cascade)
   fromCity       String
   toCity         String
+  fromLat        Float?
+  fromLng        Float?
+  toLat          Float?
+  toLng          Float?
   seatsTotal     Int           @default(4)
   seatsAvailable Int           @default(4)
   isActive       Boolean       @default(true)
@@ -426,6 +433,7 @@ model DriverPartnerFuelBonus {
 }
 
 model Order {
+  noBargain Boolean @default(false)
   id                 String         @id @default(uuid())
   passengerLeavingAt DateTime?
   passengerId        String
@@ -465,6 +473,7 @@ model Order {
   deliveryRecipientContact String?
   scheduledFor       DateTime?
   dispatchDriverId   String?
+  queuedAfterOrderId String?        @unique
   dispatchExpiresAt  DateTime?
   dispatchTriedDriverIds String[] @default([])
   dispatchRetryAt    DateTime?
@@ -722,6 +731,7 @@ model TariffDelivery {
 }
 
 model IntercityRequest {
+  noBargain Boolean @default(false)
   departureOffsetMinutes Int?
   driverRating Int?
   driverRatingStatus String @default("COUNTED")
@@ -776,11 +786,13 @@ model IntercityRequest {
 }
 
 model IntercityOffer {
+  isDirect Boolean @default(false)
   id        String           @id @default(uuid())
   requestId String
   request   IntercityRequest @relation(fields: [requestId], references: [id])
   driverId  String
   price     Float
+  departureAt DateTime?
   seats     Int
   comment   String?
   status    String           @default("PENDING")
@@ -788,6 +800,7 @@ model IntercityOffer {
   updatedAt DateTime         @updatedAt
 
   @@index([requestId, driverId, status])
+  @@index([driverId, status, updatedAt])
 }
 
 model RideSharingTrip {
@@ -1060,7 +1073,10 @@ model IntercityRoutePriorityWindow {
 model TechAccount {
   id String @id @default(uuid())
   login String @unique
+  loginPhone String? @unique
   passwordHash String
+  mustChangePassword Boolean @default(false)
+  temporaryPasswordExpiresAt DateTime?
   permissions String[]
   disabled Boolean @default(false)
   createdAt DateTime @default(now())
@@ -1273,6 +1289,17 @@ model AdminWebPushSubscription {
   endpoint     String   @unique
   subscription Json
   createdAt    DateTime @default(now())
+}
+
+model PanelNativePush {
+  id        String   @id @default(uuid())
+  audience  String
+  actorId   String
+  token     String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([audience, actorId])
 }
 
 model AdminAttention {

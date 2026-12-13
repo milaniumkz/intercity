@@ -19,7 +19,7 @@ void main() {
           builder: (_, __) => IntercityRequestPage(
               requestId: 'trip', apiClient: api, enableLiveMap: false)),
       GoRoute(
-          path: '/order',
+          path: '/order/intercity_start',
           builder: (_, __) =>
               const Scaffold(body: Text('Заказать новую поездку')))
     ]);

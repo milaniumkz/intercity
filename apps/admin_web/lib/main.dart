@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'core/services/admin_push_registration.dart';
 import 'features/admin/screens/whatsapp_dialogs_page.dart';
 import 'features/admin/screens/whatsapp_page.dart';
 import 'features/admin/screens/admin_attention_page.dart';
@@ -26,11 +29,16 @@ class IntercityAdminApp extends StatefulWidget {
 class _IntercityAdminAppState extends State<IntercityAdminApp> {
   final _navigatorKey = GlobalKey<NavigatorState>();
   bool _redirectScheduled = false;
+  late final AppLifecycleListener _pushLifecycle;
 
   @override
   void initState() {
     super.initState();
     AdminApiClient.sessionExpired.addListener(_onSessionExpired);
+    _pushLifecycle = AppLifecycleListener(
+      onResume: () => unawaited(AdminPushRegistration.restore()),
+    );
+    unawaited(AdminPushRegistration.restore());
   }
 
   void _onSessionExpired() {
@@ -39,14 +47,20 @@ class _IntercityAdminAppState extends State<IntercityAdminApp> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _redirectScheduled = false;
       if (!mounted) return;
-      _navigatorKey.currentState
-          ?.pushNamedAndRemoveUntil('/login', (_) => false);
+      final destination = adminPanelDestination(Uri.base.fragment);
+      if (Uri.base.fragment == '/login') return;
+      _navigatorKey.currentState?.pushNamedAndRemoveUntil(
+        '/login',
+        (_) => false,
+        arguments: destination,
+      );
     });
     WidgetsBinding.instance.scheduleFrame();
   }
 
   @override
   void dispose() {
+    _pushLifecycle.dispose();
     AdminApiClient.sessionExpired.removeListener(_onSessionExpired);
     super.dispose();
   }
@@ -108,6 +122,8 @@ class _IntercityAdminAppState extends State<IntercityAdminApp> {
             '/drivers' => const AdminPeoplePage(drivers: true),
             '/trip-register' => const AdminTripRegisterPage(),
             '/identity-history' => const AdminIdentityHistoryPage(),
+            '/attention' => AdminAttentionPage(
+                initialCategory: uri.queryParameters['category']),
             _ => page
           };
         }
@@ -120,7 +136,8 @@ class _IntercityAdminAppState extends State<IntercityAdminApp> {
             builder: (_) => page!);
       },
       routes: {
-        '/login': (context) => const AdminLoginPage(),
+        '/login': (context) => AdminLoginPage(
+            destination: ModalRoute.of(context)?.settings.arguments as String?),
         '/dashboard': (context) => const AdminDashboardPage(),
         '/users': (context) => const AdminPeoplePage(),
         '/person': (context) => ModalRoute.of(context)?.settings.arguments

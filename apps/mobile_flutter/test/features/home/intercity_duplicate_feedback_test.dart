@@ -90,6 +90,11 @@ void main() {
             enableLiveMap: false,
             autoLocateOnStart: false)));
     await tester.pumpAndSettle();
+    final price = find.byKey(const ValueKey('passenger-feed-price'));
+    await tester.ensureVisible(price);
+    await tester.enterText(price, '1000');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
     final submit = find.text('Далее');
     await tester.ensureVisible(submit);
     await tester.pumpAndSettle();

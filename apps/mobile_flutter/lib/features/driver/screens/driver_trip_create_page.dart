@@ -1,3 +1,4 @@
+import '../widgets/intercity_price_proposal_dialog.dart';
 import '../../../core/services/trip_status_sound.dart';
 import '../../../core/services/push_notifications_service.dart';
 import '../widgets/route_departure_field.dart';
@@ -18,8 +19,13 @@ import '../../../core/widgets/ic_premium.dart';
 import '../widgets/driver_bottom_nav.dart';
 import '../widgets/intercity_request_card.dart';
 
+enum DriverRouteSheet { publish, routes }
+
 class DriverTripCreatePage extends StatefulWidget {
-  const DriverTripCreatePage({super.key, this.routeStage, this.apiClient});
+  const DriverTripCreatePage(
+      {super.key, this.routeStage, this.apiClient, this.routeSheet});
+
+  final DriverRouteSheet? routeSheet;
 
   final String? routeStage;
   final ApiClient? apiClient;
@@ -59,6 +65,7 @@ class _DriverTripCreatePageState extends State<DriverTripCreatePage> {
   String? _routeFromCityId;
   String? _routeToCityId;
   String _routeFromCityName = '';
+  ({num lat, num lng})? _routeFromPoint, _routeToPoint;
   String _routeToCityName = '';
   DateTime? _routeDepartureAt;
 
@@ -70,6 +77,7 @@ class _DriverTripCreatePageState extends State<DriverTripCreatePage> {
   @override
   void initState() {
     super.initState();
+    if (widget.routeSheet != null) return;
     _refreshTimer = Timer.periodic(const Duration(seconds: 10), (_) {
       if (mounted && !_loading && ModalRoute.of(context)?.isCurrent == true) {
         _loadDriverIntercityData(silent: true);
@@ -82,6 +90,12 @@ class _DriverTripCreatePageState extends State<DriverTripCreatePage> {
     super.didChangeDependencies();
     if (_initialized) return;
     _initialized = true;
+    if (widget.routeSheet != null) {
+      if (widget.routeSheet == DriverRouteSheet.routes) {
+        unawaited(_loadSheetRoutes());
+      }
+      return;
+    }
     if (_routeStage('insufficient') ||
         _routeStage('commission') ||
         _routeStage('detail')) {
@@ -595,18 +609,32 @@ class _DriverTripCreatePageState extends State<DriverTripCreatePage> {
         'fromCity': fromCity,
         'toCity': toCity,
         'seatsAvailable': seatsAvailable,
+        if (_routeFromPoint case final point?) ...{
+          'fromLat': point.lat,
+          'fromLng': point.lng,
+        },
+        if (_routeToPoint case final point?) ...{
+          'toLat': point.lat,
+          'toLng': point.lng,
+        },
         'departureAt': _routeDepartureAt!.toUtc().toIso8601String(),
         'departureOffsetMinutes': _routeDepartureAt!.timeZoneOffset.inMinutes,
       });
       if (!mounted) return;
       setState(() {
         _message = 'Заявка на межгород-маршрут подана';
+        _routeFromPoint = null;
+        _routeToPoint = null;
         _routeFromCityId = null;
         _routeToCityId = null;
         _routeFromCityName = '';
         _routeToCityName = '';
         _routeDepartureAt = null;
       });
+      if (widget.routeSheet == DriverRouteSheet.publish) {
+        Navigator.of(context).pop(true);
+        return;
+      }
       await _loadDriverIntercityData(silent: true);
     } catch (e) {
       if (!mounted) return;
@@ -616,16 +644,63 @@ class _DriverTripCreatePageState extends State<DriverTripCreatePage> {
     }
   }
 
-  Future<void> _deleteIntercityRoute(String id) async {
-    if (id.isEmpty) return;
+  Future<void> _loadSheetRoutes() async {
+    setState(() {
+      _refreshing = true;
+      _loadWarning = null;
+    });
     try {
-      await _api.post('/driver/intercity/routes/$id/delete');
+      final response = await _api.get('/driver/intercity/routes');
+      final routes = (response.data as List)
+          .whereType<Map>()
+          .map(Map<String, dynamic>.from)
+          .toList();
+      if (mounted) setState(() => _intercityRoutes = routes);
+    } catch (error) {
+      if (mounted) setState(() => _loadWarning = errorMessageRu(error));
+    } finally {
+      if (mounted) setState(() => _refreshing = false);
+    }
+  }
+
+  Future<void> _deleteIntercityRoute(String id) async {
+    if (id.isEmpty || _routeSaving) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Удалить маршрут?'),
+        content: const Text('Маршрут перестанет отображаться в ленте.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(dialog, false),
+              child: const Text('Оставить')),
+          FilledButton(
+              onPressed: () => Navigator.pop(dialog, true),
+              child: const Text('Удалить')),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted || _routeSaving) return;
+    setState(() => _routeSaving = true);
+    try {
+      await _api
+          .post('/driver/intercity/routes/${Uri.encodeComponent(id)}/delete');
       if (!mounted) return;
-      setState(() => _message = 'Межгород-маршрут отключен');
-      await _loadDriverIntercityData(silent: true);
+      setState(() {
+        _intercityRoutes =
+            _intercityRoutes.where((route) => '${route['id']}' != id).toList();
+        _message = 'Маршрут удалён';
+      });
+      if (widget.routeSheet == DriverRouteSheet.routes) {
+        await _loadSheetRoutes();
+      } else {
+        await _loadDriverIntercityData(silent: true);
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() => _message = errorMessageRu(e));
+    } finally {
+      if (mounted) setState(() => _routeSaving = false);
     }
   }
 
@@ -884,11 +959,18 @@ class _DriverTripCreatePageState extends State<DriverTripCreatePage> {
                               dialogOpen = false;
                               requestId++;
                               debounce?.cancel();
+                              final lat = item['lat'];
+                              final lng = item['lng'];
+                              final point = lat is num && lng is num
+                                  ? (lat: lat, lng: lng)
+                                  : null;
                               setState(() {
                                 if (isFrom) {
+                                  _routeFromPoint = point;
                                   _routeFromCityName = title;
                                   _routeFromCityId = null;
                                 } else {
+                                  _routeToPoint = point;
                                   _routeToCityName = title;
                                   _routeToCityId = null;
                                 }
@@ -915,6 +997,43 @@ class _DriverTripCreatePageState extends State<DriverTripCreatePage> {
   }
 
   Future<void> _showOfferDialog(Map<String, dynamic> request) async {
+    if (request['noBargain'] == true) {
+      if (request['requestType'] == requestTypeIntercity) {
+        await showDialog<void>(
+          context: context,
+          builder: (_) => IntercityPriceProposalDialog(
+            request: request,
+            onSubmit: (price, departureAt) async {
+              await _api
+                  .post('/intercity/requests/${request['id']}/offers', data: {
+                'price': price,
+                'seats': request['seats'] ?? 1,
+                if (departureAt != null)
+                  'departureAt': departureAt.toIso8601String(),
+              });
+            },
+          ),
+        );
+        if (mounted) await _loadDriverIntercityData(silent: true);
+        return;
+      }
+      try {
+        await _api.post('/intercity/requests/${request['id']}/offers', data: {
+          'price': request['price'],
+          'seats': request['seats'] ?? 1,
+        });
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('Согласие отправлено пассажиру')));
+        }
+      } catch (error) {
+        if (mounted) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(SnackBar(content: Text(errorMessageRu(error))));
+        }
+      }
+      return;
+    }
     unawaited(TripStatusSound.prepare());
     unawaited(PushNotificationsService.instance.enableDriverNotifications());
     _offerCurrencySymbol = rideCurrencySymbol(request);
@@ -930,6 +1049,7 @@ class _DriverTripCreatePageState extends State<DriverTripCreatePage> {
     final requiredSeats =
         ((request['seats'] as num?)?.toInt() ?? 1).clamp(1, 8);
     int seats = requiredSeats;
+    DateTime? departureAt;
     String? priceError, sendError;
     bool sending = false;
     BuildContext? offerContext;
@@ -957,6 +1077,8 @@ class _DriverTripCreatePageState extends State<DriverTripCreatePage> {
         await _api.post('/intercity/requests/${request['id']}/offers', data: {
           'price': price,
           'seats': expectsSeats ? seats : 1,
+          if (departureAt != null)
+            'departureAt': departureAt!.toIso8601String(),
           'comment':
               commentCtrl.text.trim().isEmpty ? null : commentCtrl.text.trim(),
         });
@@ -1184,6 +1306,50 @@ class _DriverTripCreatePageState extends State<DriverTripCreatePage> {
                               }),
                             ),
                             if (expectsSeats) ...[
+                              if (request['price'] != null)
+                                TextButton(
+                                  onPressed: sending
+                                      ? null
+                                      : () => setDialogState(() {
+                                            priceCtrl.text =
+                                                '${request['price']}';
+                                            priceError = null;
+                                            sendError = null;
+                                          }),
+                                  child: const Text('Оставить цену пассажира'),
+                                ),
+                              TextButton.icon(
+                                icon: const Icon(Icons.schedule),
+                                onPressed: sending
+                                    ? null
+                                    : () async {
+                                        final time =
+                                            await pickIntercityDepartureTime(
+                                                context, request, departureAt);
+                                        if (context.mounted && time != null) {
+                                          setDialogState(
+                                              () => departureAt = time);
+                                        }
+                                      },
+                                label: Text(departureAt == null
+                                    ? 'Предложить время'
+                                    : formatRouteDeparture(
+                                        departureAt,
+                                        offsetMinutes:
+                                            (request['departureOffsetMinutes']
+                                                        as num?)
+                                                    ?.toInt() ??
+                                                300,
+                                      )),
+                              ),
+                              if (departureAt != null)
+                                TextButton(
+                                  onPressed: sending
+                                      ? null
+                                      : () => setDialogState(
+                                          () => departureAt = null),
+                                  child: const Text('Оставить время пассажира'),
+                                ),
                               const SizedBox(height: 12),
                               DropdownButtonFormField<int>(
                                 initialValue: seats,
@@ -1687,7 +1853,7 @@ class _DriverTripCreatePageState extends State<DriverTripCreatePage> {
             loading: _routeSaving,
             onPressed: _routeSaving ? null : _addIntercityRoute,
           ),
-          if (_intercityRoutes.isNotEmpty) ...[
+          if (widget.routeSheet == null && _intercityRoutes.isNotEmpty) ...[
             const SizedBox(height: 14),
             Text(
               'Активные маршруты',
@@ -1801,7 +1967,7 @@ class _DriverTripCreatePageState extends State<DriverTripCreatePage> {
                 onPressed: _routeSaving
                     ? null
                     : () => _deleteIntercityRoute('${route['id']}'),
-                tooltip: 'Отключить маршрут',
+                tooltip: 'Удалить маршрут',
                 icon: const Icon(Icons.close_rounded))
           ]),
           Text(formatRouteDeparture(
@@ -2570,8 +2736,52 @@ class _DriverTripCreatePageState extends State<DriverTripCreatePage> {
     );
   }
 
+  Widget _routeModal(DriverRouteSheet sheet) {
+    final publish = sheet == DriverRouteSheet.publish;
+    return FractionallySizedBox(
+      heightFactor: 0.88,
+      child: SafeArea(
+        top: false,
+        child: ListView(
+          padding: EdgeInsets.fromLTRB(
+              16, 0, 16, 16 + MediaQuery.viewInsetsOf(context).bottom),
+          children: [
+            Row(children: [
+              Expanded(
+                  child: Text(publish ? 'Опубликовать маршрут' : 'Мои маршруты',
+                      style: Theme.of(context).textTheme.titleLarge)),
+              IconButton(
+                tooltip: 'Закрыть',
+                onPressed:
+                    _routeSaving ? null : () => Navigator.of(context).pop(),
+                icon: const Icon(Icons.close),
+              ),
+            ]),
+            if (publish) _intercityRouteApplicationCard(),
+            if (!publish) ...[
+              if (_refreshing) const LinearProgressIndicator(),
+              if (_loadWarning case final warning?) ...[
+                Text(warning),
+                TextButton(
+                    onPressed: _refreshing ? null : _loadSheetRoutes,
+                    child: const Text('Повторить')),
+              ],
+              if (_intercityRoutes.isEmpty &&
+                  !_refreshing &&
+                  _loadWarning == null)
+                const Text('Активных маршрутов пока нет'),
+              ..._intercityRoutes.map(_registeredRouteTile),
+            ],
+            if (_message.isNotEmpty) ICPremiumInfoBanner(text: _message),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (widget.routeSheet case final sheet?) return _routeModal(sheet);
     final boardStage = _boardStageOverride;
     final boardOrder = _boardSelectedOrder ??
         (_openRequests.isNotEmpty
@@ -3043,7 +3253,7 @@ class _DriverTripCreatePageState extends State<DriverTripCreatePage> {
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(
-                        'Списание комиссии происходит сразу после принятия заявки. Средства будут заблокированы на вашем балансе.',
+                        'Комиссия списывается с баланса за каждое место при подтверждении заказа. После этого открывается чат с пассажиром.',
                         style: TextStyle(
                           color: theme.colorScheme.onSurfaceVariant,
                           fontWeight: FontWeight.w700,
@@ -3141,6 +3351,7 @@ class _DriverTripCreatePageState extends State<DriverTripCreatePage> {
             Card(
                 child: ExpansionTile(
               key: const ValueKey('driver-route-panel'),
+              initiallyExpanded: routeHas(context, 'publish=1'),
               maintainState: true,
               title: Text('Мои маршруты (${_intercityRoutes.length})',
                   style: const TextStyle(fontWeight: FontWeight.w700)),
@@ -3568,11 +3779,20 @@ class _DriverTripCreatePageState extends State<DriverTripCreatePage> {
           (_boardTypeFilter == 'Межгород' && isIntercity) ||
           (_boardTypeFilter == 'По городу' && !isIntercity);
       final paymentOk = _boardPaymentFilter == 'Все' ||
-          (_boardPaymentFilter == 'Наличные' && [paymentMethodCash, paymentMethodCashBonus].contains(payment)) ||
+          (_boardPaymentFilter == 'Наличные' &&
+              [paymentMethodCash, paymentMethodCashBonus].contains(payment)) ||
           (_boardPaymentFilter == 'Карта' &&
-              [paymentMethodCardTransfer, paymentMethodKaspi, paymentMethodHalyk].contains(payment)) ||
+              [
+                paymentMethodCardTransfer,
+                paymentMethodKaspi,
+                paymentMethodHalyk
+              ].contains(payment)) ||
           (_boardPaymentFilter == 'Безнал' &&
-              [paymentMethodCardTransfer, paymentMethodKaspi, paymentMethodHalyk].contains(payment));
+              [
+                paymentMethodCardTransfer,
+                paymentMethodKaspi,
+                paymentMethodHalyk
+              ].contains(payment));
       return typeOk && paymentOk;
     }).toList();
   }
@@ -3632,7 +3852,7 @@ class _DriverTripCreatePageState extends State<DriverTripCreatePage> {
     try {
       await _api
           .post('/intercity/requests/${request['id']}/accept-passenger-price');
-      if (mounted) context.go('/driver/home');
+      await _loadDriverIntercityData(silent: true);
     } catch (error) {
       if (mounted) setState(() => _message = errorMessageRu(error));
       await _loadDriverIntercityData(silent: true);
@@ -3645,7 +3865,8 @@ class _DriverTripCreatePageState extends State<DriverTripCreatePage> {
       IntercityRequestCard(
         request: order,
         accepting: _loading,
-        onAccept: order['requestType'] == requestTypeIntercity
+        onAccept: order['requestType'] == requestTypeIntercity &&
+                order['noBargain'] != true
             ? () => _acceptPassengerPrice(order)
             : null,
         onOffer: () => _showOfferDialog(order),
