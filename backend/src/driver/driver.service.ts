@@ -783,7 +783,7 @@ export class DriverService {
             const seats = Number(offer?.seats ?? request.seats ?? 1);
             const passenger = passengersById.get(request.passengerId);
             const passengerDetails = passenger && request.requestType === 'INTERCITY'
-                ? { id: passenger.id, name: passenger.name }
+                ? { id: passenger.id, name: passenger.name, phone: passenger.phone }
                 : passenger;
             return {
                 id: request.id,
