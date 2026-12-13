@@ -40,10 +40,22 @@ jobs:
           container=$(docker ps --filter label=com.docker.compose.service=whatsapp --format '{{.ID}}' | head -1)
           test -n "$container"
           docker inspect --format 'WAHA_LIFETIME started={{.State.StartedAt}} restarts={{.RestartCount}} oom={{.State.OOMKilled}} session_volume={{range .Mounts}}{{if eq .Destination "/app/.sessions"}}{{.Type}}{{end}}{{end}}' "$container"
-          docker logs --since 48h "$container" 2>&1 | python3 -c '
-          import re,sys
-          logs=sys.stdin.read()
-          patterns={"protocol_disconnect": r"disconnected|unpaired|logout|logged.out", "browser_crash":r"target closed|browser disconnected|protocol error|oom", "auth_failure":r"auth_failure|authentication failure|session expired|invalid session", "contact_lid":r"lid.{0,25}(missing|not found)|no lid"}
-          print("WAHA_CAUSE_COUNTS", {key:len(re.findall(value,logs,re.I)) for key,value in patterns.items()})
-          '
+          verified=false
+          for attempt in 1 2 3 4 5 6 7 8; do
+            if curl -fsS --max-time 8 https://admin.intercity.89-207-255-27.sslip.io/version.json | grep -F '4cc37c7351b5a284ae9549c93fefbc89c4bee46a' >/dev/null; then
+              verified=true
+              break
+            fi
+            sleep 8
+          done
+          test "$verified" = true
+          echo 'WAHA_RELEASE_VERIFIED 4cc37c7351b5a284ae9549c93fefbc89c4bee46a'
+          docker exec -i intercity-backend node <<'JS'
+          (async()=>{
+            const response=await fetch('http://whatsapp:3000/api/sessions?all=true',{headers:{'X-Api-Key':process.env.WHATSAPP_CHANNEL_KEY},signal:AbortSignal.timeout(8000)});
+            const rows=response.ok?await response.json():[];
+            const state=rows.find(row=>row.name==='default')?.status;
+            console.log('WAHA_LAST_STATE', ['WORKING','STARTING','STOPPED','FAILED','SCAN_QR_CODE'].includes(state)?state:'UNKNOWN');
+          })().catch(()=>{console.error('WAHA state check failed');process.exitCode=1;});
+          JS
           REMOTE
