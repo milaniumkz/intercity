@@ -7,22 +7,32 @@ const logger = new Logger('WhatsAppChannel');
 export async function channelRequest(path: string, body?: object, timeoutMs = 8000) {
     const key = process.env.WHATSAPP_CHANNEL_KEY;
     if (!key) throw new ServiceUnavailableException('Канал WhatsApp ещё не настроен');
-    const response = await fetch(host + path, {
-        method: body ? 'POST' : 'GET',
-        headers: {'X-Api-Key':key,'Content-Type':'application/json','Accept':'application/json'},
-        body: body ? JSON.stringify(body) : undefined,
-        signal: AbortSignal.timeout(timeoutMs),
-    });
-    if (!response.ok) {
-        // Neither the query string nor the provider body belongs in logs.
-        const endpoint = path.split("?")[0];
-        if (endpoint === '/api/contacts/check-exists' || endpoint === '/api/sendText') {
-            logger.warn(`WhatsApp ${endpoint} returned HTTP ${response.status}`);
+    const endpoint = path.split('?')[0];
+    const safeOperation = endpoint === '/api/default/chats/overview' ? 'chat overview' : 'channel operation';
+    try {
+        const response = await fetch(host + path, {
+            method: body ? 'POST' : 'GET',
+            headers: {'X-Api-Key':key,'Content-Type':'application/json','Accept':'application/json'},
+            body: body ? JSON.stringify(body) : undefined,
+            signal: AbortSignal.timeout(timeoutMs),
+        });
+        if (!response.ok) {
+            if (endpoint === '/api/contacts/check-exists' || endpoint === '/api/sendText' ||
+                endpoint === '/api/default/chats/overview') {
+                logger.warn(`WhatsApp ${endpoint} returned HTTP ${response.status}`);
+            }
+            throw new ServiceUnavailableException('Канал WhatsApp временно недоступен');
         }
-        throw new ServiceUnavailableException('Канал WhatsApp временно недоступен');
+        const content = await response.text();
+        return content.trim() ? JSON.parse(content) : null;
+    } catch (error) {
+        if (error instanceof ServiceUnavailableException) throw error;
+        const timeout = error instanceof Error && error.name === 'TimeoutError';
+        logger.warn(`WhatsApp ${safeOperation} failed: ${timeout ? 'timeout' : 'transport or response'}`);
+        throw new ServiceUnavailableException(timeout
+            ? 'WhatsApp не ответил вовремя. Повторите запрос немного позже.'
+            : 'Не удалось связаться с WhatsApp. Повторите запрос немного позже.');
     }
-    const content = await response.text();
-    return content.trim() ? JSON.parse(content) : null;
 }
 
 export async function channelState() {
