@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import '../../../core/api/admin_api_client.dart';
 import 'admin_dashboard_page.dart';
@@ -18,6 +19,8 @@ class _DialogsState extends State<WhatsappDialogsPage> {
   List rows = [];
   int request = 0;
   bool sending = false;
+  bool refreshing = false;
+  bool needsChannel = false;
   Map? reply;
   String clock(int n) => n.toString().padLeft(2,'0');
   DateTime? sentAt(Map row) {
@@ -29,17 +32,38 @@ class _DialogsState extends State<WhatsappDialogsPage> {
   void initState() {
     super.initState();
     refresh();
-    timer = Timer.periodic(const Duration(seconds: 8), (_) => refresh());
+    timer = Timer.periodic(const Duration(seconds: 8), (_) {
+      if (!refreshing) refresh();
+    });
   }
 
   Future<void> refresh() async {
     final serial = ++request;
+    refreshing = true;
     final path = chat == null ? '/admin/whatsapp/dialogs' : '/admin/whatsapp/dialogs/${Uri.encodeComponent(chat!)}/messages';
     try {
       final result = await AdminApiClient.instance.get(path);
-      if (mounted && serial == request) setState(() {rows = result.data as List; error = '';});
-    } catch (_) {
-      if (mounted && serial == request) setState(() => error = 'Не удалось загрузить переписку. Проверьте подключение канала.');
+      if (mounted && serial == request) {
+        setState(() {
+          rows = result.data as List;
+          error = '';
+          needsChannel = false;
+        });
+      }
+    } catch (exception) {
+      if (mounted && serial == request) {
+        final response = exception is DioException ? exception.response : null;
+        final body = response?.data;
+        final reason = body is Map ? body['message'] : null;
+        setState(() {
+          needsChannel = response?.statusCode == 409;
+          error = (needsChannel || response?.statusCode == 503) && reason is String
+              ? reason
+              : 'Не удалось загрузить переписку. Проверьте подключение канала.';
+        });
+      }
+    } finally {
+      if (serial == request) refreshing = false;
     }
   }
 
@@ -69,6 +93,11 @@ class _DialogsState extends State<WhatsappDialogsPage> {
   Widget build(BuildContext context) => AdminShell(title:title,subtitle:'Личная переписка служебного номера',child:Column(children:[
     if(chat!=null) TextButton(onPressed:sending?null:()=>open(null,'Диалоги WhatsApp'),child:const Text('К списку диалогов')),
     if(error.isNotEmpty) Text(error),
+    if (needsChannel)
+      TextButton(
+        onPressed: () => Navigator.pushNamed(context, '/whatsapp'),
+        child: const Text('Открыть канал WhatsApp'),
+      ),
     Expanded(child:ListView.builder(reverse:chat!=null,itemCount:rows.length,itemBuilder:(_,i){
       final index=chat==null?i:rows.length-1-i;
       final row=rows[index];

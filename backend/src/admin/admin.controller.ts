@@ -2,7 +2,7 @@ import {randomInt,randomUUID} from 'crypto';
 import {PrismaService} from '../prisma.service';
 import {channelRequest, channelState, sendRecoveryCode} from '../attention/whatsapp.channel';
 import {AccountDeletionService} from '../auth/account-deletion.service';
-import { Controller, Get, Post, Body, Param, Patch, Delete, UseGuards, Request, ForbiddenException, Query, BadRequestException, Header, ServiceUnavailableException } from '@nestjs/common';
+import { Controller, Get, Post, Body, Param, Patch, Delete, UseGuards, Request, ForbiddenException, Query, BadRequestException, ConflictException, Header, ServiceUnavailableException } from '@nestjs/common';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { AdminService } from './admin.service';
@@ -26,7 +26,16 @@ export class AdminController {
     @Header('Cache-Control','no-store')
     async whatsappDialogs(@Request() req) {
         await this.ensurePermission(req,'settings.manage');
-        const chats=await channelRequest('/api/default/chats/overview?limit=100');
+        const state = await channelState();
+        if (state !== 'WORKING') {
+            throw new ConflictException(state === 'STARTING'
+                ? 'WhatsApp подключается. Повторите загрузку диалогов немного позже.'
+                : 'WhatsApp не подключён. Откройте «Канал WhatsApp» и восстановите привязку.');
+        }
+        const chats = await channelRequest('/api/default/chats/overview?limit=100', undefined, 15000);
+        if (!Array.isArray(chats)) {
+            throw new ServiceUnavailableException('WhatsApp не вернул список диалогов. Повторите загрузку.');
+        }
         return chats.filter(c=>typeof c.id==='string' && /^\d+@(c\.us|lid)$/.test(c.id)).map(c=>({id:c.id,name:c.name||c.id.split('@')[0]}));
     }
 

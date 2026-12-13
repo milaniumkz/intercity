@@ -27,6 +27,8 @@ test('scheduled route matches only selected local day, validates offers, preserv
   const differentTown=await tx.intercityRequest.create({data:{passengerId:passenger.id,fromCity:data.fromCity,toCity:data.toCity,fromLat:54,fromLng:80,date:at(17.5),price:1000,seats:1,currency:'KZT'}});
   assert.deepEqual(await intercity.invitationDrivers(passenger.id,differentTown.id),[]);
   const matches=await service.getMatchingIntercityRequests(driver.id);assert.deepEqual(new Set(matches.map(r=>r.id)),new Set(ids.slice(1,5)));
+  assert.ok(!JSON.stringify(matches).includes(passenger.phone));
+  assert.deepEqual(await service.getActiveIntercity(driver.id),[]);
   await assert.rejects(intercity.createOffer(driver.id,ids[2],{price:1000,seats:1}),/Недостаточно средств/);
   await tx.wallet.update({where:{userId:driver.id},data:{money:10000}});
   const waitingOffer=await intercity.createOffer(driver.id,ids[4],{price:1000,seats:1});
@@ -37,7 +39,10 @@ test('scheduled route matches only selected local day, validates offers, preserv
   const nextBooking=await intercity.createOffer(driver.id,ids[4],{price:1000,seats:1});
   await intercity.acceptOffer(passenger.id,nextBooking.id);
   assert.equal((await tx.driverIntercityRoute.findUnique({where:{id:route.id}})).seatsAvailable,0);
-  assert.equal((await service.getActiveIntercity(driver.id)).length,2);
+  const active=await service.getActiveIntercity(driver.id);
+  assert.equal(active.length,2);
+  assert.deepEqual(active.find(request=>request.id===ids[2]).passenger,{id:passenger.id,name:passenger.name,phone:passenger.phone});
+  assert.deepEqual(await service.getActiveIntercity(passenger.id),[]);
   await intercity.cancelRequest(passenger.id,ids[4]);
   await tx.driverIntercityRoute.update({where:{id:route.id},data:{departureAt:new Date(Date.now()-2*86400000)}});assert.deepEqual(await service.getMatchingIntercityRequests(driver.id),[]);
   assert((await service.getActiveIntercity(driver.id)).some(r=>r.id===ids[2]));

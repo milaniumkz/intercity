@@ -3242,7 +3242,7 @@ class _DriverHomePageState extends State<DriverHomePage>
     unawaited(() async {
       try {
         await _navigationSpeech.setLanguage(kazakh ? 'kk-KZ' : 'ru-RU');
-        await _navigationSpeech.setSpeechRate(0.9);
+        await _navigationSpeech.setSpeechRate(0.65);
         await _navigationSpeech.setPitch(1.05);
         await _navigationSpeech.setVolume(1);
         if (!mounted ||

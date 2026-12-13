@@ -7,22 +7,32 @@ const logger = new Logger('WhatsAppChannel');
 export async function channelRequest(path: string, body?: object, timeoutMs = 8000) {
     const key = process.env.WHATSAPP_CHANNEL_KEY;
     if (!key) throw new ServiceUnavailableException('Канал WhatsApp ещё не настроен');
-    const response = await fetch(host + path, {
-        method: body ? 'POST' : 'GET',
-        headers: {'X-Api-Key':key,'Content-Type':'application/json','Accept':'application/json'},
-        body: body ? JSON.stringify(body) : undefined,
-        signal: AbortSignal.timeout(timeoutMs),
-    });
-    if (!response.ok) {
-        // Neither the query string nor the provider body belongs in logs.
-        const endpoint = path.split("?")[0];
-        if (endpoint === '/api/contacts/check-exists' || endpoint === '/api/sendText') {
-            logger.warn(`WhatsApp ${endpoint} returned HTTP ${response.status}`);
+    const endpoint = path.split('?')[0];
+    const safeOperation = endpoint === '/api/default/chats/overview' ? 'chat overview' : 'channel operation';
+    try {
+        const response = await fetch(host + path, {
+            method: body ? 'POST' : 'GET',
+            headers: {'X-Api-Key':key,'Content-Type':'application/json','Accept':'application/json'},
+            body: body ? JSON.stringify(body) : undefined,
+            signal: AbortSignal.timeout(timeoutMs),
+        });
+        if (!response.ok) {
+            if (endpoint === '/api/contacts/check-exists' || endpoint === '/api/sendText' ||
+                endpoint === '/api/default/chats/overview') {
+                logger.warn(`WhatsApp ${endpoint} returned HTTP ${response.status}`);
+            }
+            throw new ServiceUnavailableException('Канал WhatsApp временно недоступен');
         }
-        throw new ServiceUnavailableException('Канал WhatsApp временно недоступен');
+        const content = await response.text();
+        return content.trim() ? JSON.parse(content) : null;
+    } catch (error) {
+        if (error instanceof ServiceUnavailableException) throw error;
+        const timeout = error instanceof Error && error.name === 'TimeoutError';
+        logger.warn(`WhatsApp ${safeOperation} failed: ${timeout ? 'timeout' : 'transport or response'}`);
+        throw new ServiceUnavailableException(timeout
+            ? 'WhatsApp не ответил вовремя. Повторите запрос немного позже.'
+            : 'Не удалось связаться с WhatsApp. Повторите запрос немного позже.');
     }
-    const content = await response.text();
-    return content.trim() ? JSON.parse(content) : null;
 }
 
 export async function channelState() {
@@ -38,8 +48,14 @@ export async function monitorWhatsapp(db: PrismaService) {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(17031687)`;
         const previous = await tx.appSettings.findUnique({where:{key:'whatsapp.channel.state'}});
         const wasOnline = previous?.value === 'WORKING';
+        const recoveryKey = 'whatsapp.channel.recovery-armed';
+        const marker = await tx.appSettings.findUnique({ where: { key: recoveryKey } });
+        const wasPaired = marker ? marker.value === 'true' : wasOnline;
+        let armed = wasPaired;
         let restartFailedSession = false;
-        if (state === 'FAILED' && (wasOnline || previous?.value === 'UNREACHABLE')) {
+        if (state === 'WORKING') armed = true;
+        if (state === 'STOPPED' || state === 'SCAN_QR_CODE') armed = false;
+        if (state === 'FAILED' && armed) {
             const key = 'whatsapp.channel.restart-at';
             const lastRestart = await tx.appSettings.findUnique({where:{key}});
             const now = Date.now();
@@ -47,7 +63,16 @@ export async function monitorWhatsapp(db: PrismaService) {
                 const value = String(now);
                 await tx.appSettings.upsert({where:{key},create:{key,value},update:{value}});
                 restartFailedSession = true;
+                armed = false;
             }
+        }
+        if (String(armed) !== (marker?.value ?? 'false')) {
+            const value = String(armed);
+            await tx.appSettings.upsert({
+                where: { key: recoveryKey },
+                create: { key: recoveryKey, value },
+                update: { value },
+            });
         }
         if (state === 'WORKING') {
             await tx.adminAttention.updateMany({where:{category:'whatsapp-channel',resolvedAt:null},data:{resolvedAt:new Date()}});
