@@ -69,8 +69,8 @@ class _BrowserTextToSpeechService implements TextToSpeechService {
       _navigationAudio
         ..src = Uri.base.resolve(recording).toString()
         ..volume = _volume.clamp(0, 1)
-        ..defaultPlaybackRate = _speechRate.clamp(0.75, 1.25)
-        ..playbackRate = _speechRate.clamp(0.75, 1.25)
+        ..defaultPlaybackRate = _speechRate.clamp(0.5, 1.25)
+        ..playbackRate = _speechRate.clamp(0.5, 1.25)
         ..onended = ((web.Event _) => _completeSpeak(completer)).toJS
         ..onerror = ((web.Event _) => _completeSpeak(completer)).toJS;
       try {
