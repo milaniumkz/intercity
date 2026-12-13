@@ -30,7 +30,7 @@ jobs:
           eval "$(ssh-agent -s)"
           ssh-add - <<< "$VPS_SSH_PRIVATE_KEY"
           echo "SSH_AUTH_SOCK=$SSH_AUTH_SOCK" >> "$GITHUB_ENV"
-      - name: Classify recent server error events without request data
+      - name: Measure WhatsApp operations without reading message data into logs
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
@@ -38,27 +38,20 @@ jobs:
           ssh "$VPS_USER@$VPS_HOST" bash -s <<'REMOTE'
           set -euo pipefail
           docker exec -i intercity-backend node <<'JS'
-          const {PrismaClient}=require('@prisma/client');
-          const db=new PrismaClient();
+          const allowed=['WORKING','STARTING','STOPPED','FAILED','SCAN_QR_CODE'];
+          async function probe(label,path){
+            const t=Date.now();
+            try{
+              const response=await fetch('http://whatsapp:3000'+path,{headers:{'X-Api-Key':process.env.WHATSAPP_CHANNEL_KEY,Accept:'application/json'},signal:AbortSignal.timeout(20000)});
+              const data=response.ok?await response.json():null;
+              const state=label==='session'&&Array.isArray(data)?data.find(x=>x.name==='default')?.status:null;
+              console.log('WAHA_PROBE',JSON.stringify({label,http:response.status,ms:Date.now()-t,rows:Array.isArray(data)?data.length:null,state:allowed.includes(state)?state:null}));
+            }catch(error){console.log('WAHA_PROBE',JSON.stringify({label,ms:Date.now()-t,error:error.name==='TimeoutError'?'timeout':'transport'}))}
+          }
           (async()=>{
-            const rows=await db.techEvent.findMany({where:{status:{gte:500},at:{gte:new Date(Date.now()-86400000)}},orderBy:{at:'desc'},take:80,select:{at:true,status:true,action:true,message:true}});
-            const services=['auth','geo','orders','intercity','wallet','payments','admin','technical','driver','identity','route','notifications'];
-            const reasons={configuration:/config|конфигурац|настроен/i,disk:/enospc|no space/i,database:/prisma|database|postgres/i,timeout:/timeout|timed out|время ожидания/i,network:/econnrefused|econnreset|fetch failed/i,whatsapp:/whatsapp|waha/i,firebase:/firebase|fcm/i,vtb:/vtb|втб/i,kassa:/kassa|касса/i};
-            const approved=new Set('api admin auth orders intercity wallet driver users people dashboards dashboard statistics stats overview settings tariffs cities notifications attention whatsapp connect logout test dialogs messages tax finance audit payments payment payment-methods kaspi kassa kassa24 vtb health reports drivers complaints promo promotions trips order trip-register reviews trip-reviews rating-reviews payout payouts kaspi-payouts topups topup support profile technical auth login adjust verify approve reject balance identity identity-reviews identity-attempts onboarding runtime-settings runtime app update export registry cards'.split(' '));
-            function endpoint(action){
-              const value=String(action).match(/^(GET|POST|PUT|DELETE|PATCH) (\/[^\s?#]*)/);
-              if(!value)return 'other';
-              return value[1]+' '+value[2].split('/').map(part=>!part||approved.has(part)?part:':value').join('/');
-            }
-            const summary=rows.slice(0,15).map(row=>({at:row.at,status:row.status,endpoint:endpoint(row.action),service:services.find(name=>String(row.action).includes('/api/'+name))||'other',causes:Object.keys(reasons).filter(key=>reasons[key].test(row.message||''))}));
-            console.log('SERVER_ERROR_SUMMARY',JSON.stringify(summary));
-          })().catch(()=>{console.error('Diagnostic query failed');process.exitCode=1}).finally(()=>db.$disconnect());
+            await probe('session','/api/sessions?all=true');
+            await probe('overview25','/api/default/chats/overview?limit=25');
+            await probe('overview100','/api/default/chats/overview?limit=100');
+          })();
           JS
-          docker logs --since 1h intercity-backend 2>&1 | python3 -c '
-          import re,sys
-          raw=sys.stdin.read()
-          print("SAFE_ERROR_SIGNATURES", sorted(set(re.findall(r"\b(?:P[0-9]{4}|TypeError|ReferenceError|UniqueConstraintViolation|PrismaClientKnownRequestError|PrismaClientValidationError|EACCES|ENOSPC|ECONNREFUSED|ECONNRESET|ETIMEDOUT|ERR_INVALID_URL)\b",raw))))
-          print("SAFE_APP_STACK", sorted(set(re.findall(r"/dist/src/[a-zA-Z0-9_./-]+\.js:[0-9]+:[0-9]+",raw)))[:35])
-          print("SAFE_RUNTIME_ERROR", sorted(set(re.findall(r"Cannot read properties of (?:undefined|null)|is not a function|Invalid URL|Timed out fetching|Unknown argument|Invalid value for argument|Invalid invocation|permission denied|No space left",raw,re.I))))
-          '
           REMOTE
