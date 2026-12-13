@@ -48,8 +48,14 @@ export async function monitorWhatsapp(db: PrismaService) {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(17031687)`;
         const previous = await tx.appSettings.findUnique({where:{key:'whatsapp.channel.state'}});
         const wasOnline = previous?.value === 'WORKING';
+        const recoveryKey = 'whatsapp.channel.recovery-armed';
+        const marker = await tx.appSettings.findUnique({ where: { key: recoveryKey } });
+        const wasPaired = marker ? marker.value === 'true' : wasOnline;
+        let armed = wasPaired;
         let restartFailedSession = false;
-        if (state === 'FAILED' && (wasOnline || previous?.value === 'UNREACHABLE')) {
+        if (state === 'WORKING') armed = true;
+        if (state === 'STOPPED' || state === 'SCAN_QR_CODE') armed = false;
+        if (state === 'FAILED' && armed) {
             const key = 'whatsapp.channel.restart-at';
             const lastRestart = await tx.appSettings.findUnique({where:{key}});
             const now = Date.now();
@@ -57,7 +63,16 @@ export async function monitorWhatsapp(db: PrismaService) {
                 const value = String(now);
                 await tx.appSettings.upsert({where:{key},create:{key,value},update:{value}});
                 restartFailedSession = true;
+                armed = false;
             }
+        }
+        if (String(armed) !== (marker?.value ?? 'false')) {
+            const value = String(armed);
+            await tx.appSettings.upsert({
+                where: { key: recoveryKey },
+                create: { key: recoveryKey, value },
+                update: { value },
+            });
         }
         if (state === 'WORKING') {
             await tx.adminAttention.updateMany({where:{category:'whatsapp-channel',resolvedAt:null},data:{resolvedAt:new Date()}});
