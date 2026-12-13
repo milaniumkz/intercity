@@ -5,7 +5,7 @@ on:
       action:
         description: Inspect or start the existing PostgreSQL container
         type: choice
-        options: [inspect, recover]
+        options: [inspect, recover, quarantine]
         required: true
 permissions:
   contents: read
@@ -32,7 +32,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$(date -u +%s)" -lt "$(date -u -d '2026-12-13 03:00:00 UTC' +%s)" ]]
-          [[ "$ACTION" = inspect || "$ACTION" = recover ]]
+          [[ "$ACTION" = inspect || "$ACTION" = recover || "$ACTION" = quarantine ]]
           [[ "$VPS_HOST" =~ ^[A-Za-z0-9.-]+$ && "$VPS_USER" =~ ^[A-Za-z0-9_-]+$ ]]
           umask 077
           keydir="$(mktemp -d)"
