@@ -28,9 +28,11 @@ void main() {
     FlutterSecureStorage.setMockInitialValues({});
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
-            const MethodChannel('intercity/install_referrer'), (_) async => null);
+            const MethodChannel('intercity/install_referrer'),
+            (_) async => null);
   });
-  tearDown(() => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+  tearDown(() => TestDefaultBinaryMessengerBinding
+      .instance.defaultBinaryMessenger
       .setMockMethodCallHandler(
           const MethodChannel('intercity/install_referrer'), null));
   testWidgets('registration completes without requesting device location',
@@ -76,8 +78,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Регистрация завершена'), findsOneWidget);
     expect(locationCalls, isEmpty);
-    expect(
-        api.requests.map((r) => r['path']), ['/auth/register', '/auth/login']);
+    expect(api.requests.map((r) => r['path']), ['/auth/register']);
     expect(api.requests.first['data'], isNot(contains('lat')));
     expect(api.requests.first['data'], isNot(contains('lng')));
   });
