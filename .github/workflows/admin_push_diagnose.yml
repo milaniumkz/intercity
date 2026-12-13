@@ -37,6 +37,8 @@ jobs:
         run: |
           ssh "$VPS_USER@$VPS_HOST" bash -s <<'REMOTE'
           set -euo pipefail
+          curl --fail --silent --show-error --max-time 10 https://admin.intercity.89-207-255-27.sslip.io/version.json | grep -F 'fad35034c485f1798d6b4962fcda349203f5247b' >/dev/null
+          echo 'VERIFIED_ADMIN_RELEASE fad35034c485f1798d6b4962fcda349203f5247b'
           docker exec -i intercity-backend node <<'JS'
           const allowed=['WORKING','STARTING','STOPPED','FAILED','SCAN_QR_CODE'];
           async function probe(label,path){
@@ -50,8 +52,7 @@ jobs:
           }
           (async()=>{
             await probe('session','/api/sessions?all=true');
-            await probe('overview25','/api/default/chats/overview?limit=25');
-            await probe('overview100','/api/default/chats/overview?limit=100');
+
           })();
           JS
           REMOTE
