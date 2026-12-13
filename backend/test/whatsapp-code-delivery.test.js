@@ -95,7 +95,7 @@ test('recovers a failed session once and leaves pairing and intentional logout a
     const { monitorWhatsapp } = require('../dist/src/attention/whatsapp.channel');
     const settings = new Map([['whatsapp.channel.state', 'WORKING']]);
     const alerts = [];
-    let state = 'FAILED';
+    let state = 'STARTING';
     let restarts = 0;
     global.fetch = async (url, request) => {
         if (request.method === 'POST') {
@@ -119,6 +119,9 @@ test('recovers a failed session once and leaves pairing and intentional logout a
     };
 
     await monitorWhatsapp(db);
+    assert.equal(restarts, 0);
+    state = 'FAILED';
+    await monitorWhatsapp(db);
     assert.equal(restarts, 1);
     await monitorWhatsapp(db);
     assert.equal(restarts, 1);
@@ -134,7 +137,11 @@ test('recovers a failed session once and leaves pairing and intentional logout a
     await monitorWhatsapp(db);
     state = 'STOPPED';
     await monitorWhatsapp(db);
+    settings.delete('whatsapp.channel.restart-at');
+    state = 'FAILED';
+    await monitorWhatsapp(db);
     assert.equal(restarts, 1);
+    settings.set('whatsapp.channel.restart-at', String(Date.now()));
 
     state = 'WORKING';
     await monitorWhatsapp(db);
