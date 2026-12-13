@@ -1,5 +1,6 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intercity_mobile/core/api/api_client.dart';
@@ -48,6 +49,50 @@ class _OffersApi extends ApiClient {
 
 void main() {
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
+  testWidgets('accepted intercity passenger call opens the normalized dialer',
+      (tester) async {
+    tester.view.physicalSize = const Size(600, 1100);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final calls = <MethodCall>[];
+    const channel = MethodChannel('plugins.flutter.io/url_launcher');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      return true;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final api = _OffersApi()
+      ..activeRequests = [
+        {
+          'id': 'accepted',
+          'sourceType': 'INTERCITY_REQUEST',
+          'requestType': 'INTERCITY',
+          'status': 'IN_PROGRESS',
+          'fromAddress': 'Жетекши',
+          'toAddress': 'Астана',
+          'price': 2000,
+          'passenger': {
+            'id': 'passenger',
+            'name': 'Пассажир',
+            'phone': '+7 (700) 100-00-02'
+          },
+        }
+      ];
+    await tester.pumpWidget(MaterialApp(
+        home: DriverHomePage(routeStage: 'active', apiClient: api)));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.tap(find.byTooltip('Позвонить'));
+    await tester.pump();
+    expect(
+        calls.any((c) =>
+            c.method == 'launch' &&
+            (c.arguments as Map)['url'] == 'tel:+77001000002'),
+        isTrue);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
   testWidgets(
       'direct active route loads real online profile and displays the live offer',
       (tester) async {
