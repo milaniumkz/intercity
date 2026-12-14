@@ -92,16 +92,19 @@ flutter_launcher_icons:
     image_path: assets/branding/adaptive-icon.png
 
 flutter_native_splash:
-  color: "#090814"
-  color_dark: "#090814"
+  color: "#062986"
+  color_dark: "#062986"
   image: assets/branding/splash.jpg
   android: true
   ios: true
   web: true
   web_image_mode: cover
+  android_gravity: fill
+  ios_content_mode: scaleAspectFill
+  fullscreen: true
   android_12:
-    color: "#090814"
-    color_dark: "#090814"
-    image: assets/branding/splash.jpg
-    icon_background_color: "#090814"
-    icon_background_color_dark: "#090814"
+    color: "#062986"
+    color_dark: "#062986"
+    image: assets/branding/app_launcher_icon.png
+    icon_background_color: "#062986"
+    icon_background_color_dark: "#062986"

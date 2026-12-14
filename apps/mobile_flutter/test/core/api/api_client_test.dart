@@ -1,14 +1,135 @@
 import 'dart:convert';
+import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:intercity_mobile/core/api/api_client.dart';
 import 'package:intercity_mobile/core/constants/app_constants.dart';
 import 'package:intercity_shared/intercity_shared.dart';
 
 void main() {
   group('Sign-in transport recovery', () {
+    test(
+        'account bootstrap uses authenticated fallback after native network loss',
+        () async {
+      var alternateCalls = 0;
+      final store = _MemoryTokenStore()
+        ..values[AppConstants.accessTokenKey] = 'saved-access';
+      final client = ApiClient(
+          dio: _buildMockDio((options) async => throw DioException(
+              requestOptions: options,
+              type: DioExceptionType.unknown,
+              error: http.ClientException('Connection lost'))),
+          loginFallbackDio: _buildMockDio((options) async {
+            alternateCalls++;
+            expect(options.path, '/me');
+            expect(options.headers['Authorization'], 'Bearer saved-access');
+            expect(options.persistentConnection, isFalse);
+            return _jsonBody({'id': 'saved-user'});
+          }),
+          tokenStore: store,
+          baseUrl: 'https://api.example.com/api');
+      expect((await client.get('/me')).data['id'], 'saved-user');
+      expect(alternateCalls, 1);
+      expect(store.values[AppConstants.accessTokenKey], 'saved-access');
+    });
+
+    for (final cause in <Object>[
+      http.ClientException('The network connection was lost'),
+      http.ClientException('Сетевое подключение потеряно'),
+      const SocketException('Failed host lookup'),
+      const HttpException('Connection closed before full header was received'),
+      TimeoutException('Connection stalled'),
+    ]) {
+      test('recovers wrapped ${cause.runtimeType} without matching error text',
+          () async {
+        var attempts = 0;
+        final client = ApiClient(
+            dio: _buildMockDio((options) async => throw DioException(
+                requestOptions: options,
+                type: DioExceptionType.unknown,
+                error: cause)),
+            loginFallbackDio: _buildMockDio((options) async {
+              attempts++;
+              expect(options.persistentConnection, isFalse);
+              expect(options.uri.scheme, 'https');
+              return _jsonBody(
+                  {'accessToken': 'access', 'refreshToken': 'refresh'});
+            }),
+            tokenStore: _MemoryTokenStore(),
+            baseUrl: 'https://api.example.com/api');
+        final result = await client
+            .post('/auth/login', data: {'phone': 'test', 'password': 'test'});
+        expect(result.data['accessToken'], 'access');
+        expect(attempts, 1);
+      });
+    }
+
+    for (final cause in <Object>[
+      http.RequestAbortedException(),
+      const FormatException('invalid response'),
+      StateError('application error'),
+      const HandshakeException('untrusted certificate'),
+    ]) {
+      test('does not replay non-network ${cause.runtimeType}', () async {
+        var attempts = 0;
+        final client = ApiClient(
+            dio: _buildMockDio((options) async => throw DioException(
+                requestOptions: options,
+                type: DioExceptionType.unknown,
+                error: cause)),
+            loginFallbackDio: _buildMockDio((_) async {
+              attempts++;
+              return _jsonBody({});
+            }),
+            tokenStore: _MemoryTokenStore(),
+            baseUrl: 'https://api.example.com/api');
+        await expectLater(
+            client.post('/auth/login', data: {}), throwsA(isA<DioException>()));
+        expect(attempts, 0);
+      });
+    }
+
+    test(
+        'both networks down is bounded and next login recovers after reconnect',
+        () async {
+      var online = false;
+      var primaryCalls = 0;
+      var fallbackCalls = 0;
+      final client = ApiClient(
+          dio: _buildMockDio((options) async {
+            primaryCalls++;
+            if (online) return _jsonBody({'accessToken': 'restored'});
+            throw DioException(
+                requestOptions: options,
+                type: DioExceptionType.unknown,
+                error: http.ClientException('offline'));
+          }),
+          loginFallbackDio: _buildMockDio((options) async {
+            fallbackCalls++;
+            throw DioException(
+                requestOptions: options,
+                type: DioExceptionType.unknown,
+                error: const SocketException('offline'));
+          }),
+          tokenStore: _MemoryTokenStore(),
+          baseUrl: 'https://api.example.com/api');
+      await expectLater(
+          client.post('/auth/login', data: {}),
+          throwsA(isA<DioException>().having(
+              (e) => e.type, 'type', DioExceptionType.connectionError)));
+      expect(primaryCalls, 1);
+      expect(fallbackCalls, 1);
+      online = true;
+      expect((await client.post('/auth/login', data: {})).data['accessToken'],
+          'restored');
+      expect(primaryCalls, 2);
+      expect(fallbackCalls, 1);
+    });
+
     test('retries a native timeout once with the same login and HTTPS URL',
         () async {
       var attempts = 0;
@@ -89,6 +210,54 @@ void main() {
   });
 
   group('ApiClient refresh flow', () {
+    for (final scenario in ['timeout', 'server', 'certificate', 'cancel']) {
+      test(
+          'keeps refresh credentials after $scenario and recovers on next attempt',
+          () async {
+        final store = _MemoryTokenStore()
+          ..values[AppConstants.accessTokenKey] = 'stale-access'
+          ..values[AppConstants.refreshTokenKey] = 'saved-refresh';
+        var online = false;
+        var refreshes = 0;
+        final client = ApiClient(
+            dio: _buildMockDio((options) async =>
+                options.headers['Authorization'] == 'Bearer new-access'
+                    ? _jsonBody({'id': 'account'})
+                    : _jsonBody({}, statusCode: 401)),
+            refreshDio: _buildMockDio((options) async {
+              refreshes++;
+              expect(options.data['refreshToken'], 'saved-refresh');
+              if (online) {
+                return _jsonBody({
+                  'accessToken': 'new-access',
+                  'refreshToken': 'new-refresh'
+                });
+              }
+              if (scenario == 'server') return _jsonBody({}, statusCode: 503);
+              throw DioException(
+                  requestOptions: options,
+                  type: scenario == 'certificate'
+                      ? DioExceptionType.badCertificate
+                      : scenario == 'cancel'
+                          ? DioExceptionType.cancel
+                          : DioExceptionType.receiveTimeout);
+            }),
+            tokenStore: store,
+            baseUrl: 'https://api.example.com/api');
+        await expectLater(
+            client.get('/me'),
+            throwsA(isA<DioException>().having((e) => e.error, 'cause',
+                isNot(isA<AuthSessionExpiredException>()))));
+        expect(store.values[AppConstants.accessTokenKey], 'stale-access');
+        expect(store.values[AppConstants.refreshTokenKey], 'saved-refresh');
+        expect(refreshes, 1);
+        online = true;
+        expect((await client.get('/me')).data['id'], 'account');
+        expect(refreshes, 2);
+        expect(store.values[AppConstants.refreshTokenKey], 'new-refresh');
+      });
+    }
+
     test('identity video multipart is rebuilt after access token refresh',
         () async {
       final store = _MemoryTokenStore()

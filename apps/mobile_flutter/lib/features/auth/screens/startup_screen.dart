@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:dio/dio.dart';
+import 'package:intercity_shared/intercity_shared.dart';
 import 'package:go_router/go_router.dart';
 import '../../../core/api/api_client.dart';
 import '../../../core/services/push_notifications_service.dart';
@@ -8,6 +10,7 @@ import '../../../core/services/driver_offer_launch.dart';
 import '../../../core/utils/app_mode_manager.dart';
 import '../../../core/utils/driver_entry.dart';
 import '../../../core/utils/startup_trace.dart';
+import '../../../core/widgets/startup_screen.dart';
 
 class StartupScreen extends StatefulWidget {
   const StartupScreen({
@@ -26,6 +29,8 @@ class StartupScreen extends StatefulWidget {
 class _StartupScreenState extends State<StartupScreen> {
   late final _api = widget.apiClient ?? ApiClient();
   bool _didNavigate = false;
+  bool _startupFailed = false;
+  late final _initialOffer = _readInitialDriverOffer();
 
   @override
   void initState() {
@@ -36,9 +41,10 @@ class _StartupScreenState extends State<StartupScreen> {
   Future<void> _bootstrap() async {
     await Future<void>.delayed(Duration.zero);
     if (!mounted) return;
+    setState(() => _startupFailed = false);
     startupTraceMark('bootstrap.start');
     // Consume the native launch event once even when no account is signed in.
-    final initialOffer = _readInitialDriverOffer();
+    final initialOffer = _initialOffer;
     try {
       final token = await _api.getAccessToken();
       startupTraceMark(
@@ -84,6 +90,12 @@ class _StartupScreenState extends State<StartupScreen> {
         'bootstrap.error',
         data: <String, Object?>{'error': error.toString()},
       );
+      final expired = error is AuthSessionExpiredException ||
+          (error is DioException && error.response?.statusCode == 401);
+      if (!expired) {
+        if (mounted) setState(() => _startupFailed = true);
+        return;
+      }
       await _api.clearTokens();
       startupTraceMark(
         'bootstrap.route',
@@ -139,31 +151,33 @@ class _StartupScreenState extends State<StartupScreen> {
       body: Stack(
         fit: StackFit.expand,
         children: [
-          Image.asset(
-            'assets/branding/splash.jpg',
-            fit: BoxFit.cover,
-            alignment: Alignment.center,
-            filterQuality: FilterQuality.high,
-          ),
+          const StartupArtwork(),
           SafeArea(
             child: Padding(
               padding: const EdgeInsets.fromLTRB(30, 0, 30, 28),
               child: Column(
                 children: [
                   const Spacer(),
-                  SizedBox(
-                    width: 120,
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(999),
-                      child: LinearProgressIndicator(
-                        minHeight: 3,
-                        backgroundColor: Colors.white.withValues(alpha: 0.18),
-                        valueColor: const AlwaysStoppedAnimation<Color>(
-                          Colors.white,
+                  if (_startupFailed)
+                    FilledButton(
+                      onPressed: _bootstrap,
+                      child:
+                          const Text('Не удалось загрузить аккаунт. Повторить'),
+                    )
+                  else
+                    SizedBox(
+                      width: 120,
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(999),
+                        child: LinearProgressIndicator(
+                          minHeight: 3,
+                          backgroundColor: Colors.white.withValues(alpha: 0.18),
+                          valueColor: const AlwaysStoppedAnimation<Color>(
+                            Colors.white,
+                          ),
                         ),
                       ),
                     ),
-                  ),
                 ],
               ),
             ),

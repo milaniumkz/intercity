@@ -26,6 +26,7 @@ import 'core/utils/localization_service.dart';
 import 'core/utils/route_guard.dart';
 import 'features/passenger/screens/login_page.dart';
 import 'core/utils/web_splash.dart';
+import 'core/widgets/startup_screen.dart';
 import 'features/passenger/screens/register_page.dart';
 import 'features/passenger/screens/order_page.dart';
 import 'features/passenger/screens/order_searching_page.dart';
@@ -286,12 +287,19 @@ GoRouter createRouter({
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  runApp(const ProviderScope(
+      child: AppBootstrap(
+    initialize: _initializeApp,
+    child: IntercityApp(),
+  )));
+  WidgetsBinding.instance.addPostFrameCallback((_) => removeWebSplash());
+}
+
+Future<void> _initializeApp() async {
   await LocalizationService.init();
   await ApiClient.init();
   unawaited(InstallReferral.restore());
   unawaited(_initializeBackgroundServices());
-  runApp(const ProviderScope(child: IntercityApp()));
-  WidgetsBinding.instance.addPostFrameCallback((_) => removeWebSplash());
 }
 
 Future<void> _initializeBackgroundServices() async {

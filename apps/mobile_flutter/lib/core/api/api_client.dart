@@ -5,6 +5,7 @@ import 'dart:math';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
 import 'package:intercity_shared/intercity_shared.dart';
 
 import '../constants/app_constants.dart';
@@ -46,18 +47,40 @@ class ApiClient {
   }) : _storage = tokenStore ?? SecureApiTokenStore() {
     final resolvedBaseUrl = _normalizeBaseUrl(baseUrl ?? _resolvedBaseUrl);
     _dio = dio ?? Dio();
-    _refreshDio = refreshDio ?? Dio();
+    // Token rotation must use one connection, not a replay after an ambiguous
+    // response. On iOS use the independent HTTP/1.1 transport from the start.
+    final refreshTransport =
+        refreshDio == null ? createPlatformLoginFallback() : null;
+    _refreshDio = refreshDio ?? refreshTransport ?? Dio();
     _loginFallbackDio = loginFallbackDio ??
         (dio == null ? createPlatformLoginFallback() : null);
     if (dio == null) configurePlatformApiAdapter(_dio);
-    if (refreshDio == null) configurePlatformApiAdapter(_refreshDio);
+    if (refreshDio == null && refreshTransport == null) {
+      configurePlatformApiAdapter(_refreshDio);
+    }
     _configureDio(_dio, baseUrl: resolvedBaseUrl);
     _configureDio(_refreshDio, baseUrl: resolvedBaseUrl);
+    if (refreshTransport != null) {
+      _refreshDio.options
+        ..persistentConnection = false
+        ..connectTimeout = const Duration(seconds: 10)
+        ..sendTimeout = const Duration(seconds: 10)
+        ..receiveTimeout = const Duration(seconds: 15);
+    }
     if (_loginFallbackDio != null) {
       _configureDio(_loginFallbackDio!, baseUrl: resolvedBaseUrl);
       _loginFallbackDio!.options.connectTimeout = const Duration(seconds: 10);
       _loginFallbackDio!.options.sendTimeout = const Duration(seconds: 10);
       _loginFallbackDio!.options.receiveTimeout = const Duration(seconds: 15);
+      // A fallback after changing Wi-Fi/mobile networks must not reuse a
+      // connection associated with the previous network.
+      _loginFallbackDio!.options.persistentConnection = false;
+      _loginFallbackDio!.interceptors.insert(
+          0,
+          QueuedInterceptorsWrapper(
+            onRequest: _onRequest,
+            onError: _onError,
+          ));
     }
     _dio.interceptors.insert(
       0,
@@ -164,7 +187,8 @@ class ApiClient {
     RequestOptions options,
     RequestInterceptorHandler handler,
   ) async {
-    if (options.path == '/auth/login' && _loginFallbackDio != null) {
+    if ((options.path == '/auth/login' || options.path == '/me') &&
+        _loginFallbackDio != null) {
       options.connectTimeout = const Duration(seconds: 8);
     }
     options.headers['X-Client-Session'] = _clientSession;
@@ -209,6 +233,9 @@ class ApiClient {
       handler.reject(
         _buildManagedAuthError(error.requestOptions, sessionError),
       );
+    } on DioException catch (transportOrServerError) {
+      // A failed refresh transport is not evidence that the credentials expired.
+      handler.reject(transportOrServerError);
     } catch (_) {
       handler.reject(
         _buildManagedAuthError(
@@ -311,8 +338,19 @@ class ApiClient {
         await setTokens(tokens.$1, tokens.$2);
         completer.complete();
       } catch (error, stackTrace) {
-        await clearTokens();
-        completer.completeError(_toSessionExpired(error), stackTrace);
+        final status =
+            error is DioException ? error.response?.statusCode : null;
+        final temporary = error is DioException &&
+            (error.response == null ||
+                status == 408 ||
+                status == 429 ||
+                (status != null && status >= 500));
+        if (temporary) {
+          completer.completeError(error, stackTrace);
+        } else {
+          await clearTokens();
+          completer.completeError(_toSessionExpired(error), stackTrace);
+        }
       } finally {
         _refreshFuture = null;
       }
@@ -398,12 +436,26 @@ class ApiClient {
     String path, {
     Map<String, dynamic>? queryParameters,
     Options? options,
-  }) {
-    return _dio.get<dynamic>(
-      path,
-      queryParameters: queryParameters,
-      options: _roadCalculationOptions(path, options),
-    );
+  }) async {
+    final fallback = _loginFallbackDio;
+    final recoverAccount = path == '/me' && fallback != null;
+    final requestOptions = recoverAccount
+        ? (options ?? Options())
+            .copyWith(receiveTimeout: const Duration(seconds: 8))
+        : _roadCalculationOptions(path, options);
+    try {
+      return await _dio.get<dynamic>(path,
+          queryParameters: queryParameters, options: requestOptions);
+    } on DioException catch (error) {
+      // Do not replay refresh rotation after an ambiguous failed response.
+      if (!recoverAccount ||
+          error.requestOptions.path != '/me' ||
+          !_isTransportFailure(error)) {
+        rethrow;
+      }
+      return fallback.get<dynamic>(path,
+          queryParameters: queryParameters, options: options);
+    }
   }
 
   Future<Response<dynamic>> post(
@@ -429,16 +481,41 @@ class ApiClient {
       return await _dio.post<dynamic>(path,
           data: data, options: primaryOptions);
     } on DioException catch (error) {
-      final transportFailure = error.response == null &&
-          (error.type == DioExceptionType.connectionTimeout ||
-              error.type == DioExceptionType.receiveTimeout ||
-              error.type == DioExceptionType.sendTimeout ||
-              error.type == DioExceptionType.connectionError);
-      if (!isLogin || !transportFailure) rethrow;
+      if (!isLogin || !_isTransportFailure(error)) rethrow;
       // Retry only sign-in, once, through a separate TLS-validated HTTP/1.1
       // connection. Never replay payments, orders, or a rejected password.
-      return fallback.post<dynamic>(path, data: data, options: options);
+      try {
+        return await fallback.post<dynamic>(path, data: data, options: options);
+      } on DioException catch (fallbackError) {
+        // Retain the original cause, but show a connection error rather than
+        // an unexplained request failure when both transports are unavailable.
+        if (fallbackError.type == DioExceptionType.unknown &&
+            _isTransportFailure(fallbackError)) {
+          throw fallbackError.copyWith(type: DioExceptionType.connectionError);
+        }
+        rethrow;
+      }
     }
+  }
+
+  bool _isTransportFailure(DioException error) {
+    if (error.response != null) return false;
+    if (error.type == DioExceptionType.connectionTimeout ||
+        error.type == DioExceptionType.receiveTimeout ||
+        error.type == DioExceptionType.sendTimeout ||
+        error.type == DioExceptionType.connectionError) {
+      return true;
+    }
+    if (error.type != DioExceptionType.unknown) return false;
+    final cause = error.error;
+    // CupertinoAdapter forwards URLSession's NSErrorClientException through
+    // package:http; Dio wraps it as unknown, not connectionError. Classify by
+    // type instead of localized messages. Cancellation and programming/data
+    // errors must not trigger another request.
+    return (cause is http.ClientException &&
+            cause is! http.RequestAbortedException) ||
+        cause is TimeoutException ||
+        isPlatformTransportFailure(cause);
   }
 
   Future<Response<dynamic>> patch(
