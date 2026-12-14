@@ -13,7 +13,7 @@ test('city auction broadcasts, delayed acceptance and missed auctions stay avail
    drivers.push(await p.driverProfile.create({data:{userId:user.id,status:'APPROVED',acceptCityAuction:true,acceptIntercity:false,online:{create:{isOnline:true,cityId:city.id,lastLat:49.95,lastLng:82.6,lastLocationAt:new Date()}},serviceStats:{create:{activityScore:82}}}}));
   }
   const dispatch=new AutoDispatchService(p,realtime,push);const geo={reverseGeocode:async()=>({cityId:city.id,currency:'KZT'}),getRoute:async()=>({distance:2.1,duration:4})};const service=new OrdersService(p,geo,dispatch,realtime,push,{state:async()=>null});const driverApi=new DriverService(p,{},realtime,push,dispatch);
-  const create=()=>service.createOrder(passenger.id,{fromLat:49.95,fromLng:82.6,toLat:49.96,toLng:82.61,fromAddress:'A',toAddress:'B',mode:'CITY',requestType:'CITY_AUCTION',desiredPrice:700,vehicleClass:'ECONOMY',paymentMethod:'CASH'});
+  const create=()=>service.createOrder(passenger.id,{fromLat:49.95,fromLng:82.6,toLat:49.96,toLng:82.61,fromAddress:'A',toAddress:'B',mode:'CITY',requestType:'CITY_AUCTION',desiredPrice:700,vehicleClass:'ECONOMY',paymentMethod:'KASPI_TRANSFER'});
   const score=async d=>(await p.driverServiceStats.findUnique({where:{driverId:d.id}})).activityScore;
   const order=await create();assert.equal(order.price,700);assert.equal(order.vehicleClass,null);assert.equal(order.distanceKm,2.1);assert.equal(pushes.length,4);
   for (const driver of drivers) {

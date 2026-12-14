@@ -1,6 +1,5 @@
 import { CITY_NOTIFICATION_RADIUS_KM, cityOfferDistanceKm } from '../common/city-order-notification';
 import { DRIVER_ORDER_FEED_RADIUS_KM } from '../common/driver-order-feed';
-import { directPaymentDriverFilter } from '../common/direct-ride-payment';
 import { CITY_AUCTION_ACCEPT_GRACE_MS, CITY_AUCTION_INVITE_MS } from './city-auction-timing';
 import { driverPriority, DRIVER_ACTIVITY_RULES } from '../common/driver-performance';
 import { applyDriverActivity, driverOfferActivityKey } from '../common/driver-activity';
@@ -222,7 +221,7 @@ export class AutoDispatchService implements OnModuleInit, OnModuleDestroy {
         const onlineDrivers = await db.driverOnline.findMany({
             where: {
                 isOnline: true, cityId, ...(candidateId ? { driverId: candidateId } : {}),
-                driver: { status: { in: ['ACTIVE', 'APPROVED'] }, ...directPaymentDriverFilter(paymentMethod) },
+                driver: { status: { in: ['ACTIVE', 'APPROVED'] } },
             },
             include: {
                 city: true,

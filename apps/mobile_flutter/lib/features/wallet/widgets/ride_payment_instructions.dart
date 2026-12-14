@@ -79,7 +79,7 @@ class RidePaymentInstructions extends StatelessWidget {
                 ],
               )
             else if (!split)
-              const Text('Уточните способ оплаты у водителя.'),
+              const Text('Спросите у водителя'),
           ],
         ),
       ),

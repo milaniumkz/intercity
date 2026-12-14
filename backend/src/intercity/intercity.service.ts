@@ -2,7 +2,7 @@ import { intercityRouteEndpointFilters, intercityRouteEndpointsMatch } from '../
 import { INTERCITY_OFFER_WINDOW_MS, requireNoOtherDriverOffer } from '../common/pending-driver-offer';
 import type { IntercityRequest, Prisma } from '@prisma/client';
 import { readPassengerMinPrice, requirePassengerMinPrice } from '../common/passenger-min-price';
-import { directPaymentFor, directPaymentMethods, directPaymentSelect, requireDriverDirectPayment } from '../common/direct-ride-payment';
+import { directPaymentFor, directPaymentMethods, directPaymentSelect } from '../common/direct-ride-payment';
 import { requireNoDuplicateDeparture, departureDay } from '../common/intercity-departure-duplicate';
 import {notifyDeliveryDrivers} from '../common/delivery-notification';
 import {notifyTripChat} from '../common/trip-chat-notification';
@@ -458,9 +458,6 @@ export class IntercityService {
 
     const profile = await this.prisma.driverProfile.findUnique({where:{userId:driverId},include:{serviceStats:true}});
     if(!profile || !['ACTIVE','APPROVED'].includes(profile.status) || (requestType==='INTERCITY' && !profile.acceptIntercity) || (requestType.startsWith('DELIVERY') && !profile.acceptDelivery) || (requestType==='CITY_AUCTION' && !profile.acceptCityAuction) || driverPerformance(profile).activity.blocked) throw new BadRequestException('Водителю нужен активный одобренный профиль и включённый режим этого заказа');
-    if ((directPaymentMethods as readonly string[]).includes(request.paymentMethod)) {
-      requireDriverDirectPayment(request.paymentMethod, await this.prisma.driverPaymentDetails.findUnique({ where: { driverId: profile.id } }));
-    }
 
     const result=await this.prisma.$transaction(async tx=>{
       await lockIncomeAccounting(tx);
@@ -762,9 +759,6 @@ export class IntercityService {
       freshOffer.request,
       freshOffer.driverId,
     );
-    if ((directPaymentMethods as readonly string[]).includes(freshOffer.request.paymentMethod)) {
-      requireDriverDirectPayment(freshOffer.request.paymentMethod, await tx.driverPaymentDetails.findUnique({ where: { driverId: selectedProfile.id } }));
-    }
     const bonusUsedAmount = await this.chargePassengerBonusForAcceptedOffer(
       tx,
       passengerId,

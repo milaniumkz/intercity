@@ -21,7 +21,7 @@ test('delivery eligibility and cancellation preserve bonuses and the exact reser
   await svc.cancelRequest(passenger.id,deliveryFare.id);
   await assert.rejects(svc.createRequest(passenger.id,{...data,price:699,requestType:'CITY_AUCTION'}),/700 ₸/);
   await tx.appSettings.delete({where:{key:'passengerMinPriceKzt'}});
-  const delivery=await svc.createRequest(passenger.id,{...data,fromAddressLabel:'Exact pickup without city',toAddressLabel:'Exact destination without city',requestType:'DELIVERY_CITY',comment:'Село Черногорка, встреча у магазина',itemDescription:'Коробка',itemWeightKg:10});
+  const delivery=await svc.createRequest(passenger.id,{...data,paymentMethod:'HALYK_TRANSFER',fromAddressLabel:'Exact pickup without city',toAddressLabel:'Exact destination without city',requestType:'DELIVERY_CITY',comment:'Село Черногорка, встреча у магазина',itemDescription:'Коробка',itemWeightKg:10});
   assert.equal(delivery.fromCity,data.fromCity);assert.equal(delivery.toCity,data.toCity);
   assert.equal((await svc.getRequest(passenger.id,delivery.id)).comment,'Село Черногорка, встреча у магазина');
   let offer=await svc.createOffer(driver.id,delivery.id,{price:1000});await svc.acceptOffer(passenger.id,offer.id);

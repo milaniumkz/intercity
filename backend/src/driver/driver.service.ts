@@ -3,7 +3,7 @@ import { debitOrderCommission } from '../common/order-commission';
 import { CITY_NOTIFICATION_RADIUS_KM, cityOfferDistanceKm } from '../common/city-order-notification';
 import { pendingMarketOfferWhere, requireNoOtherDriverOffer } from '../common/pending-driver-offer';
 import { DRIVER_ORDER_FEED_LATITUDE_RANGE, DRIVER_ORDER_FEED_RADIUS_KM } from '../common/driver-order-feed';
-import { directPaymentMethods, directPaymentSelect, kaspiPayLink, requireDriverDirectPayment, transferPhone, unavailableDirectPaymentMethods } from '../common/direct-ride-payment';
+import { directPaymentSelect, kaspiPayLink, transferPhone } from '../common/direct-ride-payment';
 import { DriverPaymentDetailsDto } from './dto/driver.dto';
 import { DRIVER_FIO_REQUIRED, normalizeDriverFio } from '../common/driver-fio';
 import { CardPaymentsService } from '../payments/card-payments.service';
@@ -621,9 +621,8 @@ export class DriverService {
             }
         }
 
-        const paymentDetails = await this.prisma.driverPaymentDetails.findUnique({ where: { driverId: profile.id } });
         const orders = orderModeFilters.length === 0 ? [] : await this.prisma.order.findMany({
-            where: { ...cityWhere, paymentMethod: { notIn: unavailableDirectPaymentMethods(paymentDetails) } },
+            where: cityWhere,
             include: {
                 passenger: { select: orderPreviewUserSelect },
                 auctionInvitations: {where: {driverId: profile.id, status: 'PENDING'}},
@@ -722,9 +721,8 @@ export class DriverService {
             });
         }
         if (!filters.length) return [];
-        const paymentDetails = await this.prisma.driverPaymentDetails.findUnique({ where: { driverId: profile.id } });
         const requests = await this.prisma.intercityRequest.findMany({
-            where: { status: 'OPEN', OR: filters, paymentMethod: { notIn: unavailableDirectPaymentMethods(paymentDetails) } },
+            where: { status: 'OPEN', OR: filters },
             include: { offers: { where: { driverId: driverUserId, OR: [{status:'INVITED'}, {status:'PENDING',isDirect:true}, {status:'PENDING',updatedAt:{gt:new Date(Date.now()-30000)}}] },
                 select: { id: true, price: true, seats: true, status: true } } },
             orderBy: [{ date: 'asc' }, { createdAt: 'desc' }],
@@ -836,11 +834,9 @@ export class DriverService {
             intercityRouteEndpointsMatch(route, request) &&
             route.seatsAvailable >= Math.max(1,Math.trunc(Number(request.seats ?? 1))) && routeMatchesRequestSchedule(route,request));
 
-        const paymentDetails = await this.prisma.driverPaymentDetails.findUnique({ where: { driverId } });
         const allRequests = await this.prisma.intercityRequest.findMany({
             where: {
                 status: 'OPEN',
-                paymentMethod: { notIn: unavailableDirectPaymentMethods(paymentDetails) },
                 requestType: { in: ['INTERCITY', 'DELIVERY_INTERCITY', 'DELIVERY_RF'] },
                 OR: scheduledRoutes.map(route => ({
                     date: routeRequestTimeRange(route)!,
@@ -937,9 +933,6 @@ export class DriverService {
 
         const result = await this.prisma.$transaction(async (tx) => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(741302091)`;
-        if ((directPaymentMethods as readonly string[]).includes(order.paymentMethod)) {
-            requireDriverDirectPayment(order.paymentMethod, await tx.driverPaymentDetails.findUnique({ where: { driverId: profile.id } }));
-        }
         await requireNoOtherDriverOffer(tx, profile);
         const activeOrder = await tx.order.findFirst({
             where: { driverId: profile.id, status: { in: ['DRIVER_ASSIGNED', 'DRIVER_EN_ROUTE', 'DRIVER_ARRIVED', 'IN_PROGRESS', 'DRIVER_QUEUED'] } },

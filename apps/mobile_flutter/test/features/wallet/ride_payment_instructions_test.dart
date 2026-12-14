@@ -4,6 +4,23 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:intercity_mobile/features/wallet/widgets/ride_payment_instructions.dart';
 
 void main() {
+  for (final bank in ['Kaspi', 'Halyk']) {
+    testWidgets('$bank without saved details asks the driver', (tester) async {
+      await tester.pumpWidget(MaterialApp(
+          home: Scaffold(
+        body: RidePaymentInstructions(trip: {
+          'status': 'DRIVER_ASSIGNED',
+          'currency': 'KZT',
+          'price': 1500,
+          'paymentMethod': '${bank.toUpperCase()}_TRANSFER',
+          'directPayment': {'bank': bank, 'phone': null, 'url': null},
+        }),
+      )));
+      expect(find.text('Спросите у водителя'), findsOneWidget);
+      expect(find.byIcon(Icons.copy), findsNothing);
+      expect(find.text('Перейти к оплате'), findsNothing);
+    });
+  }
   const phone = '+77001234567';
   const launcher = MethodChannel('plugins.flutter.io/url_launcher');
 

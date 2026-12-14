@@ -1,7 +1,7 @@
 import { CITY_NOTIFICATION_RADIUS_KM, cityOfferDistanceKm } from '../common/city-order-notification';
 import { requireNoOtherDriverOffer } from '../common/pending-driver-offer';
 import { readPassengerMinPrice, requirePassengerMinPrice } from '../common/passenger-min-price';
-import { directPaymentFor, directPaymentMethods, directPaymentSelect, requireDriverDirectPayment } from '../common/direct-ride-payment';
+import { directPaymentFor, directPaymentMethods, directPaymentSelect } from '../common/direct-ride-payment';
 import { CITY_AUCTION_PRICE_MS } from './city-auction-timing';
 import {notifyTripChat} from '../common/trip-chat-notification';
 import { bonusPart, lockPassengerBonusWallet, settleBonusRidePayment } from '../common/bonus-ride-payment';
@@ -732,9 +732,6 @@ export class OrdersService {
             });
             if (claimed.count !== 1) throw new BadRequestException('Order already assigned');
             let bonusUsedAmount = offer.order.bonusUsedAmount || 0;
-            if ((directPaymentMethods as readonly string[]).includes(offer.order.paymentMethod)) {
-                requireDriverDirectPayment(offer.order.paymentMethod, await tx.driverPaymentDetails.findUnique({ where: { driverId: offer.driverId } }));
-            }
             if (['BONUSES', 'CASH_BONUS'].includes(offer.order.paymentMethod) && bonusUsedAmount === 0) {
                 const { wallet, available } = await lockPassengerBonusWallet(tx, passengerUserId, offer.order.currency);
                 bonusUsedAmount = bonusPart(offer.order.paymentMethod, offer.price, available);

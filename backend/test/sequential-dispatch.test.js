@@ -21,12 +21,13 @@ test('durable sequential dispatch: rejection, timeout, repeat rounds, restart, e
   }
   const makeService=()=>{const s=new AutoDispatchService(p,realtime,push);s.computeScore=async d=>({driverId:d.driverId,totalScore:100,priorityScore:100-drivers.findIndex(x=>x.id===d.driverId),activityScore:50,ratingScore:0,distanceScore:50,randomJitter:0});return s};
   const dispatch=makeService();const driverApi=new DriverService(p,{},realtime,push,dispatch);
-  const create=()=>p.order.create({data:{passengerId:passenger.id,cityId:city.id,fromLat:49.9,fromLng:82.6,toLat:49.91,toLng:82.61,fromAddress:'Test start',toAddress:'Test end'}});
+  const create=(paymentMethod='CASH')=>p.order.create({data:{passengerId:passenger.id,cityId:city.id,fromLat:49.9,fromLng:82.6,toLat:49.91,toLng:82.61,fromAddress:'Test start',toAddress:'Test end',paymentMethod}});
   const read=id=>p.order.findUnique({where:{id}});
   const expired=id=>p.order.update({where:{id},data:{dispatchExpiresAt:new Date(Date.now()-1000)}});
   const retry=id=>p.order.update({where:{id},data:{dispatchRetryAt:new Date(Date.now()-1000)}});
   const nearby=async d=>(await driverApi.getNearbyOrders(d.userId)).map(o=>o.id);
-  const a=await create();
+  const a=await create('HALYK_TRANSFER');
+  assert.equal(await p.driverPaymentDetails.count({where:{driverId:{in:drivers.map(d=>d.id)}}}),0);
   await Promise.all([dispatch.assignCityOrder(a.id),makeService().assignCityOrder(a.id),dispatch.assignCityOrder(a.id)]);
   assert.equal((await read(a.id)).status,'SEARCHING_DRIVER');assert.equal((await read(a.id)).driverId,null);
   assert.equal((await read(a.id)).dispatchDriverId,drivers[0].id);assert.equal(pushes.length,1);
@@ -53,7 +54,7 @@ test('durable sequential dispatch: rejection, timeout, repeat rounds, restart, e
   await dispatch.assignCityOrder(a.id);assert.equal((await read(a.id)).status,'DRIVER_EN_ROUTE');
   assert.equal((await p.driverServiceStats.findUnique({where:{driverId:drivers[2].id}})).activityScore,100);
   await p.driverOnline.update({where:{driverId:drivers[1].id},data:{isOnline:true}});
-  const b=await create(),c=await create();
+  const b=await create('KASPI_TRANSFER'),c=await create('HALYK_TRANSFER');
   await Promise.all([dispatch.assignCityOrder(b.id),makeService().assignCityOrder(c.id)]);
   const pending=await p.order.findMany({where:{id:{in:[b.id,c.id]}},select:{dispatchDriverId:true}});
   assert.equal(new Set(pending.map(o=>o.dispatchDriverId)).size,2);assert.ok(pending.every(o=>o.dispatchDriverId&&o.dispatchDriverId!==drivers[2].id));
@@ -66,5 +67,11 @@ test('durable sequential dispatch: rejection, timeout, repeat rounds, restart, e
   await p.driverOnline.update({where:{driverId:drivers[0].id},data:{isOnline:true}});
   await retry(d.id);await makeService().processQueue();assert.equal((await read(d.id)).dispatchDriverId,drivers[0].id);
   await p.order.update({where:{id:d.id},data:{status:'CANCELLED'}});
+  const bankOrder=await create('KASPI_TRANSFER');
+  await dispatch.assignCityOrder(bankOrder.id);
+  const assigned=await read(bankOrder.id);
+  assert.equal(assigned.dispatchDriverId,drivers[0].id);
+  await driverApi.acceptOrder(drivers[0].userId,bankOrder.id);
+  assert.equal((await read(bankOrder.id)).driverId,drivers[0].id);
  }finally{await p.$disconnect()}
 });

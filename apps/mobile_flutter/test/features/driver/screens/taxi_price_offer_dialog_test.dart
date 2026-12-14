@@ -3,6 +3,42 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:intercity_mobile/features/driver/widgets/taxi_price_offer_dialog.dart';
 
 void main() {
+  for (final method in {
+    'CASH': 'наличными',
+    'CARD': 'банковской картой',
+    'CARD_TRANSFER': 'переводом',
+    'KASPI_TRANSFER': 'Перевод на Kaspi',
+    'HALYK_TRANSFER': 'Перевод на Halyk',
+    'BONUS': 'бонусами',
+    'BONUSES': 'бонусами',
+    'CASH_BONUS': 'Бонусы + наличные',
+  }.entries) {
+    testWidgets('payment ${method.key} is visible before the driver decides',
+        (tester) async {
+      var rejected = false;
+      double? accepted;
+      await tester.pumpWidget(MaterialApp(
+          home: Scaffold(
+              body: TaxiPriceOfferDialog(
+        order: {
+          'price': 1000,
+          'currency': 'KZT',
+          'paymentMethod': method.key,
+          'fromAddress': 'A',
+          'toAddress': 'B',
+          'noBargain': true
+        },
+        secondsLeft: 30,
+        onSubmit: (value) => accepted = value,
+        onReject: () => rejected = true,
+      ))));
+      expect(find.text(method.value), findsOneWidget);
+      expect(accepted, isNull);
+      await tester.tap(find.byType(OutlinedButton));
+      expect(rejected, isTrue);
+      expect(accepted, isNull);
+    });
+  }
   testWidgets(
       'no-bargain popup displays both addresses and only the exact fare',
       (tester) async {

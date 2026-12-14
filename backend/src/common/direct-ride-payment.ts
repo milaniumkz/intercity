@@ -30,23 +30,3 @@ export function directPaymentFor(method: string, details?: Details | null) {
     if (method === 'HALYK_TRANSFER') return { bank: 'Halyk', phone: details?.halykPhone ?? null, url: null };
     return null;
 }
-
-export function directPaymentDriverFilter(method: string) {
-    if (method === 'KASPI_TRANSFER') return { paymentDetails: { is: {
-        OR: [{ kaspiPhone: { not: null } }, { kaspiPayUrl: { not: null } }],
-    } } };
-    if (method === 'HALYK_TRANSFER') return { paymentDetails: { is: { halykPhone: { not: null } } } };
-    return {};
-}
-
-export function requireDriverDirectPayment(method: string, details?: Details | null) {
-    const payment = directPaymentFor(method, details);
-    if (payment && !payment.phone && !payment.url) throw new BadRequestException(`В профиле водителя нет реквизитов ${payment.bank}`);
-}
-
-export function unavailableDirectPaymentMethods(details?: Details | null) {
-    return directPaymentMethods.filter(method => {
-        const payment = directPaymentFor(method, details);
-        return !payment?.phone && !payment?.url;
-    });
-}
