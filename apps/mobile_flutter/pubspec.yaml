@@ -1,7 +1,7 @@
 name: intercity_mobile
 description: INTERCITY Mobile App
 publish_to: 'none'
-version: 1.0.13+31
+version: 1.0.14+32
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
