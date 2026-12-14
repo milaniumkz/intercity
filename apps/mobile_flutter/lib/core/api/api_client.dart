@@ -11,6 +11,7 @@ import 'package:intercity_shared/intercity_shared.dart';
 import '../constants/app_constants.dart';
 import '../services/secure_store.dart';
 import 'platform_api_adapter.dart';
+import 'review_demo.dart';
 
 abstract class ApiTokenStore {
   Future<String?> read(String key);
@@ -183,6 +184,9 @@ class ApiClient {
   }
 
   static Future<void> init() async {
+    ReviewDemo.active.value =
+        await _globalStorage.read(ReviewDemo.storageKey) == 'true' &&
+            await _globalStorage.read(AppConstants.accessTokenKey) != null;
     final storedBaseUrl = await _globalStorage.read(AppConstants.apiBaseUrlKey);
     final resolvedBaseUrl = resolveInitialBaseUrlForTesting(
       storedBaseUrl: storedBaseUrl,
@@ -264,6 +268,26 @@ class ApiClient {
     RequestOptions options,
     RequestInterceptorHandler handler,
   ) async {
+    if (options.path == '/auth/login' &&
+        ReviewDemo.matchesLocalLogin(options.data)) {
+      handler.resolve(Response(requestOptions: options, statusCode: 201, data: {
+        'user': {...ReviewDemo.user},
+        'accessToken': 'review-demo-local-access',
+        'refreshToken': 'review-demo-local-refresh',
+      }));
+      return;
+    }
+    if (ReviewDemo.active.value && options.path != '/auth/login') {
+      try {
+        handler.resolve(Response(
+            requestOptions: options,
+            statusCode: 200,
+            data: ReviewDemo.respond(options)));
+      } on DioException catch (error) {
+        handler.reject(error);
+      }
+      return;
+    }
     if (const {'/auth/login', '/me', '/app/runtime-settings'}
             .contains(options.path) &&
         _loginFallbackDio != null) {
@@ -590,8 +614,9 @@ class ApiClient {
           )
         : _roadCalculationOptions(path, options);
     try {
-      return await transport.post<dynamic>(path,
+      final response = await transport.post<dynamic>(path,
           data: data, options: primaryOptions);
+      return _reviewLogin(path, response);
     } on DioException catch (error) {
       if (!isLogin || !_isTransportFailure(error)) rethrow;
       // Retry only sign-in, once, through a separate TLS-validated HTTP/1.1
@@ -611,7 +636,7 @@ class ApiClient {
           _preferRecoveredEndpoint(error.requestOptions.baseUrl);
         }
         _preferHealthyTransport(fallback);
-        return response;
+        return _reviewLogin(path, response);
       } on DioException catch (fallbackError) {
         // Retain the original cause, but show a connection error rather than
         // an unexplained request failure when both transports are unavailable.
@@ -644,6 +669,17 @@ class ApiClient {
         isPlatformTransportFailure(cause);
   }
 
+  Response<dynamic> _reviewLogin(String path, Response<dynamic> response) {
+    if (path == '/auth/login') {
+      ReviewDemo.reset();
+      if (response.data is Map && ReviewDemo.accepts(response.data['user'])) {
+        ReviewDemo.active.value = true;
+        response.data['user'] = {...ReviewDemo.user};
+      }
+    }
+    return response;
+  }
+
   Future<Response<dynamic>> patch(
     String path, {
     dynamic data,
@@ -660,12 +696,19 @@ class ApiClient {
   }
 
   Future<void> setTokens(String accessToken, String refreshToken) async {
+    if (ReviewDemo.active.value) {
+      await _storage.write(ReviewDemo.storageKey, 'true');
+    } else {
+      await _storage.delete(ReviewDemo.storageKey);
+    }
     await _storage.write(AppConstants.accessTokenKey, accessToken);
     await _storage.write(AppConstants.refreshTokenKey, refreshToken);
     PwaSupport.refresh();
   }
 
   Future<void> clearTokens() async {
+    ReviewDemo.reset();
+    await _storage.delete(ReviewDemo.storageKey);
     IdentitySession.required.value = false;
     await _storage.delete(AppConstants.accessTokenKey);
     await _storage.delete(AppConstants.refreshTokenKey);

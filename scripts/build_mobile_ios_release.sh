@@ -16,5 +16,9 @@ curl --fail --silent --show-error --max-time 30 \
 
 cd "$ROOT_DIR/apps/mobile_flutter"
 "$FLUTTER_BIN" pub get
+review_args=()
+if [[ -n "${INTERCITY_REVIEW_PASSWORD_SHA256:-}" ]]; then
+  review_args+=("--dart-define=INTERCITY_REVIEW_PASSWORD_SHA256=$INTERCITY_REVIEW_PASSWORD_SHA256")
+fi
 "$FLUTTER_BIN" build ipa --release \
-  "--dart-define=INTERCITY_API_BASE_URL=$INTERCITY_API_BASE_URL" "$@"
+  "--dart-define=INTERCITY_API_BASE_URL=$INTERCITY_API_BASE_URL" ${review_args[@]+"${review_args[@]}"} "$@"

@@ -1,4 +1,5 @@
 import 'package:flutter/services.dart';
+import 'core/api/review_demo.dart';
 import 'package:flutter/foundation.dart' show kIsWeb, defaultTargetPlatform;
 import 'core/utils/driver_entry.dart';
 import 'core/utils/driver_invitation_navigation.dart';
@@ -442,7 +443,30 @@ class _IntercityAppState extends ConsumerState<IntercityApp> {
               router: _router,
               messengerKey: _chatMessenger,
               driverInvitationNavigation: _driverInvitationNavigation,
-              child: child ?? const SizedBox.shrink(),
+              child: ValueListenableBuilder<bool>(
+                valueListenable: ReviewDemo.active,
+                builder: (context, demo, _) {
+                  final content = child ?? const SizedBox.shrink();
+                  if (!demo) return content;
+                  return Column(children: [
+                    const SafeArea(
+                        bottom: false,
+                        child: Material(
+                            color: Color(0xFF5A28A6),
+                            child: SizedBox(
+                                width: double.infinity,
+                                child: Padding(
+                                    padding: EdgeInsets.all(8),
+                                    child: Text(
+                                        'Демонстрация • тестовые данные',
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 13)))))),
+                    Expanded(child: content),
+                  ]);
+                },
+              ),
             ),
           ),
         );
