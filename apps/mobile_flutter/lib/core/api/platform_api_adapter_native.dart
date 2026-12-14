@@ -17,6 +17,6 @@ void configurePlatformApiAdapter(Dio dio) {
 }
 
 Dio? createPlatformLoginFallback() {
-  if (!Platform.isIOS) return null;
-  return Dio()..httpClientAdapter = IOHttpClientAdapter();
+  return Dio(BaseOptions(persistentConnection: false))
+    ..httpClientAdapter = IOHttpClientAdapter();
 }

@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intercity_mobile/core/api/api_client.dart';
 import 'package:intercity_mobile/core/services/app_preferences.dart';
+import 'package:intercity_mobile/core/services/sse_service.dart';
 import 'package:intercity_mobile/features/driver/screens/driver_home_page.dart';
 import 'package:intercity_mobile/features/driver/widgets/driver_daily_bonus_card.dart';
 
@@ -48,6 +51,32 @@ class _OffersApi extends ApiClient {
 
 void main() {
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
+  testWidgets(
+      'slow realtime connect is single-flight and closes after leaving screen',
+      (tester) async {
+    final pending = Completer<SseConnection?>();
+    var attempts = 0;
+    var closes = 0;
+    await tester.pumpWidget(MaterialApp(
+        home: DriverHomePage(
+            apiClient: _OffersApi(),
+            realtimeConnector: (_) {
+              attempts++;
+              return pending.future;
+            })));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 11));
+    expect(attempts, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+    pending.complete(SseConnection(
+        stream: const Stream.empty(),
+        close: () async {
+          closes++;
+        }));
+    await tester.pump();
+    expect(closes, 1);
+  });
   testWidgets(
       'direct active route loads real online profile and displays the live offer',
       (tester) async {

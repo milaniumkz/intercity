@@ -563,10 +563,18 @@ class _ModeSwitcherOverlayState extends State<_ModeSwitcherOverlay>
     _chatConnection = null;
     await sub?.cancel();
     await connection?.close();
-    if (retry && mounted && _chatEnabled && _foreground) {
-      _chatRetry = Timer(
-          const Duration(seconds: 4), () => unawaited(_connectChatEvents()));
+    if (retry) _scheduleChatRetry();
+  }
+
+  void _scheduleChatRetry() {
+    if (!mounted ||
+        !_chatEnabled ||
+        !_foreground ||
+        _chatRetry?.isActive == true) {
+      return;
     }
+    _chatRetry = Timer(
+        const Duration(seconds: 4), () => unawaited(_connectChatEvents()));
   }
 
   Future<void> _connectChatEvents() async {
@@ -586,7 +594,10 @@ class _ModeSwitcherOverlayState extends State<_ModeSwitcherOverlay>
         await connection?.close();
         return;
       }
-      if (connection == null) return;
+      if (connection == null) {
+        await _closeChatEvents(retry: true);
+        return;
+      }
       _chatConnection = connection;
       _chatSub = connection.stream.listen((event) {
         final data = event['data'];
@@ -603,6 +614,9 @@ class _ModeSwitcherOverlayState extends State<_ModeSwitcherOverlay>
       await _closeChatEvents(retry: true);
     } finally {
       _chatConnecting = false;
+      // A pending connection can finish after pause/resume invalidated its
+      // generation. Resume must still get a retry when no stream was retained.
+      if (_chatConnection == null) _scheduleChatRetry();
     }
   }
 

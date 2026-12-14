@@ -6,6 +6,7 @@ import 'dart:js_interop_unsafe';
 import 'package:web/web.dart' as web;
 
 import '../api/api_client.dart';
+import 'realtime_auth.dart';
 
 class SseConnection {
   SseConnection({required this.stream, required this.close});
@@ -19,7 +20,7 @@ class SseService {
     String path, {
     Map<String, dynamic>? queryParameters,
   }) async {
-    final token = await ApiClient().getAccessToken();
+    final token = await realtimeAccessToken();
     if (token == null || token.isEmpty) return null;
 
     final uri = Uri.parse('${ApiClient.currentBaseUrl}$path').replace(
@@ -32,9 +33,24 @@ class SseService {
     final controller = StreamController<Map<String, dynamic>>.broadcast();
     final source = web.EventSource(uri.toString());
     final listeners = <({String type, web.EventListener listener})>[];
+    Timer? idleWatch;
+    Future<void> close() async {
+      idleWatch?.cancel();
+      for (final entry in listeners) {
+        source.removeEventListener(entry.type, entry.listener);
+      }
+      source.close();
+      if (!controller.isClosed) await controller.close();
+    }
+
+    void resetIdleWatch() {
+      idleWatch?.cancel();
+      idleWatch = Timer(const Duration(seconds: 60), () => unawaited(close()));
+    }
 
     void addListener(String type) {
       final listener = ((web.Event event) {
+        resetIdleWatch();
         final data = event.getProperty<JSAny?>('data'.toJS)?.dartify();
         Object? parsed = data;
         if (data is String) {
@@ -64,21 +80,14 @@ class SseService {
 
     source.onerror = ((web.Event _) {
       if (source.readyState == web.EventSource.CLOSED && !controller.isClosed) {
-        controller.close();
+        unawaited(close());
       }
     }).toJS;
+    resetIdleWatch();
 
     return SseConnection(
       stream: controller.stream,
-      close: () async {
-        for (final entry in listeners) {
-          source.removeEventListener(entry.type, entry.listener);
-        }
-        source.close();
-        if (!controller.isClosed) {
-          await controller.close();
-        }
-      },
+      close: close,
     );
   }
 }

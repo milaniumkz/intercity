@@ -154,6 +154,8 @@ class _DriverHomePageState extends State<DriverHomePage>
   StreamSubscription<Map<String, dynamic>>? _notificationTapSub;
   SseConnection? _driverSse;
   StreamSubscription<Map<String, dynamic>>? _driverSseSub;
+  bool _driverSseConnecting = false;
+  int _driverSseGeneration = 0;
   AppLifecycleState _appLifecycleState = AppLifecycleState.resumed;
   bool get _offerDialogOpen => _openOfferOrderId != null;
   bool _topupRequiredDialogOpen = false;
@@ -647,6 +649,7 @@ class _DriverHomePageState extends State<DriverHomePage>
   }
 
   Future<void> _disconnectDriverRealtime() async {
+    _driverSseGeneration++;
     await _driverSseSub?.cancel();
     await _driverSse?.close();
     _driverSseSub = null;
@@ -2814,9 +2817,22 @@ class _DriverHomePageState extends State<DriverHomePage>
   }
 
   Future<void> _connectDriverRealtime() async {
+    if (_driverSseConnecting) return;
+    _driverSseConnecting = true;
+    try {
+      await _connectDriverRealtimeOnce();
+    } finally {
+      _driverSseConnecting = false;
+    }
+  }
+
+  Future<void> _connectDriverRealtimeOnce() async {
     await _disconnectDriverRealtime();
+    final generation = _driverSseGeneration;
     final conn = await widget.realtimeConnector('/realtime/driver/me/stream');
-    if (!mounted) {
+    if (!mounted ||
+        generation != _driverSseGeneration ||
+        _appLifecycleState != AppLifecycleState.resumed) {
       await conn?.close();
       return;
     }
@@ -2985,9 +3001,9 @@ class _DriverHomePageState extends State<DriverHomePage>
         await _loadNearby(silent: true);
       }
     }, onDone: () {
-      _driverSse = null;
+      if (identical(_driverSse, conn)) _driverSse = null;
     }, onError: (Object _) {
-      unawaited(_disconnectDriverRealtime());
+      if (identical(_driverSse, conn)) unawaited(_disconnectDriverRealtime());
     });
   }
 
@@ -4871,8 +4887,8 @@ class _DriverHomePageState extends State<DriverHomePage>
     return byId.values.toList()
       ..sort((a, b) {
         final notificationPriority =
-            (_isLiveInvitation(b, _highlightedInvitationId) ? 1 : 0)
-                .compareTo(_isLiveInvitation(a, _highlightedInvitationId) ? 1 : 0);
+            (_isLiveInvitation(b, _highlightedInvitationId) ? 1 : 0).compareTo(
+                _isLiveInvitation(a, _highlightedInvitationId) ? 1 : 0);
         if (notificationPriority != 0) return notificationPriority;
         final priority = (b['invited'] == true ? 1 : 0)
             .compareTo(a['invited'] == true ? 1 : 0);

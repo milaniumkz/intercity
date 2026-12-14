@@ -44,9 +44,13 @@ class ApiClient {
     Dio? loginFallbackDio,
     ApiTokenStore? tokenStore,
     String? baseUrl,
-  }) : _storage = tokenStore ?? SecureApiTokenStore() {
+  })  : _usesSharedEndpoint = baseUrl == null,
+        _storage = tokenStore ?? SecureApiTokenStore() {
     final resolvedBaseUrl = _normalizeBaseUrl(baseUrl ?? _resolvedBaseUrl);
     _dio = dio ?? Dio();
+    _recoveredTransport = dio == null &&
+        _preferPortableTransport &&
+        _alternateApiBases.containsKey(resolvedBaseUrl);
     // Token rotation must use one connection, not a replay after an ambiguous
     // response. On iOS use the independent HTTP/1.1 transport from the start.
     final refreshTransport =
@@ -54,7 +58,9 @@ class ApiClient {
     _refreshDio = refreshDio ?? refreshTransport ?? Dio();
     _loginFallbackDio = loginFallbackDio ??
         (dio == null ? createPlatformLoginFallback() : null);
-    if (dio == null) configurePlatformApiAdapter(_dio);
+    if (dio == null) {
+      configurePlatformApiAdapter(_dio);
+    }
     if (refreshDio == null && refreshTransport == null) {
       configurePlatformApiAdapter(_refreshDio);
     }
@@ -78,7 +84,10 @@ class ApiClient {
       _loginFallbackDio!.interceptors.insert(
           0,
           QueuedInterceptorsWrapper(
-            onRequest: _onRequest,
+            onRequest: (options, handler) {
+              options.extra[_fallbackTransportKey] = true;
+              _onRequest(options, handler);
+            },
             onError: _onError,
           ));
     }
@@ -95,15 +104,83 @@ class ApiClient {
   static const String _retriedRequestKey = 'intercity.auth.retried';
   static const String _skipRefreshKey = 'intercity.auth.skip_refresh';
   static const String _tokenSnapshotKey = 'intercity.auth.token_snapshot';
+  static const String _fallbackTransportKey = 'intercity.network.fallback';
 
   static final String _buildTimeBaseUrl = AppConstants.baseUrl;
   static String _resolvedBaseUrl = _buildTimeBaseUrl;
+  static bool _preferPortableTransport = false;
 
   late final Dio _dio;
   late final Dio _refreshDio;
   late final Dio? _loginFallbackDio;
   final ApiTokenStore _storage;
+  final bool _usesSharedEndpoint;
   Future<void>? _refreshFuture;
+  bool _recoveredTransport = false;
+  Dio get _requestDio => _recoveredTransport ? _loginFallbackDio ?? _dio : _dio;
+
+  // Both names are served by the same Caddy/backend configuration. Never
+  // discover or construct an arbitrary destination for account credentials.
+  static const _alternateApiBases = {
+    'https://api.intercity.89-207-255-27.sslip.io/api':
+        'https://api.intercity.89-207-255-27.nip.io/api',
+    'https://api.intercity.89-207-255-27.nip.io/api':
+        'https://api.intercity.89-207-255-27.sslip.io/api',
+  };
+
+  Uri? _alternateRequestUri(RequestOptions request) {
+    final alternate = _alternateApiBases[request.baseUrl];
+    if (alternate == null) return null;
+    final source = Uri.parse(request.baseUrl);
+    final uri = request.uri;
+    if (uri.scheme != 'https' ||
+        uri.host != source.host ||
+        uri.port != source.port ||
+        uri.userInfo.isNotEmpty) {
+      return null;
+    }
+    return uri.replace(host: Uri.parse(alternate).host);
+  }
+
+  void _preferRecoveredEndpoint(String failedBaseUrl) {
+    final recovered = _alternateApiBases[failedBaseUrl];
+    if (recovered == null) return;
+    _dio.options.baseUrl = recovered;
+    _refreshDio.options.baseUrl = recovered;
+    _loginFallbackDio?.options.baseUrl = recovered;
+    if (_usesSharedEndpoint &&
+        _alternateApiBases.containsKey(_resolvedBaseUrl)) {
+      // Future API instances, map URLs and realtime reconnects use the endpoint
+      // that just answered successfully. No permanent override is persisted.
+      _resolvedBaseUrl = recovered;
+    }
+  }
+
+  void _preferHealthyTransport(Dio transport) {
+    _recoveredTransport = identical(transport, _loginFallbackDio);
+    if (_usesSharedEndpoint &&
+        _alternateApiBases.containsKey(_resolvedBaseUrl)) {
+      _preferPortableTransport = _recoveredTransport;
+    }
+  }
+
+  void _rememberRespondingEndpoint(RequestOptions request) {
+    _preferHealthyTransport(request.extra[_fallbackTransportKey] == true
+        ? _loginFallbackDio ?? _dio
+        : _dio);
+    final alternate = _alternateApiBases[request.baseUrl];
+    if (alternate == null) return;
+    final uri = request.uri;
+    final target = Uri.parse(alternate);
+    if (uri.scheme == target.scheme &&
+        uri.host == target.host &&
+        uri.port == target.port &&
+        uri.userInfo.isEmpty) {
+      // An authenticated 401 still proves the TLS/DNS endpoint is reachable.
+      // Refresh tokens at that endpoint before replaying the protected read.
+      _preferRecoveredEndpoint(request.baseUrl);
+    }
+  }
 
   static Future<void> init() async {
     final storedBaseUrl = await _globalStorage.read(AppConstants.apiBaseUrlKey);
@@ -187,7 +264,8 @@ class ApiClient {
     RequestOptions options,
     RequestInterceptorHandler handler,
   ) async {
-    if ((options.path == '/auth/login' || options.path == '/me') &&
+    if (const {'/auth/login', '/me', '/app/runtime-settings'}
+            .contains(options.path) &&
         _loginFallbackDio != null) {
       options.connectTimeout = const Duration(seconds: 8);
     }
@@ -211,6 +289,9 @@ class ApiClient {
     DioException error,
     ErrorInterceptorHandler handler,
   ) async {
+    if (error.response != null) {
+      _rememberRespondingEndpoint(error.requestOptions);
+    }
     if (error.response?.statusCode == 403 &&
         error.response?.data is Map &&
         error.response?.data['code'] == 'IDENTITY_REQUIRED') {
@@ -312,7 +393,10 @@ class ApiClient {
       ..headers['Authorization'] = 'Bearer $token'
       ..extra[_retriedRequestKey] = true
       ..extra[_tokenSnapshotKey] = token;
-    return _dio.fetch<dynamic>(requestOptions);
+    final transport = requestOptions.extra[_fallbackTransportKey] == true
+        ? _loginFallbackDio ?? _requestDio
+        : _requestDio;
+    return transport.fetch<dynamic>(requestOptions);
   }
 
   Future<void> _refreshAccessToken() {
@@ -437,24 +521,42 @@ class ApiClient {
     Map<String, dynamic>? queryParameters,
     Options? options,
   }) async {
-    final fallback = _loginFallbackDio;
-    final recoverAccount = path == '/me' && fallback != null;
-    final requestOptions = recoverAccount
-        ? (options ?? Options())
-            .copyWith(receiveTimeout: const Duration(seconds: 8))
-        : _roadCalculationOptions(path, options);
+    final transport = _requestDio;
+    final fallback =
+        identical(transport, _loginFallbackDio) ? _dio : _loginFallbackDio;
+    final recoverRead =
+        fallback != null && path.startsWith('/') && !path.startsWith('//');
+    final requestOptions =
+        path == '/me' && recoverRead && options?.receiveTimeout == null
+            ? (options ?? Options())
+                .copyWith(receiveTimeout: const Duration(seconds: 8))
+            : _roadCalculationOptions(path, options);
     try {
-      return await _dio.get<dynamic>(path,
+      return await transport.get<dynamic>(path,
           queryParameters: queryParameters, options: requestOptions);
     } on DioException catch (error) {
       // Do not replay refresh rotation after an ambiguous failed response.
-      if (!recoverAccount ||
-          error.requestOptions.path != '/me' ||
+      if (!recoverRead ||
+          error.requestOptions.path != path ||
           !_isTransportFailure(error)) {
         rethrow;
       }
-      return fallback.get<dynamic>(path,
-          queryParameters: queryParameters, options: options);
+      final alternate = _alternateRequestUri(error.requestOptions);
+      final fallbackOptions =
+          (_roadCalculationOptions(path, options) ?? Options())
+              .copyWith(extra: {
+        ...?options?.extra,
+        _fallbackTransportKey: identical(fallback, _loginFallbackDio)
+      });
+      final response = alternate == null
+          ? await fallback.get<dynamic>(path,
+              queryParameters: queryParameters, options: fallbackOptions)
+          : await fallback.getUri<dynamic>(alternate, options: fallbackOptions);
+      if (alternate != null) {
+        _preferRecoveredEndpoint(error.requestOptions.baseUrl);
+      }
+      _preferHealthyTransport(fallback);
+      return response;
     }
   }
 
@@ -463,12 +565,22 @@ class ApiClient {
     dynamic data,
     Options? options,
   }) async {
-    final fallback = _loginFallbackDio;
-    if (path == '/auth/register' && fallback != null) {
+    final registrationTransport = _loginFallbackDio;
+    if (path == '/auth/register' && registrationTransport != null) {
+      if (_alternateApiBases.containsKey(_dio.options.baseUrl)) {
+        // Select a reachable DNS endpoint with a read-only probe before creating
+        // an account. Never replay registration after an ambiguous POST result.
+        await get('/app/runtime-settings',
+            options: Options(receiveTimeout: const Duration(seconds: 8)));
+      }
       // Use one TLS-validated connection for account creation. A missing
       // response cannot tell us whether the server already created the account.
-      return fallback.post<dynamic>(path, data: data, options: options);
+      return registrationTransport.post<dynamic>(path,
+          data: data, options: options);
     }
+    final transport = _requestDio;
+    final fallback =
+        identical(transport, _loginFallbackDio) ? _dio : _loginFallbackDio;
     final isLogin = path == '/auth/login' && fallback != null;
     // A stalled native connection must not hold sign-in for a full minute.
     final primaryOptions = isLogin
@@ -478,14 +590,28 @@ class ApiClient {
           )
         : _roadCalculationOptions(path, options);
     try {
-      return await _dio.post<dynamic>(path,
+      return await transport.post<dynamic>(path,
           data: data, options: primaryOptions);
     } on DioException catch (error) {
       if (!isLogin || !_isTransportFailure(error)) rethrow;
       // Retry only sign-in, once, through a separate TLS-validated HTTP/1.1
       // connection. Never replay payments, orders, or a rejected password.
       try {
-        return await fallback.post<dynamic>(path, data: data, options: options);
+        final alternate = _alternateRequestUri(error.requestOptions);
+        final fallbackOptions = (options ?? Options()).copyWith(extra: {
+          ...?options?.extra,
+          _fallbackTransportKey: identical(fallback, _loginFallbackDio)
+        });
+        final response = alternate == null
+            ? await fallback.post<dynamic>(path,
+                data: data, options: fallbackOptions)
+            : await fallback.postUri<dynamic>(alternate,
+                data: data, options: fallbackOptions);
+        if (alternate != null) {
+          _preferRecoveredEndpoint(error.requestOptions.baseUrl);
+        }
+        _preferHealthyTransport(fallback);
+        return response;
       } on DioException catch (fallbackError) {
         // Retain the original cause, but show a connection error rather than
         // an unexplained request failure when both transports are unavailable.
@@ -523,14 +649,14 @@ class ApiClient {
     dynamic data,
     Options? options,
   }) {
-    return _dio.patch<dynamic>(path, data: data, options: options);
+    return _requestDio.patch<dynamic>(path, data: data, options: options);
   }
 
   Future<Response<dynamic>> delete(
     String path, {
     Options? options,
   }) {
-    return _dio.delete<dynamic>(path, options: options);
+    return _requestDio.delete<dynamic>(path, options: options);
   }
 
   Future<void> setTokens(String accessToken, String refreshToken) async {

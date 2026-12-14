@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 
 import '../api/api_client.dart';
+import 'realtime_auth.dart';
 
 class SseConnection {
   SseConnection({required this.stream, required this.close});
@@ -16,25 +17,38 @@ class SseService {
   static Future<SseConnection?> connect(
     String path, {
     Map<String, dynamic>? queryParameters,
+    Dio? client,
+    Future<String?> Function()? tokenReader,
+    Duration idleTimeout = const Duration(seconds: 60),
   }) async {
-    final token = await ApiClient().getAccessToken();
+    final token = await (tokenReader ?? realtimeAccessToken)();
     if (token == null || token.isEmpty) return null;
 
-    final dio = Dio(BaseOptions(
+    final dio = client ?? Dio();
+    dio.options = BaseOptions(
       baseUrl: ApiClient.currentBaseUrl,
       connectTimeout: const Duration(seconds: 20),
-      receiveTimeout: const Duration(hours: 12),
+      // The server emits a heartbeat every 15 seconds. A lost mobile socket
+      // must become reconnectable rather than waiting for a 12-hour timeout.
+      receiveTimeout: idleTimeout,
       responseType: ResponseType.stream,
       headers: {
         'Authorization': 'Bearer $token',
         'Accept': 'text/event-stream',
         'Cache-Control': 'no-cache',
       },
-    ));
+    );
 
     final cancelToken = CancelToken();
     final controller = StreamController<Map<String, dynamic>>.broadcast();
     StreamSubscription<String>? linesSub;
+    Future<void>? closing;
+    Future<void> close() => closing ??= (() async {
+          cancelToken.cancel('SSE closed by client');
+          await linesSub?.cancel();
+          dio.close(force: true);
+          if (!controller.isClosed) await controller.close();
+        })();
 
     try {
       final res = await dio.get<ResponseBody>(
@@ -44,7 +58,7 @@ class SseService {
       );
       final body = res.data;
       if (body == null) {
-        await controller.close();
+        await close();
         return null;
       }
 
@@ -52,7 +66,10 @@ class SseService {
       final dataLines = <String>[];
 
       void flush() {
-        if (dataLines.isEmpty) return;
+        if (dataLines.isEmpty) {
+          eventName = null;
+          return;
+        }
         final rawData = dataLines.join('\n');
         Object? parsed;
         try {
@@ -76,6 +93,7 @@ class SseService {
       }
 
       linesSub = body.stream
+          .timeout(idleTimeout)
           .map<List<int>>((chunk) => chunk)
           .transform(utf8.decoder)
           .transform(const LineSplitter())
@@ -95,28 +113,22 @@ class SseService {
         },
         onDone: () async {
           flush();
-          await controller.close();
+          await close();
         },
         onError: (error, stackTrace) async {
           if (!controller.isClosed) controller.addError(error, stackTrace);
-          await controller.close();
+          await close();
         },
         cancelOnError: true,
       );
     } catch (_) {
-      await controller.close();
+      await close();
       return null;
     }
 
     return SseConnection(
       stream: controller.stream,
-      close: () async {
-        cancelToken.cancel('SSE closed by client');
-        await linesSub?.cancel();
-        if (!controller.isClosed) {
-          await controller.close();
-        }
-      },
+      close: close,
     );
   }
 }

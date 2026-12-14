@@ -12,6 +12,215 @@ import 'package:intercity_shared/intercity_shared.dart';
 
 void main() {
   group('Sign-in transport recovery', () {
+    const primaryBase = 'https://api.intercity.89-207-255-27.sslip.io/api';
+    const alternateHost = 'api.intercity.89-207-255-27.nip.io';
+
+    test(
+        'production DNS failover preserves login and the next account endpoint',
+        () async {
+      var primaryCalls = 0;
+      final primary = _buildMockDio((options) async {
+        primaryCalls++;
+        throw DioException(
+            requestOptions: options,
+            type: DioExceptionType.connectionError,
+            error: const SocketException('DNS unavailable'));
+      });
+      final client = ApiClient(
+          dio: primary,
+          loginFallbackDio: _buildMockDio((options) async {
+            expect(options.uri.host, alternateHost);
+            expect(options.uri.scheme, 'https');
+            if (options.uri.path == '/api/auth/login') {
+              expect(options.data, {'phone': 'test', 'password': 'test'});
+              return _jsonBody({'accessToken': 'access'});
+            }
+            return _jsonBody({'id': 'user'});
+          }),
+          tokenStore: _MemoryTokenStore(),
+          baseUrl: primaryBase);
+      await client
+          .post('/auth/login', data: {'phone': 'test', 'password': 'test'});
+      expect((await client.get('/me')).data['id'], 'user');
+      expect(primaryCalls, 1);
+    });
+
+    test('a later network change can recover back to the system transport',
+        () async {
+      var primaryCalls = 0;
+      var fallbackCalls = 0;
+      var orders = 0;
+      final client = ApiClient(
+        dio: _buildMockDio((options) async {
+          primaryCalls++;
+          if (primaryCalls == 1) {
+            throw DioException(
+                requestOptions: options,
+                type: DioExceptionType.connectionError);
+          }
+          expect(options.uri.host, Uri.parse(primaryBase).host);
+          if (options.method == 'POST') orders++;
+          return _jsonBody({'ok': true});
+        }),
+        loginFallbackDio: _buildMockDio((options) async {
+          fallbackCalls++;
+          if (fallbackCalls > 1) {
+            throw DioException(
+                requestOptions: options,
+                type: DioExceptionType.connectionError);
+          }
+          expect(options.uri.host, alternateHost);
+          return _jsonBody({'ok': true});
+        }),
+        tokenStore: _MemoryTokenStore(),
+        baseUrl: primaryBase,
+      );
+      await client.get('/wallet');
+      await client.get('/wallet');
+      await client.post('/orders', data: {'address': 'mock'});
+      expect(primaryCalls, 3);
+      expect(fallbackCalls, 2);
+      expect(orders, 1);
+    });
+
+    test('a recovered transport handles the next order only once', () async {
+      var primaryCalls = 0;
+      var orders = 0;
+      final client = ApiClient(
+          dio: _buildMockDio((options) async {
+            primaryCalls++;
+            throw DioException(
+                requestOptions: options,
+                type: DioExceptionType.connectionError);
+          }),
+          loginFallbackDio: _buildMockDio((options) async {
+            if (options.method == 'POST') {
+              orders++;
+              expect(options.path, '/orders');
+              expect(options.data, {'address': 'mock'});
+            }
+            return _jsonBody({'ok': true});
+          }),
+          tokenStore: _MemoryTokenStore(),
+          baseUrl: primaryBase);
+      await client.get('/wallet');
+      expect(
+          (await client.post('/orders', data: {'address': 'mock'})).data['ok'],
+          isTrue);
+      expect(primaryCalls, 1);
+      expect(orders, 1);
+    });
+
+    test(
+        'alternate account read refreshes at the reachable host and retains its transport',
+        () async {
+      var reads = 0;
+      final store = _MemoryTokenStore()
+        ..values[AppConstants.accessTokenKey] = 'stale'
+        ..values[AppConstants.refreshTokenKey] = 'saved';
+      final client = ApiClient(
+          dio: _buildMockDio((options) async => throw DioException(
+              requestOptions: options, type: DioExceptionType.connectionError)),
+          loginFallbackDio: _buildMockDio((options) async {
+            reads++;
+            expect(options.uri.host, alternateHost);
+            return options.headers['Authorization'] == 'Bearer fresh'
+                ? _jsonBody({'id': 'user'})
+                : _jsonBody({}, statusCode: 401);
+          }),
+          refreshDio: _buildMockDio((options) async {
+            expect(options.uri.host, alternateHost);
+            return _jsonBody(
+                {'accessToken': 'fresh', 'refreshToken': 'rotated'});
+          }),
+          tokenStore: store,
+          baseUrl: primaryBase);
+      expect((await client.get('/me')).data['id'], 'user');
+      expect(reads, 2);
+      expect(store.values[AppConstants.refreshTokenKey], 'rotated');
+    });
+
+    test('registration probes DNS before its single non-replayed POST',
+        () async {
+      var writes = 0;
+      final client = ApiClient(
+          dio: _buildMockDio((options) async {
+            expect(options.method, 'GET');
+            expect(options.path, '/app/runtime-settings');
+            throw DioException(
+                requestOptions: options,
+                type: DioExceptionType.connectionError);
+          }),
+          loginFallbackDio: _buildMockDio((options) async {
+            expect(options.uri.host, alternateHost);
+            if (options.method == 'GET') return _jsonBody({});
+            writes++;
+            expect(options.uri.path, '/api/auth/register');
+            throw DioException(
+                requestOptions: options, type: DioExceptionType.receiveTimeout);
+          }),
+          tokenStore: _MemoryTokenStore(),
+          baseUrl: primaryBase);
+      await expectLater(client.post('/auth/register', data: {}),
+          throwsA(isA<DioException>()));
+      expect(writes, 1);
+    });
+
+    for (final path in ['/orders/my', '/driver/profile', '/wallet', '/route']) {
+      test('read $path survives network loss with query and timeout intact',
+          () async {
+        var retries = 0;
+        final client = ApiClient(
+            dio: _buildMockDio((options) async => throw DioException(
+                requestOptions: options,
+                type: DioExceptionType.unknown,
+                error: http.ClientException('network changed'))),
+            loginFallbackDio: _buildMockDio((options) async {
+              retries++;
+              expect(options.queryParameters['page'], 2);
+              expect(options.headers['X-Test'], 'kept');
+              if (path == '/route') {
+                expect(options.receiveTimeout, const Duration(seconds: 70));
+              }
+              return _jsonBody({'ok': true});
+            }),
+            tokenStore: _MemoryTokenStore(),
+            baseUrl: 'https://api.example.com/api');
+        expect(
+            (await client.get(path,
+                    queryParameters: {'page': 2},
+                    options: Options(headers: {'X-Test': 'kept'})))
+                .data['ok'],
+            isTrue);
+        expect(retries, 1);
+      });
+    }
+
+    for (final path in ['/orders', '/wallet/topup', '/payments/create']) {
+      test('network change never replays mutation $path', () async {
+        var writes = 0;
+        var retries = 0;
+        final client = ApiClient(
+            dio: _buildMockDio((options) async {
+              writes++;
+              throw DioException(
+                  requestOptions: options,
+                  type: DioExceptionType.unknown,
+                  error: const SocketException('network changed'));
+            }),
+            loginFallbackDio: _buildMockDio((_) async {
+              retries++;
+              return _jsonBody({});
+            }),
+            tokenStore: _MemoryTokenStore(),
+            baseUrl: primaryBase);
+        await expectLater(
+            client.post(path, data: {}), throwsA(isA<DioException>()));
+        expect(writes, 1);
+        expect(retries, 0);
+      });
+    }
+
     test(
         'account bootstrap uses authenticated fallback after native network loss',
         () async {
