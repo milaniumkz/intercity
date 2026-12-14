@@ -33,6 +33,7 @@ class _OffersApi extends ApiClient {
         {
           'id': 'offer',
           'requestType': 'CITY_FIXED',
+          'paymentMethod': 'HALYK_TRANSFER',
           'currency': 'KZT',
           'price': 900,
           'fromAddress': 'Шакарима 10',
@@ -93,6 +94,7 @@ void main() {
     expect(api.paths, contains('/driver/profile'));
     expect(api.paths, contains('/driver/orders/nearby'));
     expect(find.text('Фиксированный заказ'), findsWidgets);
+    expect(find.text('Оплата: Перевод на Halyk'), findsWidgets);
     expect(find.textContaining('Шакарима 10'), findsWidgets);
     expect(find.textContaining('Серикбаева 8/1А'), findsWidgets);
     await tester.pumpWidget(const SizedBox.shrink());

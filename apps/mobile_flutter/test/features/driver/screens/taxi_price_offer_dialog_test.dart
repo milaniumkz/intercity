@@ -12,6 +12,7 @@ void main() {
         body: TaxiPriceOfferDialog(
           order: const {
             'price': 1000,
+            'paymentMethod': 'HALYK_TRANSFER',
             'currency': 'KZT',
             'fromAddress': 'Школьная улица, 7',
             'toAddress': 'Улица Абая, 12',
@@ -26,6 +27,7 @@ void main() {
     expect(find.text('Школьная улица, 7'), findsOneWidget);
     expect(find.text('Улица Абая, 12'), findsOneWidget);
     expect(find.text('Без торга'), findsOneWidget);
+    expect(find.text('Перевод на Halyk'), findsOneWidget);
     expect(find.text('Цена пассажира: 1000 ₸'), findsOneWidget);
     expect(find.byType(OutlinedButton), findsOneWidget);
     await tester.tap(find.text('Принять цену пассажира'));
