@@ -1,0 +1,24 @@
+name: InterCity runtime release verification
+on:
+  push:
+    branches: [vps-intercity-space-audit]
+    paths: [.github/workflows/intercity_runtime_release_verify.yml]
+permissions:
+  contents: read
+concurrency:
+  group: intercity-production-vps
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify both published web revisions and public runtime settings
+        run: |
+          set -euo pipefail
+          expected=e961694ee75c84a9b23b131303ca0f09773150d2
+          for site in intercity.89-207-255-27.sslip.io admin.intercity.89-207-255-27.sslip.io; do
+            curl -fsS --max-time 20 --retry 3 "https://$site/version.json" | jq -e --arg expected "$expected" '.commit == $expected'
+          done
+          curl -fsS --max-time 20 --retry 3 'https://api.intercity.89-207-255-27.sslip.io/api/app/runtime-settings' |
+            jq -e '{driverActivityEnabled, hasAppUi: (.appUi | type == "object")} | select(.driverActivityEnabled == false and .hasAppUi == true)'
