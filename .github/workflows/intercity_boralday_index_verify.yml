@@ -1,0 +1,33 @@
+name: Inspect public address index around Boralday
+on:
+  push:
+    branches: [vps-intercity-space-audit]
+    paths: [.github/workflows/intercity_boralday_index_verify.yml]
+permissions:
+  contents: read
+jobs:
+  index:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '6567d94e00984c43b167495f0f55c0e556fd1ba3'
+          persist-credentials: false
+      - name: Check public OSM snapshot and available street numbers
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import gzip, json, shutil, sqlite3, tempfile
+          with tempfile.TemporaryDirectory() as folder:
+              filename=folder+'/index.sqlite'
+              with gzip.open('backend/src/geo/data/kazakhstan-addresses.sqlite.gz','rb') as source, open(filename,'wb') as target:
+                  shutil.copyfileobj(source,target)
+              with sqlite3.connect(filename) as db:
+                  rows = db.execute("""SELECT DISTINCT a.street,a.city,a.house
+                    FROM street_search JOIN addresses a ON a.id=street_search.rowid
+                    WHERE street_search MATCH ?
+                    AND a.lat BETWEEN 43.30 AND 43.42 AND a.lng BETWEEN 76.77 AND 76.94
+                    ORDER BY a.city,a.street,a.house LIMIT 80""", ('"железнодорожная"* OR "темиржол"* OR "темир жол"',)).fetchall()
+                  print(json.dumps(rows,ensure_ascii=False))
+          PY
