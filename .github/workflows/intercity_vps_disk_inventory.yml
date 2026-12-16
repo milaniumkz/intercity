@@ -1,0 +1,56 @@
+name: InterCity VPS disk inventory
+on:
+  push:
+    branches: [vps-intercity-space-audit]
+    paths: [.github/workflows/intercity_vps_disk_inventory.yml]
+permissions:
+  contents: read
+jobs:
+  inventory:
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 8
+    steps:
+      - name: Measure disk usage
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          key="$(mktemp)"
+          known_hosts="$(mktemp)"
+          trap 'rm -f "$key" "$known_hosts"' EXIT
+          printf '%s\n' "$VPS_KEY" > "$key"
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$known_hosts"
+          ssh -i "$key" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$known_hosts" "$VPS_USER@$VPS_HOST" 'bash -s -- disk-audit' <<'REMOTE'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          
+          target="${1:?Missing operation}"
+          app_root=/opt/intercity
+          backups="$app_root/backups"
+          
+          disk_overview() {
+              df -h "$app_root"
+              free -h
+              for folder in / /var /var/lib/docker "$app_root" "$app_root/shared" /var/log /tmp; do
+                  [[ -d "$folder" ]] || continue
+                  if ! ionice -c3 nice -n 15 du -x -h -d 1 "$folder" 2>/dev/null | sort -rh | head -12; then
+                      printf 'Partial usage scan: %s\n' "$folder"
+                  fi
+              done
+              docker system df
+          }
+          
+          if [[ "$target" == disk-audit ]]; then
+              disk_overview
+              printf 'Backup categories outside the managed backup directory (InterCity paths only)\n'
+              find "$app_root" /tmp -xdev -maxdepth 3 \
+                  \( -path "$backups" -o -path "$app_root/shared" \) -prune -o \
+                  -type f \( -iname '*intercity*backup*' -o -iname '*intercity*.dump' -o -iname 'database.dump' -o -iname 'postgres.sql' -o -iname 'env.backup' \) \
+                  -printf '%s %p\n' 2>/dev/null | sort -nr | head -30 || true
+              exit 0
+          fi
+          REMOTE
