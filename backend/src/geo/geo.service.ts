@@ -5,6 +5,7 @@ import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma.service';
 import { KazakhstanAddressIndex } from './kz-address-index';
 import { verifiedAddresses } from './verified-addresses';
+import { matchesRequestedStreet, requestedStreet } from './requested-street';
 import { cityCatalog } from './combined-city-catalog';
 import { currencyForCountry, countryCodeFromRegion } from '../common/currency';
 
@@ -365,7 +366,25 @@ export class GeoService {
 
     private async searchLocationsUncached(query: string, nearLat?: number, nearLng?: number, cityId?: string) {
         try {
-            const cityContext = cityId
+            const requested = requestedStreet(query);
+            const locality = requested?.locality;
+            let explicitCity = null;
+            if (locality) {
+                await this.activeCitySearchRows().catch(() => []);
+                const named = this.citySearchSnapshot?.exact.get(this.normalizeCityToken(locality)) ?? [];
+                const region = requested?.region;
+                const cities = region
+                    ? named.filter(city => this.normalizeCityToken(city.region ?? '') === this.normalizeCityToken(region))
+                    : named;
+                if (cities.length === 1) {
+                    explicitCity = cities[0];
+                } else if (cities.length > 1 && Number.isFinite(nearLat) && Number.isFinite(nearLng)) {
+                    const near = cities.filter(city =>
+                        this.haversine(nearLat!, nearLng!, city.lat, city.lng) <= this.addressSearchRadiusKm);
+                    if (near.length === 1) explicitCity = near[0];
+                }
+            }
+            const cityContext = locality ? explicitCity : cityId
                 ? await this.prisma.city.findFirst({
                     where: { id: cityId, isActive: true },
                     select: {
@@ -380,25 +399,36 @@ export class GeoService {
                 : Number.isFinite(nearLat) && Number.isFinite(nearLng)
                     ? await this.findNearestCity(nearLat!, nearLng!)
                     : null;
+            const requestedAddress = (address: { displayName: string; road?: string | null; houseNumber?: string | null }) =>
+                matchesRequestedStreet(requested, address) && (!locality || address.displayName.split(',')
+                    .some(part => this.normalizeLocalityName(part) === this.normalizeLocalityName(locality)));
             const verified = this.findVerifiedAddresses(query, cityContext || undefined)
+                .filter(requestedAddress)
                 .filter(address => !Number.isFinite(nearLat) || !Number.isFinite(nearLng) ||
                     this.haversine(nearLat!, nearLng!, address.lat, address.lng) <= this.addressSearchRadiusKm);
             if (verified.length > 0) return verified;
             if (this.kzAddresses && cityContext) {
-                const indexed = await this.kzAddresses.search(query, {
+                const indexQuery = locality && requested
+                    ? [requested.street, requested.house].filter(Boolean).join(' ')
+                    : query;
+                const indexed = await this.kzAddresses.search(indexQuery, {
                     countryCode:cityContext.countryCode,
-                    lat:Number.isFinite(nearLat)?nearLat!:cityContext.lat,
-                    lng:Number.isFinite(nearLng)?nearLng!:cityContext.lng,
+                    lat:locality ? cityContext.lat : Number.isFinite(nearLat)?nearLat!:cityContext.lat,
+                    lng:locality ? cityContext.lng : Number.isFinite(nearLng)?nearLng!:cityContext.lng,
                 }).catch(() => []);
-                const nearby = indexed.filter(item => this.haversine(cityContext.lat,cityContext.lng,item.lat,item.lng)<=this.addressSearchRadiusKm);
+                const nearby = indexed.filter(item => requestedAddress(item) &&
+                    this.haversine(cityContext.lat,cityContext.lng,item.lat,item.lng)<=this.addressSearchRadiusKm &&
+                    (!locality || !Number.isFinite(nearLat) || !Number.isFinite(nearLng) ||
+                        this.haversine(nearLat!, nearLng!, item.lat, item.lng) <= this.addressSearchRadiusKm));
                 if (nearby.length > 0) return nearby.slice(0,10);
             }
             const context = cityContext ? { city: cityContext.name, region: cityContext.region, countryCode: cityContext.countryCode.toLowerCase() } : Number.isFinite(nearLat) && Number.isFinite(nearLng)
                 ? await this.getSearchContext(nearLat!, nearLng!)
                 : null;
+            const appendedCity = locality ? null : cityContext?.name || context?.city;
             const queries = [
-                this.combineQuery(query, cityContext?.name || context?.city),
-                this.combineQuery(query.replace(/[,\s]+\d+[\p{L}\d\/\-]*\s*$/u, ''), cityContext?.name || context?.city),
+                this.combineQuery(query, appendedCity),
+                this.combineQuery(query.replace(/[,\s]+\d+[\p{L}\d\/\-]*\s*$/u, ''), appendedCity),
             ].filter((value, index, arr): value is string => Boolean(value?.trim()) && arr.indexOf(value) === index);
             let providerFailed=false;
             const photonRequest = this.fetchPhotonSearchResults(query, cityContext || undefined).catch(() => {providerFailed=true;return [];});
@@ -423,7 +453,7 @@ export class GeoService {
                         lat: parseFloat(item.lat),
                         lng: parseFloat(item.lon),
                     };
-                    if (!Number.isFinite(mapped.lat) || !Number.isFinite(mapped.lng)) {
+                    if (!Number.isFinite(mapped.lat) || !Number.isFinite(mapped.lng) || !requestedAddress(mapped)) {
                         continue;
                     }
                     const key = `${mapped.lat}:${mapped.lng}:${mapped.displayName}`;
@@ -449,7 +479,7 @@ export class GeoService {
                 const number = (item.houseNumber || '').toLowerCase();
                 return number === house ? 0 : number.startsWith(house) && !/^\d/.test(number.slice(house.length)) && item.road ? 1 : item.road && !number ? 2 : 3;
             };
-            const items = collected;
+            const items = collected.filter(requestedAddress);
             if(!items.length && providerFailed)throw new ServiceUnavailableException({code:'ADDRESS_SEARCH_UNAVAILABLE',message:'Поиск адресов временно недоступен. Повторите поиск или выберите точку на карте.'});
             if (Number.isFinite(nearLat) && Number.isFinite(nearLng)) {
                 return items
@@ -771,6 +801,7 @@ export class GeoService {
             return addressStreet.length >= 3 && address.streetAliases.some(alias => alias.includes(addressStreet));
         }).map(address => ({
             displayName: address.displayName, lat: address.lat, lng: address.lng,
+            road: address.streetAliases[0], houseNumber: address.house,
             countryCode: address.countryCode, source: address.source,
         }));
     }
@@ -785,7 +816,8 @@ export class GeoService {
 
     private normalizeLocalityName(value: string) {
         const normalized = this.normalizeCityToken(value)
-            .replace(/^(городская администрация|городской округ|город|г\.)\s+/u, '')
+            .replace(/^(городская администрация|городской округ|город|поселок|пгт|село|деревня|аул)\s+/u, '')
+            .replace(/^(?:г\.|п\.|с\.|д\.)\s*/u, '')
             .replace(/\s+городская администрация$/u, '')
             .replace(/\s+г\.\s*а\.?$/u, '');
         if (!GeoService.localityAliases) {
