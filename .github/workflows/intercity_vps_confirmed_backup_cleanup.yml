@@ -1,0 +1,80 @@
+name: InterCity confirmed backup cleanup
+on:
+  push:
+    branches: [vps-intercity-space-audit]
+    paths: [.github/workflows/intercity_vps_confirmed_backup_cleanup.yml]
+permissions:
+  contents: read
+concurrency:
+  group: intercity-production-vps
+  cancel-in-progress: false
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 8
+    steps:
+      - name: Verify release, clean backup directory and report free space
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          release=ceb97436cadeacf463d8a99f9fbd6784f5bfe871
+          curl -fsS --max-time 15 'https://intercity.89-207-255-27.sslip.io/version.json' | jq -e --arg release "$release" '.commit == $release'
+          curl -fsS --max-time 15 'https://api.intercity.89-207-255-27.sslip.io/api/geo/cities' > /dev/null
+          key="$(mktemp)"
+          known_hosts="$(mktemp)"
+          trap 'rm -f "$key" "$known_hosts"' EXIT
+          printf '%s\n' "$VPS_KEY" > "$key"
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$known_hosts"
+          ssh -i "$key" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$known_hosts" "$VPS_USER@$VPS_HOST" "bash -s -- 'disk-clean-backups:$release'" <<'REMOTE'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          
+          target="${1:?Missing operation}"
+          app_root=/opt/intercity
+          backups="$app_root/backups"
+          
+          [[ "$target" =~ ^disk-clean-backups:[a-f0-9]{40}$ ]]
+          expected_commit="${target#disk-clean-backups:}"
+          [[ "$(cat "$app_root/current_commit")" == "$expected_commit" ]]
+          [[ -d "$backups" && "$(realpath -e "$backups")" == "$backups" ]]
+          mounted_paths="$(findmnt -rn -o TARGET)"
+          if grep -q -E "^$backups(/|$)" <<< "$mounted_paths"; then
+              echo 'Unexpected mount inside backup directory' >&2
+              exit 1
+          fi
+          
+          legacy="$app_root/backend.bak"
+          remove_legacy=false
+          if [[ -e "$legacy" ]]; then
+              [[ -d "$legacy" && "$(realpath -e "$legacy")" == "$legacy" ]]
+              if grep -q -E "^$legacy(/|$)" <<< "$mounted_paths"; then
+                  echo 'Unexpected mount inside legacy backup' >&2
+                  exit 1
+              fi
+              active_mounts="$(docker ps -q | xargs -r docker inspect --format '{{range .Mounts}}{{println .Source}}{{end}}')"
+              if grep -q -E "^$legacy(/|$)" <<< "$active_mounts"; then
+                  echo 'Legacy backup is used by a running container' >&2
+                  exit 1
+              fi
+              du -sh "$legacy"
+              remove_legacy=true
+          fi
+          printf 'Backup directories: '
+          find "$backups" -mindepth 1 -maxdepth 1 -type d -printf '.' | wc -c
+          du -sh "$backups"
+          df -h "$app_root"
+          find "$backups" -xdev -depth -mindepth 1 -delete
+          [[ -z "$(find "$backups" -mindepth 1 -print -quit)" ]]
+          if "$remove_legacy"; then
+              find "$legacy" -xdev -depth -delete
+              [[ ! -e "$legacy" ]]
+              echo 'Legacy backend backup removed'
+          fi
+          du -sh "$backups"
+          df -h "$app_root"
+          REMOTE
