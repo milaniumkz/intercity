@@ -70,7 +70,7 @@ test('city auction broadcasts, delayed acceptance and missed auctions stay avail
   assert.equal(await score(drivers[0]),82);await assert.rejects(service.acceptOrderOffer(offer.id,passenger.id));
   const rejectedView=await service.getOrder(order.id,{userId:drivers[0].userId,role:'PASSENGER'});assert.equal(rejectedView.offers.find(item=>item.id===offer.id).status,'REJECTED');await assert.rejects(service.getOrder(order.id,{userId:'unrelated-user',role:'PASSENGER'}));
   const expired=await service.createOrderOffer(order.id,drivers[1].userId,{price:800});await p.orderOffer.update({where:{id:expired.id},data:{expiresAt:new Date(Date.now()-16000)}});await assert.rejects(service.acceptOrderOffer(expired.id,passenger.id));
-  await driverApi.rejectOrder(drivers[2].userId,order.id);assert.equal(await score(drivers[2]),79);
+  assert.equal((await driverApi.rejectOrder(drivers[2].userId,order.id)).dismissedInvitation,true);assert.equal(await score(drivers[2]),82);
   await p.orderAuctionInvitation.updateMany({where:{orderId:order.id,driverId:drivers[3].id},data:{expiresAt:new Date(Date.now()-1000)}});await dispatch.processQueue();assert.equal((await p.orderOffer.findUnique({where:{id:expired.id}})).status,'EXPIRED');assert.equal(await score(drivers[1]),82);assert.equal(await score(drivers[3]),82);
   assert.equal((await p.driverOnline.findUniqueOrThrow({where:{driverId:drivers[3].id}})).isOnline,true);
   assert.ok((await driverApi.getNearbyOrders(drivers[3].userId,true)).some(item=>item.id===order.id));
@@ -116,6 +116,12 @@ test('city auction broadcasts, delayed acceptance and missed auctions stay avail
   const makeNext=()=>service.createOrder(queuedPassenger.id,{fromLat:49.9601,fromLng:82.61,toLat:49.98,toLng:82.62,fromAddress:'Next pickup',toAddress:'Next destination',mode:'CITY',requestType:'CITY_AUCTION',desiredPrice:700,paymentMethod:'CASH'});
   const queued=await makeNext();
   assert.ok((await driverApi.getNearbyOrders(winner.userId)).some(item=>item.id===queued.id && item.isNextCityOffer));
+  await driverApi.rejectOrder(winner.userId,queued.id);
+  assert.ok(!(await driverApi.getNearbyOrders(winner.userId)).some(item=>item.id===queued.id));
+  assert.ok((await driverApi.getNearbyOrders(winner.userId,true)).some(item=>item.id===queued.id));
+  await p.driverOnline.update({where:{driverId:winner.id},data:{lastLat:49.94}});
+  assert.ok(!(await driverApi.getNearbyOrders(winner.userId,true)).some(item=>item.id===queued.id));
+  await p.driverOnline.update({where:{driverId:winner.id},data:{lastLat:49.9595}});
   const queuedOffer=await service.createOrderOffer(queued.id,winner.userId,{price:700});
   assert.equal((await service.acceptOrderOffer(queuedOffer.id,queuedPassenger.id)).status,'DRIVER_QUEUED');
   await service.sendOrderChatMessage(queued.id,{userId:queuedPassenger.id},'Жду у подъезда');
