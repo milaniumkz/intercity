@@ -440,13 +440,7 @@ void main() {
               .getRect(find.byKey(const ValueKey('driver-online-toggle')))
               .bottom));
       expect(rect.bottom, lessThan(size.height - 20));
-      for (final title in [
-        'Баланс',
-        'Сегодня',
-        'Активность',
-        'Рейтинг',
-        'Приоритет'
-      ]) {
+      for (final title in ['Баланс', 'Сегодня', 'Рейтинг', 'Приоритет']) {
         expect(find.byKey(ValueKey('driver-metric-$title')).hitTestable(),
             findsOneWidget);
       }

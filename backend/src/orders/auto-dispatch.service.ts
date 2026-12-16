@@ -1,7 +1,7 @@
 import { CITY_NOTIFICATION_RADIUS_KM, cityOfferDistanceKm } from '../common/city-order-notification';
 import { DRIVER_ORDER_FEED_RADIUS_KM } from '../common/driver-order-feed';
 import { CITY_AUCTION_ACCEPT_GRACE_MS, CITY_AUCTION_INVITE_MS } from './city-auction-timing';
-import { driverPriority, DRIVER_ACTIVITY_RULES } from '../common/driver-performance';
+import { driverActivityEnabled, driverPriority, DRIVER_ACTIVITY_RULES } from '../common/driver-performance';
 import { applyDriverActivity, driverOfferActivityKey } from '../common/driver-activity';
 import { moneyField } from '../common/currency';
 import { Injectable, Logger, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
@@ -97,7 +97,7 @@ export class AutoDispatchService implements OnModuleInit, OnModuleDestroy {
                 data: { status: 'SEARCHING_DRIVER', dispatchDriverId: null, dispatchExpiresAt: null },
             });
             if (!queued.count) return null;
-            if (order.dispatchDriverId && order.dispatchExpiresAt && order.dispatchExpiresAt <= now) {
+            if (driverActivityEnabled() && order.dispatchDriverId && order.dispatchExpiresAt && order.dispatchExpiresAt <= now) {
                 const stats = await applyDriverActivity(tx, order.dispatchDriverId,
                     driverOfferActivityKey(order, order.dispatchDriverId), -DRIVER_ACTIVITY_RULES.rejectPenalty, now);
                 await tx.driverOnline.updateMany({ where: { driverId: order.dispatchDriverId }, data: { isOnline: false } });
@@ -296,25 +296,27 @@ export class AutoDispatchService implements OnModuleInit, OnModuleDestroy {
                         });
                         continue;
                     }
-                    const serviceStats = onlineDriver.driver.serviceStats;
-                    if (serviceStats?.activityBlockedUntil && new Date(serviceStats.activityBlockedUntil) > new Date()) {
-                        continue;
-                    }
-                    let activityScore = serviceStats?.activityScore ?? 100;
-                    if (
-                        activityScore <= 0 &&
-                        serviceStats?.activityBlockedUntil &&
-                        new Date(serviceStats.activityBlockedUntil) <= new Date()
-                    ) {
-                        const restored = await db.driverServiceStats.update({
-                            where: { driverId: onlineDriver.driverId },
-                            data: { activityScore: DRIVER_ACTIVITY_RULES.restoredScore, activityBlockedUntil: null },
-                        });
-                        activityScore = restored.activityScore;
-                        (onlineDriver.driver as any).serviceStats = restored;
-                    }
-                    if (activityScore <= 0) {
-                        continue;
+                    if (driverActivityEnabled()) {
+                        const serviceStats = onlineDriver.driver.serviceStats;
+                        if (serviceStats?.activityBlockedUntil && new Date(serviceStats.activityBlockedUntil) > new Date()) {
+                            continue;
+                        }
+                        let activityScore = serviceStats?.activityScore ?? 100;
+                        if (
+                            activityScore <= 0 &&
+                            serviceStats?.activityBlockedUntil &&
+                            new Date(serviceStats.activityBlockedUntil) <= new Date()
+                        ) {
+                            const restored = await db.driverServiceStats.update({
+                                where: { driverId: onlineDriver.driverId },
+                                data: { activityScore: DRIVER_ACTIVITY_RULES.restoredScore, activityBlockedUntil: null },
+                            });
+                            activityScore = restored.activityScore;
+                            (onlineDriver.driver as any).serviceStats = restored;
+                        }
+                        if (activityScore <= 0) {
+                            continue;
+                        }
                     }
                     // Calculate distance
                     const hasFreshLocation =
@@ -364,7 +366,7 @@ export class AutoDispatchService implements OnModuleInit, OnModuleDestroy {
 
         // Activity score: direct weight (0..100+)
         const activity = Math.max(0, driver.driver.serviceStats?.activityScore ?? 100);
-        const activityScore = activity * 0.5;
+        const activityScore = driverActivityEnabled() ? activity * 0.5 : 0;
 
         // Priority score calculation
         const priorityPoints = driverPriority(driver.driver).total;

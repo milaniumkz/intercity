@@ -8,7 +8,9 @@ test('priority breakdown equals the actual dispatch bonus and expiry removes onl
  assert.equal(driverPriority(d,now).total,15);
  assert.equal(driverPriority({serviceStats:{serviceStartAt:new Date('2026-10-10')}},now).total,0);
 });
-test('activity distinguishes healthy, warning, low and blocked and reflects expiry recovery',()=>{
+test('activity distinguishes healthy, warning, low and blocked and reflects expiry recovery',(t)=>{
+ const previous=process.env.DRIVER_ACTIVITY_ENABLED;process.env.DRIVER_ACTIVITY_ENABLED='true';
+ t.after(()=>{if(previous===undefined)delete process.env.DRIVER_ACTIVITY_ENABLED;else process.env.DRIVER_ACTIVITY_ENABLED=previous;});
  for(const [score,level]of [[100,'green'],[70,'green'],[69,'yellow'],[30,'yellow'],[29,'red'],[1,'red'],[0,'blocked']])assert.equal(driverPerformance({serviceStats:{activityScore:score}},now).activity.level,level);
  const d={serviceStats:{activityScore:0,activityBlockedUntil:new Date('2026-10-09T12:01:00Z')}};
  assert.equal(driverPerformance(d,now).activity.blocked,true);
@@ -31,7 +33,7 @@ test('own profile exposes performance alongside the existing completed-trip coun
  const prisma={appSettings:{findMany:async()=>[]},driverProfile:{findUnique:async()=>profile},order:{count:async()=>3,findFirst:async()=>null},intercityRequest:{count:async()=>1},intercityOffer:{findFirst:async({where})=>{assert.equal(where.driverId,'user');assert.deepEqual(where.request,{status:'OPEN'});return {id:'market-offer',requestId:'market-request'};}}};
  const result=await new DriverService(prisma,{}, {}, {}, {}).getMyProfile('user');
  assert.deepEqual(result.pendingMarketOffer,{id:'market-offer',requestId:'market-request'});
- assert.equal(result.performance.activity.score,97);assert.equal(result.performance.rating.average,4.8);
+ assert.equal(result.performance.activity.enabled,false);assert.equal(result.performance.activity.score,100);assert.equal(result.performance.rating.average,4.8);
  assert.equal(result.performance.priority.total,5);assert.equal(result.todayCompletedOrders,4);assert.equal(result.completedTrips,4);
 });
 
@@ -48,7 +50,7 @@ test('unrated drivers have no confirmed rating score or high-rating priority bon
  assert.equal(low.ratingScore,0);
  assert.equal(high.ratingScore,24.75);
  assert.ok(high.totalScore>low.totalScore);
- assert.equal(high.activityScore,50);
+ assert.equal(high.activityScore,0);
  assert.equal(high.priorityScore,15);
 });
 

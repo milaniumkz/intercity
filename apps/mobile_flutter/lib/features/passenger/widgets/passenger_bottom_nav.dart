@@ -1,3 +1,4 @@
+import '../../../core/services/app_ui_settings.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
@@ -40,41 +41,44 @@ class PassengerBottomNav extends StatelessWidget {
               ),
             ],
           ),
-          child: Row(
-            children: [
-              _PassengerNavItem(
-                index: 0,
-                currentIndex: currentIndex,
-                icon: Icons.local_taxi_outlined,
-                selectedIcon: Icons.local_taxi_rounded,
-                label: 'Город',
-                onTap: () => _go(context, 0),
-              ),
-              _PassengerNavItem(
-                index: 1,
-                currentIndex: currentIndex,
-                icon: Icons.route_outlined,
-                selectedIcon: Icons.route_rounded,
-                label: 'Межгород',
-                onTap: () => _go(context, 1),
-              ),
-              _PassengerNavItem(
-                index: 2,
-                currentIndex: currentIndex,
-                icon: Icons.inventory_2_outlined,
-                selectedIcon: Icons.inventory_2_rounded,
-                label: 'Доставка',
-                onTap: () => _go(context, 2),
-              ),
-              _PassengerNavItem(
-                index: 3,
-                currentIndex: currentIndex,
-                icon: Icons.person_outline_rounded,
-                selectedIcon: Icons.person_rounded,
-                label: 'Профиль',
-                onTap: () => _go(context, 3),
-              ),
-            ],
+          child: ValueListenableBuilder(
+            valueListenable: appUiSettings,
+            builder: (context, _, child) => Row(
+              children: [
+                _PassengerNavItem(
+                  index: 0,
+                  currentIndex: currentIndex,
+                  icon: Icons.local_taxi_outlined,
+                  selectedIcon: Icons.local_taxi_rounded,
+                  label: appUiText('city'),
+                  onTap: () => _go(context, 0),
+                ),
+                _PassengerNavItem(
+                  index: 1,
+                  currentIndex: currentIndex,
+                  icon: Icons.route_outlined,
+                  selectedIcon: Icons.route_rounded,
+                  label: appUiText('intercity'),
+                  onTap: () => _go(context, 1),
+                ),
+                _PassengerNavItem(
+                  index: 2,
+                  currentIndex: currentIndex,
+                  icon: Icons.inventory_2_outlined,
+                  selectedIcon: Icons.inventory_2_rounded,
+                  label: appUiText('delivery'),
+                  onTap: () => _go(context, 2),
+                ),
+                _PassengerNavItem(
+                  index: 3,
+                  currentIndex: currentIndex,
+                  icon: Icons.person_outline_rounded,
+                  selectedIcon: Icons.person_rounded,
+                  label: appUiText('profile'),
+                  onTap: () => _go(context, 3),
+                ),
+              ],
+            ),
           ),
         ),
       ),

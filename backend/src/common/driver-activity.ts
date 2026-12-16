@@ -1,7 +1,10 @@
-import { DRIVER_ACTIVITY_RULES } from './driver-performance';
+import { driverActivityEnabled, DRIVER_ACTIVITY_RULES } from './driver-performance';
 
 // Run inside the order transaction; serialize changes for a driver and deduplicate each offer/action.
 export async function applyDriverActivity(tx: any, driverId: string, key: string, delta: number, now = new Date()) {
+    if (!driverActivityEnabled()) {
+        return { activityScore: DRIVER_ACTIVITY_RULES.initialScore, activityBlockedUntil: null };
+    }
     await tx.$executeRaw`SELECT id FROM "DriverProfile" WHERE id = ${driverId} FOR UPDATE`;
     const previous = await tx.driverActivityEvent.findUnique({ where: { key } });
     let stats = await tx.driverServiceStats.upsert({ where: { driverId }, update: {}, create: { driverId, activityScore: DRIVER_ACTIVITY_RULES.initialScore } });

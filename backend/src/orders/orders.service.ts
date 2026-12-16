@@ -1,3 +1,4 @@
+import { APP_UI_KEY, requireAppBookingEnabled } from '../common/app-ui-settings';
 import { CITY_NOTIFICATION_RADIUS_KM, cityOfferDistanceKm } from '../common/city-order-notification';
 import { requireNoOtherDriverOffer } from '../common/pending-driver-offer';
 import { readPassengerMinPrice, requirePassengerMinPrice } from '../common/passenger-min-price';
@@ -15,7 +16,7 @@ import { debitOrderCommission } from '../common/order-commission';
 import { ratingReviewHint, reviseDriverRating } from '../common/driver-rating-review';
 import { creditDriverDailyBonus } from '../common/driver-daily-bonus';
 import { applyDriverActivity } from '../common/driver-activity';
-import { DRIVER_ACTIVITY_RULES } from '../common/driver-performance';
+import { driverActivityEnabled, DRIVER_ACTIVITY_RULES } from '../common/driver-performance';
 import { Prisma } from '@prisma/client';
 import { creditRideReferrals } from '../common/referral-bonus';
 import { moneyField, bonusField } from '../common/currency';
@@ -175,8 +176,10 @@ export class OrdersService {
         if (paymentMethod === 'CARD' && preview.currency === 'RUB' && useBonus) throw new BadRequestException('Для оплаты ВТБ отключите оплату бонусами');
         const paymentCardId = paymentMethod === 'CARD' ? await this.cardPayments.cardForOrder(userId, preview.currency) : null;
         const settings = await this.prisma.appSettings.findMany({
-            where: { key: { in: ['orderCommissionPercent'] } },
+            where: { key: { in: ['orderCommissionPercent', APP_UI_KEY] } },
         });
+        requireAppBookingEnabled(settings.find(s => s.key === APP_UI_KEY)?.value,
+            mode === 'CARGO' ? 'CARGO' : mode === 'DELIVERY' ? 'DELIVERY_CITY' : 'CITY');
         const commissionPercent = parseFloat(
             settings.find((s) => s.key === 'orderCommissionPercent')?.value || '10'
         );
@@ -712,7 +715,7 @@ export class OrdersService {
             const activeIntercity = await tx.intercityRequest.findFirst({where: {selectedDriverId: offer.driver.userId, status: {in: ['ACCEPTED', 'DRIVER_ASSIGNED', 'DRIVER_EN_ROUTE', 'DRIVER_ARRIVED', 'IN_PROGRESS']}}});
             const online = await tx.driverOnline.findUnique({where: {driverId: offer.driverId}});
             const driver = await tx.driverProfile.findUnique({where: {id: offer.driverId}, include: {serviceStats: true}});
-            if (!driver || !['ACTIVE','APPROVED'].includes(driver.status) || (driver.serviceStats?.activityScore ?? 100) <= 0 || (driver.serviceStats?.activityBlockedUntil && driver.serviceStats.activityBlockedUntil > now)) throw new BadRequestException('Водитель уже недоступен');
+            if (!driver || !['ACTIVE','APPROVED'].includes(driver.status) || (driverActivityEnabled() && ((driver.serviceStats?.activityScore ?? 100) <= 0 || (driver.serviceStats?.activityBlockedUntil && driver.serviceStats.activityBlockedUntil > now)))) throw new BadRequestException('Водитель уже недоступен');
             if (activeIntercity || !online?.isOnline) throw new BadRequestException('Водитель уже недоступен');
             let queuedAfterOrderId: string | null = null;
             if (activeCity) {

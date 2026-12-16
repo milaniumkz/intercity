@@ -1,3 +1,4 @@
+import '../../../core/services/app_ui_settings.dart';
 import 'driver_trip_create_page.dart';
 import '../../../core/api/review_demo.dart';
 import '../../../core/utils/location_permission_events.dart';
@@ -197,9 +198,28 @@ class _DriverHomePageState extends State<DriverHomePage>
     }
   }
 
+  DateTime? _appUiFetchedAt;
+
+  Future<void> _refreshAppUi() async {
+    final now = DateTime.now();
+    final last = _appUiFetchedAt;
+    if (last != null && now.difference(last) < const Duration(minutes: 1)) {
+      return;
+    }
+    _appUiFetchedAt = now;
+    try {
+      final response = await _api.get('/app/runtime-settings');
+      if (!mounted || response.data is! Map) return;
+      if (updateAppUiSettings(response.data['appUi'])) setState(() {});
+    } catch (_) {
+      // The existing labels remain available during network errors.
+    }
+  }
+
   @override
   void initState() {
     super.initState();
+    unawaited(_refreshAppUi());
     WidgetsBinding.instance.addObserver(this);
     final initialOffer = widget.initialOffer;
     if (initialOffer?.isInvitation == true) {
@@ -222,6 +242,7 @@ class _DriverHomePageState extends State<DriverHomePage>
           ModalRoute.of(context)?.isCurrent == false) {
         return;
       }
+      unawaited(_refreshAppUi());
       unawaited(_loadDriverProfileState(metricsOnly: true));
       unawaited(_loadDriverWallet());
       unawaited(_loadIntercityMainState());
@@ -2305,6 +2326,9 @@ class _DriverHomePageState extends State<DriverHomePage>
             .toList();
         if (data['dismissedInvitation'] == true) {
           _message = 'Приглашение закрыто.';
+        } else if (_driverProfile?['performance']?['activity']?['enabled'] !=
+            true) {
+          _message = 'Вы отказались от предложения.';
         } else {
           _message = blockedUntil != null
               ? 'Вы отказались от предложения. Активность: ${activity ?? '-'} (блокировка на 12 часов)'
@@ -4951,6 +4975,12 @@ class _DriverHomePageState extends State<DriverHomePage>
   }
 
   Future<void> _openDriverRoutesSheet(DriverRouteSheet sheet) async {
+    if (sheet == DriverRouteSheet.publish &&
+        !appBookingEnabled('driverRoutePublishingEnabled')) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Публикация маршрутов временно недоступна')));
+      return;
+    }
     final published = await showModalBottomSheet<bool>(
       context: context,
       useSafeArea: true,
@@ -4989,7 +5019,7 @@ class _DriverHomePageState extends State<DriverHomePage>
                   key: const ValueKey('driver-online-toggle'),
                   onPressed: _switchBusy ? null : () => _setOnline(!_isOnline),
                   icon: const Icon(Icons.power_settings_new_rounded),
-                  label: Text(online ? 'На линии' : 'Выйти на линию'),
+                  label: Text(appUiText(online ? 'online' : 'goOnline')),
                 ),
               ),
               Builder(
@@ -5000,7 +5030,8 @@ class _DriverHomePageState extends State<DriverHomePage>
                         icon: const Icon(Icons.dashboard_outlined),
                       )),
             ]),
-            _feedTabs(['Город', 'Межгород', 'Доставка'], _feedTab, (index) {
+            _feedTabs(['city', 'intercity', 'delivery'].map(appUiText).toList(),
+                _feedTab, (index) {
               setState(() => _feedTab = index);
               if (index == 1) unawaited(_refreshPublishedRouteCount());
             }),
@@ -5012,20 +5043,24 @@ class _DriverHomePageState extends State<DriverHomePage>
                     onPressed: () =>
                         _openDriverRoutesSheet(DriverRouteSheet.publish),
                     icon: const Icon(Icons.add),
-                    label: const Text('Опубликовать маршрут'),
+                    label: Text(appUiText('publishRoute')),
                   ),
                   TextButton.icon(
                     onPressed: () =>
                         _openDriverRoutesSheet(DriverRouteSheet.routes),
                     icon: const Icon(Icons.route_outlined),
                     label: Text(_publishedRouteCount == null
-                        ? 'Мои маршруты'
-                        : 'Мои маршруты ($_publishedRouteCount)'),
+                        ? appUiText('myRoutes')
+                        : '${appUiText('myRoutes')} ($_publishedRouteCount)'),
                   ),
                 ],
               ),
             if (_feedTab == 2)
-              _feedTabs(['По городу', 'Межгород', 'Грузовые'], _deliveryFeedTab,
+              _feedTabs(
+                  ['deliveryCity', 'deliveryIntercity', 'cargo']
+                      .map(appUiText)
+                      .toList(),
+                  _deliveryFeedTab,
                   (index) => setState(() => _deliveryFeedTab = index)),
             if (_feedTab == 1 && passengers.isNotEmpty)
               TextButton.icon(

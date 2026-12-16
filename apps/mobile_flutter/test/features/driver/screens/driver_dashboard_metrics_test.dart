@@ -5,6 +5,7 @@ import 'package:intercity_mobile/features/driver/widgets/driver_dashboard_metric
 
 Map<String, dynamic> _performance(String level) => {
       'activity': {
+        'enabled': true,
         'score': level == 'blocked'
             ? 0
             : level == 'red'
@@ -42,6 +43,24 @@ Map<String, dynamic> _performance(String level) => {
     };
 
 void main() {
+  testWidgets('disabled activity leaves rating and priority visible',
+      (tester) async {
+    final performance = _performance('blocked');
+    performance['activity']['enabled'] = false;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: DriverDashboardMetrics(
+          balance: '500 ₸',
+          today: 3,
+          performance: performance,
+        ),
+      ),
+    ));
+    expect(find.text('Активность'), findsNothing);
+    expect(find.text('Рейтинг'), findsOneWidget);
+    expect(find.text('Приоритет'), findsOneWidget);
+  });
+
   for (final level in ['green', 'yellow', 'red', 'blocked']) {
     testWidgets('activity highlights the server $level state', (tester) async {
       await tester.pumpWidget(MaterialApp(

@@ -63,13 +63,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     final popup = find.byKey(const ValueKey('driver-metrics-popover'));
     expect(popup, findsOneWidget);
-    for (final label in [
-      'Баланс',
-      'Сегодня',
-      'Активность',
-      'Рейтинг',
-      'Приоритет'
-    ]) {
+    for (final label in ['Баланс', 'Сегодня', 'Рейтинг', 'Приоритет']) {
       expect(find.descendant(of: popup, matching: find.text(label)),
           findsOneWidget);
     }

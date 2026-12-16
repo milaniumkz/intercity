@@ -1,3 +1,4 @@
+import { APP_UI_KEY, requireAppBookingEnabled } from '../common/app-ui-settings';
 import { intercityRouteEndpointFilters, intercityRouteEndpointsMatch } from '../common/intercity-route-city';
 import { INTERCITY_OFFER_WINDOW_MS, requireNoOtherDriverOffer } from '../common/pending-driver-offer';
 import type { IntercityRequest, Prisma } from '@prisma/client';
@@ -224,6 +225,8 @@ export class IntercityService {
     },
   ) {
     const requestType = this.normalizeRequestType(data.requestType);
+    const appUi = await this.prisma.appSettings.findUnique({ where: { key: APP_UI_KEY } });
+    requireAppBookingEnabled(appUi?.value, requestType === 'CITY_AUCTION' ? 'CITY' : requestType);
     if (![data.fromCity, data.fromAddressLabel, data.fromManualAddress].some(value => typeof value === 'string' && value.trim().length >= 2) || ![data.toCity, data.toAddressLabel, data.toManualAddress].some(value => typeof value === 'string' && value.trim().length >= 2)) throw new BadRequestException('From and to locations are required');
     if (data.itemWeightKg != null && (typeof data.itemWeightKg !== 'number' || !Number.isFinite(data.itemWeightKg) || data.itemWeightKg <= 0 || data.itemWeightKg > 100000)) throw new BadRequestException('Укажите корректный вес груза');
     for (const [key,limit] of [['fromLat',90],['toLat',90],['fromLng',180],['toLng',180]] as const) {

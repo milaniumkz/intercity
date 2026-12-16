@@ -1,3 +1,4 @@
+import { APP_UI_KEY, requireAppBookingEnabled } from '../common/app-ui-settings';
 import { intercityRouteCityFilters, intercityRouteCityKey, intercityRouteEndpointFilters, intercityRouteEndpointsMatch } from '../common/intercity-route-city';
 import { debitOrderCommission } from '../common/order-commission';
 import { CITY_NOTIFICATION_RADIUS_KM, cityOfferDistanceKm } from '../common/city-order-notification';
@@ -16,7 +17,7 @@ import { ROUTE_TOP_POLICY_KEY, DEFAULT_ROUTE_TOP_POLICY, parseRouteTopPolicy, ro
 import { appendTripPoint } from '../common/trip-verification';
 import { driverDailyBonusProgress, serviceDay } from '../common/driver-daily-bonus';
 import { applyDriverActivity, driverOfferActivityKey } from '../common/driver-activity';
-import { driverPerformance, DRIVER_ACTIVITY_RULES } from '../common/driver-performance';
+import { driverActivityEnabled, driverPerformance, DRIVER_ACTIVITY_RULES } from '../common/driver-performance';
 import { AutoDispatchService } from '../orders/auto-dispatch.service';
 import { currencyForCountry, moneyField, consumeLockedBonus } from '../common/currency';
 import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
@@ -218,6 +219,8 @@ export class DriverService {
     }
 
     async addIntercityRoute(driverUserId: string, dto: DriverIntercityRouteDto) {
+        const appUi = await this.prisma.appSettings.findUnique({ where: { key: APP_UI_KEY } });
+        requireAppBookingEnabled(appUi?.value, 'DRIVER_ROUTE');
         const profile = await this.prisma.driverProfile.findUnique({
             where: { userId: driverUserId },
             select: { id: true },
@@ -627,7 +630,7 @@ export class DriverService {
         }
 
         const ratingAvg = profile.rating?.ratingAvg || 5.0;
-        const activityScore = stats.activityScore || 0;
+        const activityScore = driverActivityEnabled() ? stats.activityScore || 0 : 0;
         const withDistance = orders.map((order) => {
             const offerExpiresAt = order.auctionInvitations?.[0]?.expiresAt ?? order.dispatchExpiresAt ?? new Date(nowMs + offerAcceptSec * 1000);
             const offerExpiresInSec = Math.max(0, Math.ceil((offerExpiresAt.getTime() - nowMs) / 1000));
@@ -961,7 +964,7 @@ export class DriverService {
         });
         const updated = result.order;
         if (updated?.status !== 'DRIVER_QUEUED' && order.currency === 'RUB' && order.paymentMethod === 'CARD') this.cardPayments?.startAcceptedPayment?.('CITY', order.id);
-        this.realtimeService.publish({ type: 'driver.activity.updated', entity: 'driver', entityId: profile.id, at: new Date().toISOString(), payload: { activityScore: result.activity.activityScore } });
+        if (driverActivityEnabled()) this.realtimeService.publish({ type: 'driver.activity.updated', entity: 'driver', entityId: profile.id, at: new Date().toISOString(), payload: { activityScore: result.activity.activityScore } });
         await this.recordRideEventSafe({
             orderId: order.id,
             fromStatus: order.status,
@@ -1028,7 +1031,7 @@ export class DriverService {
             if (stats.activityScore <= 0) await tx.driverOnline.updateMany({where:{driverId:profile.id},data:{isOnline:false}});
             return stats;
         })) ?? await this.ensureDriverActivityState(profile.id);
-        if (!dismissedInvitation) {
+        if (!dismissedInvitation && driverActivityEnabled()) {
             this.realtimeService.publish({ type: 'driver.activity.updated', entity: 'driver', entityId: profile.id, at: new Date().toISOString(), payload: { activityScore: updatedStats.activityScore } });
             if (updatedStats.activityScore <= 0) this.realtimeService.publish({type:'driver.online.changed',entity:'driver',entityId:profile.id,at:new Date().toISOString(),payload:{isOnline:false,reason:'ACTIVITY_BLOCKED'}});
         }
@@ -1278,6 +1281,9 @@ export class DriverService {
     }
 
     private async ensureDriverActivityState(driverId: string) {
+        if (!driverActivityEnabled()) {
+            return { activityScore: DRIVER_ACTIVITY_RULES.initialScore, activityBlockedUntil: null };
+        }
         const stats = await this.prisma.driverServiceStats.findUnique({
             where: { driverId },
         });

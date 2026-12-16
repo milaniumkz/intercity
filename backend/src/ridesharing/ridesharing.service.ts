@@ -1,3 +1,4 @@
+import { APP_UI_KEY, requireAppBookingEnabled } from '../common/app-ui-settings';
 import {requireNoDuplicateDeparture, departureDay} from '../common/intercity-departure-duplicate';
 import { GeoService } from '../geo/geo.service';
 import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
@@ -21,6 +22,8 @@ export class RidesharingService {
         departureOffsetMinutes?: number;
         promoteToTop?: boolean;
     }) {
+        const appUi = await this.prisma.appSettings.findUnique({ where: { key: APP_UI_KEY } });
+        requireAppBookingEnabled(appUi?.value, 'DRIVER_ROUTE');
         if (!Number.isFinite(data.seatsTotal) || data.seatsTotal < 1) {
             throw new BadRequestException('Seats total must be at least 1');
         }

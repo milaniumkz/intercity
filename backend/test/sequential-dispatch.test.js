@@ -1,3 +1,4 @@
+process.env.DRIVER_ACTIVITY_ENABLED='true';
 const {test}=require('node:test');const assert=require('node:assert/strict');
 const {PrismaClient}=require('@prisma/client');
 const {AutoDispatchService}=require('../dist/src/orders/auto-dispatch.service');
