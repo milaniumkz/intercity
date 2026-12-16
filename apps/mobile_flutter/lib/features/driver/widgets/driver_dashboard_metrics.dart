@@ -47,14 +47,15 @@ class DriverDashboardMetrics extends StatelessWidget {
           onBalance),
       _tile(context, 'Сегодня', '$today', 'Завершённые заказы',
           Icons.check_circle_outline, AppTheme.primaryColor, null),
-      _tile(
-          context,
-          'Активность',
-          '${activity['score'] ?? '—'}',
-          activityLabels[level] ?? 'Нет данных',
-          level == 'blocked' ? Icons.lock_outline : Icons.bolt,
-          activityColors[level] ?? Colors.grey,
-          () => _showHelp(context, 'activity')),
+      if (activity['enabled'] == true)
+        _tile(
+            context,
+            'Активность',
+            '${activity['score'] ?? '—'}',
+            activityLabels[level] ?? 'Нет данных',
+            level == 'blocked' ? Icons.lock_outline : Icons.bolt,
+            activityColors[level] ?? Colors.grey,
+            () => _showHelp(context, 'activity')),
       _tile(
           context,
           'Рейтинг',
@@ -215,8 +216,9 @@ class DriverDashboardMetrics extends StatelessWidget {
                     ] else ...[
                       _summary(context, '${priority['total']} баллов',
                           'Ваш приоритет в очереди', accent),
-                      const Text(
-                          'Среди доступных водителей очередь строится по приоритету, затем активности, подтверждённому рейтингу и расстоянию до пассажира.'),
+                      Text(activity['enabled'] == true
+                          ? 'Среди доступных водителей очередь строится по приоритету, затем активности, подтверждённому рейтингу и расстоянию до пассажира.'
+                          : 'Среди доступных водителей очередь строится по приоритету, подтверждённому рейтингу и расстоянию до пассажира.'),
                       const SizedBox(height: 12),
                       for (final raw in (priority['items'] as List? ?? []))
                         if (raw is Map)
@@ -242,7 +244,7 @@ class DriverDashboardMetrics extends StatelessWidget {
                       _paragraph('Как увеличить приоритет',
                           'Шашку и обклейку подтверждает администратор: обратитесь в поддержку для подтверждения. Поддерживайте высокий рейтинг. Стаж добавляет 2 балла за каждый полный месяц. Условия бонуса партнёрской заправки уточните в поддержке.'),
                       _paragraph('Почему баллы уменьшаются',
-                          'Бонус рейтинга снимается при рейтинге 4,9 и ниже; бонус заправки — после окончания срока. Если подтверждение шашки или обклейки снимается, соответствующие баллы также перестают действовать. Отказы влияют на активность, которая отдельно учитывается в очереди.'),
+                          'Бонус рейтинга снимается при рейтинге 4,9 и ниже; бонус заправки — после окончания срока. Если подтверждение шашки или обклейки снимается, соответствующие баллы также перестают действовать.'),
                     ],
                   ]),
             ));

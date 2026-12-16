@@ -70,7 +70,7 @@ test('intercity requests preserve departure currency including cross-border trip
 
 test('ridesharing persists authoritative currency for seat prices', async () => {
     const tx = {$queryRaw: async () => [{id:'driver'}], driverProfile:{findUnique:async()=>null}, rideSharingTrip:{findMany:async()=>[],create:async({data})=>data}};
-    const service = new RidesharingService({ $transaction: async run=>run(tx) }, {
+    const service = new RidesharingService({ appSettings: { findUnique: async () => null }, $transaction: async run=>run(tx) }, {
         departureCurrency: async () => 'RUB',
     });
     const trip = await service.createTrip('driver', {

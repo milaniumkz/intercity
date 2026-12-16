@@ -1,3 +1,5 @@
+import { APP_UI_KEY, parseAppUiSettings } from '../common/app-ui-settings';
+import { DRIVER_ACTIVITY_ENABLED_KEY } from '../common/driver-performance';
 import { isPassengerMinPriceKzt, PASSENGER_MIN_PRICE_KZT_KEY } from '../common/passenger-min-price';
 import { PushService } from '../notifications/push.service';
 import { DRIVER_TAX_PAUSED_KEY, offlineUnverifiedTaxDrivers } from '../tax/driver-tax-mode';
@@ -699,6 +701,10 @@ export class AdminService {
     }
 
     async setSetting(key: string, value: string) {
+        if (key === APP_UI_KEY) value = JSON.stringify(parseAppUiSettings(value));
+        if (key === DRIVER_ACTIVITY_ENABLED_KEY && !['true', 'false'].includes(value)) {
+            throw new BadRequestException('Укажите true или false');
+        }
         if (key === PASSENGER_MIN_PRICE_KZT_KEY && !isPassengerMinPriceKzt(value)) {
             throw new BadRequestException('Укажите целую сумму от 1 до 10 000 000 ₸');
         }

@@ -1274,6 +1274,29 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
   final _keyCtrl = TextEditingController(text: 'searchRadiusKm');
   final _valueCtrl = TextEditingController(text: '5');
   final _minimumPriceCtrl = TextEditingController(text: '500');
+  final _mapZoomCtrl = TextEditingController();
+  final _bookingEnabled = {for (final key in appBookingOptions.keys) key: true};
+  final _appTextCtrl = {
+    for (final key in appUiTextDefaults.keys) key: TextEditingController(),
+  };
+  static const _appTextLabels = {
+    'city': 'Вкладка города',
+    'intercity': 'Вкладка межгорода',
+    'delivery': 'Вкладка доставки',
+    'profile': 'Вкладка профиля пассажира',
+    'deliveryCity': 'Доставка по городу',
+    'deliveryIntercity': 'Междугородняя доставка у водителя',
+    'passengerDeliveryIntercity': 'Междугородняя доставка у пассажира',
+    'cargo': 'Грузовая доставка',
+    'cityOrder': 'Кнопка заказа по городу',
+    'publishRequest': 'Публикация заявки',
+    'publishDelivery': 'Публикация доставки',
+    'createOrder': 'Создание заказа',
+    'publishRoute': 'Публикация маршрута водителя',
+    'myRoutes': 'Маршруты водителя',
+    'goOnline': 'Выход на линию',
+    'online': 'Статус водителя на линии',
+  };
   String _message = '';
   bool _loading = false;
   bool _saving = false;
@@ -1289,6 +1312,10 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
     _keyCtrl.dispose();
     _valueCtrl.dispose();
     _minimumPriceCtrl.dispose();
+    _mapZoomCtrl.dispose();
+    for (final controller in _appTextCtrl.values) {
+      controller.dispose();
+    }
     super.dispose();
   }
 
@@ -1304,6 +1331,18 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
                 .map((row) => row['value'].toString())
                 .firstOrNull ??
             '500';
+        final rawUi = _settings
+            .where((row) => row['key'] == 'appUi')
+            .map((row) => row['value'].toString())
+            .firstOrNull;
+        final ui = _decodeAppUi(rawUi);
+        _mapZoomCtrl.text = ui['addressMapZoom']?.toString() ?? '';
+        for (final key in appBookingOptions.keys) {
+          _bookingEnabled[key] = ui[key] != false;
+        }
+        for (final entry in _appTextCtrl.entries) {
+          entry.value.text = ui[entry.key]?.toString() ?? '';
+        }
         _message = 'Загружено настроек: ${_settings.length}';
       });
     } catch (e) {
@@ -1314,6 +1353,36 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
         setState(() => _loading = false);
       }
     }
+  }
+
+  Map<String, dynamic> _decodeAppUi(String? raw) {
+    try {
+      final decoded = raw == null ? null : jsonDecode(raw);
+      if (decoded is Map<String, dynamic>) return decoded;
+    } catch (_) {
+      // Use the application's defaults when stored settings are malformed.
+    }
+    return {};
+  }
+
+  Future<void> _saveAppUi() async {
+    final zoomText = _mapZoomCtrl.text.trim().replaceAll(',', '.');
+    final zoom = double.tryParse(zoomText);
+    if (zoomText.isNotEmpty &&
+        (zoom == null || !zoom.isFinite || zoom < 12 || zoom > 17)) {
+      setState(() => _message = 'Укажите масштаб карты от 12 до 17.');
+      return;
+    }
+    await _save(
+      key: 'appUi',
+      value: jsonEncode({
+        if (zoom != null) 'addressMapZoom': zoom,
+        ..._bookingEnabled,
+        for (final entry in _appTextCtrl.entries)
+          if (entry.value.text.trim().isNotEmpty)
+            entry.key: entry.value.text.trim(),
+      }),
+    );
   }
 
   Future<void> _save({String? key, String? value}) async {
@@ -1420,6 +1489,68 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
                           key: 'passengerMinPriceKzt',
                           value: _minimumPriceCtrl.text.trim()),
                   child: const Text('Сохранить минимум'),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+          _SectionCard(
+            title: 'Настройки приложения',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Активность водителей'),
+                  subtitle: const Text(
+                      'Баллы, ограничения и учёт в приоритете выдачи.'),
+                  value: _settings.any((row) =>
+                      row['key'] == 'driverActivityEnabled' &&
+                      row['value'] == 'true'),
+                  onChanged: _loading || _saving
+                      ? null
+                      : (enabled) => _save(
+                          key: 'driverActivityEnabled',
+                          value: enabled.toString()),
+                ),
+                ExpansionTile(
+                  title: const Text('Режимы, тексты и масштаб карты'),
+                  children: [
+                    for (final entry in appBookingOptions.entries)
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(entry.value),
+                        value: _bookingEnabled[entry.key] ?? true,
+                        onChanged: _loading || _saving
+                            ? null
+                            : (enabled) => setState(
+                                () => _bookingEnabled[entry.key] = enabled),
+                      ),
+                    TextField(
+                      controller: _mapZoomCtrl,
+                      enabled: !_loading && !_saving,
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true),
+                      decoration: InputDecoration(
+                        labelText: 'Начальный масштаб карты адреса',
+                        hintText: defaultAddressMapZoom.toString(),
+                      ),
+                    ),
+                    for (final entry in _appTextCtrl.entries)
+                      TextField(
+                        controller: entry.value,
+                        enabled: !_loading && !_saving,
+                        decoration: InputDecoration(
+                          labelText: _appTextLabels[entry.key],
+                          hintText: appUiTextDefaults[entry.key],
+                        ),
+                      ),
+                    const SizedBox(height: 12),
+                    FilledButton(
+                      onPressed: _loading || _saving ? null : _saveAppUi,
+                      child: const Text('Сохранить настройки приложения'),
+                    ),
+                  ],
                 ),
               ],
             ),

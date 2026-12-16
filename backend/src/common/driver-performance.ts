@@ -3,6 +3,17 @@ export const DRIVER_ACTIVITY_RULES = {
     greenFrom: 70, yellowFrom: 30,
 };
 
+export const DRIVER_ACTIVITY_ENABLED_KEY = 'driverActivityEnabled';
+let configuredActivity: boolean | undefined;
+
+export function configureDriverActivity(value?: string) {
+    configuredActivity = value == null ? undefined : value === 'true';
+}
+
+export function driverActivityEnabled() {
+    return configuredActivity ?? process.env.DRIVER_ACTIVITY_ENABLED === 'true';
+}
+
 export function driverPriority(driver: any, now = new Date()) {
     const start = driver.serviceStats?.serviceStartAt ? new Date(driver.serviceStats.serviceStartAt).getTime() : NaN;
     const startDate = new Date(start);
@@ -33,7 +44,8 @@ export function driverPriority(driver: any, now = new Date()) {
 }
 
 export function driverPerformance(driver: any, now = new Date()) {
-    const stats = driver.serviceStats;
+    const enabled = driverActivityEnabled();
+    const stats = enabled ? driver.serviceStats : null;
     let score = stats?.activityScore ?? DRIVER_ACTIVITY_RULES.initialScore;
     let blockedUntil = stats?.activityBlockedUntil ? new Date(stats.activityBlockedUntil) : null;
     if (score <= 0 && blockedUntil && blockedUntil <= now) {
@@ -44,7 +56,7 @@ export function driverPerformance(driver: any, now = new Date()) {
     const level = blocked ? 'blocked' : score >= DRIVER_ACTIVITY_RULES.greenFrom ? 'green' :
         score >= DRIVER_ACTIVITY_RULES.yellowFrom ? 'yellow' : 'red';
     return {
-        activity: { score, blocked, blockedUntil, level, rules: DRIVER_ACTIVITY_RULES },
+        activity: { enabled, score, blocked, blockedUntil, level, rules: DRIVER_ACTIVITY_RULES },
         rating: { average: driver.rating?.ratingCount > 0 ? driver.rating.ratingAvg : null, count: driver.rating?.ratingCount ?? 0 },
         priority: driverPriority(driver, now),
     };

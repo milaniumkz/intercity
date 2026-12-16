@@ -1,3 +1,4 @@
+import '../../../core/services/app_ui_settings.dart';
 import '../../../core/services/vtb_sandbox_checkout.dart';
 import '../../../core/api/review_demo.dart';
 import '../../../core/utils/location_permission_events.dart';
@@ -18,7 +19,8 @@ import 'dart:convert';
 import 'dart:ui' as ui;
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, kIsWeb;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:intercity_shared/intercity_shared.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
@@ -671,10 +673,10 @@ class _OrderScreenState extends State<OrderScreen> {
     if (_orderStep < 3) return 'Далее';
     if (_requestType() == requestTypeCityFixed ||
         _requestType() == requestTypeCargo) {
-      return 'Создать заказ';
+      return appUiText('createOrder');
     }
-    if (_mode() == 'DELIVERY') return 'Опубликовать доставку';
-    return 'Опубликовать заявку';
+    if (_mode() == 'DELIVERY') return appUiText('publishDelivery');
+    return appUiText('publishRequest');
   }
 
   String _stepHint() {
@@ -727,6 +729,7 @@ class _OrderScreenState extends State<OrderScreen> {
         networkRecoveryEvents().listen((_) => _recoverAddressSearch());
     _locationLifecycle = AppLifecycleListener(onResume: () {
       _recoverAddressSearch();
+      unawaited(_loadPassengerRuntimeSettings());
       if (mounted &&
           widget.autoLocateOnStart &&
           _needsAutomaticCityPickup &&
@@ -870,6 +873,7 @@ class _OrderScreenState extends State<OrderScreen> {
       final res = await _api.get('/app/runtime-settings');
       final data = res.data;
       if (!mounted || data is! Map) return;
+      updateAppUiSettings(data['appUi']);
       setState(() {
         final minimum = data['passengerMinPriceKzt'];
         if (minimum is int && minimum > 0) _passengerMinPriceKzt = minimum;
@@ -3415,7 +3419,7 @@ class _OrderScreenState extends State<OrderScreen> {
                       _userLocation == null &&
                       _selectedCityPoint == null
                   ? 5
-                  : (_isAndroid ? _addressMapZoom : 16),
+                  : _addressMapZoom,
               onMapReady: () {
                 _cityMapReady = true;
                 // Let TileLayer attach before moving the camera. Moving during
@@ -3507,7 +3511,7 @@ class _OrderScreenState extends State<OrderScreen> {
           style: const TextStyle(
               color: Colors.white, fontWeight: FontWeight.w900)));
 
-  void _fitCityBookingMap({LatLng? focus, double zoom = 16}) {
+  void _fitCityBookingMap({LatLng? focus, double? zoom}) {
     if (!mounted || !_cityMapReady) return;
     try {
       final from = _fromLocation, to = _toLocation;
@@ -3525,8 +3529,9 @@ class _OrderScreenState extends State<OrderScreen> {
             _selectedCityPoint ??
             _confirmedCityPoint;
         final focusZoom =
-            _isAndroid && zoom > _addressMapZoom ? _addressMapZoom : zoom;
-        _cityMapController.move(point ?? _mapCenter, point == null ? 5 : focusZoom);
+            (zoom ?? _addressMapZoom).clamp(0.0, _addressMapZoom).toDouble();
+        _cityMapController.move(
+            point ?? _mapCenter, point == null ? 5 : focusZoom);
       }
     } catch (_) {/* Map can detach while changing modes. */}
   }
@@ -6598,7 +6603,7 @@ class _OrderScreenState extends State<OrderScreen> {
                 ),
                 const SizedBox(height: 14),
                 ICGradientButton(
-                  label: 'Опубликовать заявку',
+                  label: appUiText('publishRequest'),
                   icon: Icons.send_rounded,
                   loading: _loading,
                   onPressed: _loading ? null : _create,
@@ -9822,10 +9827,10 @@ class _OrderScreenState extends State<OrderScreen> {
   Widget _deliveryTypeCard() {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    const types = [
-      ('По городу', requestTypeDeliveryCity),
-      ('Междугородняя', requestTypeDeliveryIntercity),
-      ('Грузовые', requestTypeCargo),
+    final types = [
+      (appUiText('deliveryCity'), requestTypeDeliveryCity),
+      (appUiText('passengerDeliveryIntercity'), requestTypeDeliveryIntercity),
+      (appUiText('cargo'), requestTypeCargo),
     ];
     return _surfaceCard(
       child: Column(
@@ -11730,7 +11735,7 @@ class _OrderScreenState extends State<OrderScreen> {
 
   bool get _isAndroid => defaultTargetPlatform == TargetPlatform.android;
 
-  double get _addressMapZoom => _isAndroid ? 15 : 16.5;
+  double get _addressMapZoom => appAddressMapZoom;
 
   Future<Position> _currentDevicePosition() async {
     try {
@@ -11864,7 +11869,7 @@ class _OrderScreenState extends State<OrderScreen> {
         return;
       }
 
-      _moveMap(point, 16.5);
+      _moveMap(point, _addressMapZoom);
       if (forceCurrentLocation && _showCityComposer) {
         await _applyCityMapPoint(point, isFrom: true);
         return;
@@ -12999,7 +13004,7 @@ class _OrderScreenState extends State<OrderScreen> {
         _toSuggestions = const [];
       }
     });
-    _moveMap(point, 16.5);
+    _moveMap(point, _addressMapZoom);
     await _saveBoardDraft();
     _scheduleAutoBoard();
     _scheduleIntercityReadyTripsSearch();
@@ -13399,6 +13404,20 @@ class _OrderScreenState extends State<OrderScreen> {
   }
 
   Future<void> _create() async {
+    final bookingSetting = switch (_requestType()) {
+      requestTypeIntercity => 'intercityBookingEnabled',
+      requestTypeDeliveryCity => 'cityDeliveryEnabled',
+      requestTypeDeliveryIntercity ||
+      requestTypeDeliveryRf =>
+        'intercityDeliveryEnabled',
+      requestTypeCargo => 'cargoBookingEnabled',
+      _ => 'cityBookingEnabled',
+    };
+    if (!appBookingEnabled(bookingSetting)) {
+      setState(() => _statusText =
+          'Создание новых заказов в этом режиме временно недоступно');
+      return;
+    }
     // Start from the order button's user gesture, before the HTTP request.
     unawaited(TripStatusSound.prepare());
     unawaited(PushNotificationsService.instance.enableDriverNotifications());

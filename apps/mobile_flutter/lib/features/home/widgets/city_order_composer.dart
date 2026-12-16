@@ -1,3 +1,4 @@
+import '../../../core/services/app_ui_settings.dart';
 import 'dart:math' as math;
 import 'package:intercity_shared/intercity_shared.dart';
 import 'package:flutter/material.dart';
@@ -329,7 +330,7 @@ class CityOrderComposer extends StatelessWidget {
                                             ? 'Отправляем…'
                                             : calculating
                                                 ? 'Рассчитываем…'
-                                                : 'Заказать',
+                                                : appUiText('cityOrder'),
                                         style: const TextStyle(
                                             fontSize: 16,
                                             fontWeight: FontWeight.w800)))),

@@ -1,3 +1,4 @@
+process.env.DRIVER_ACTIVITY_ENABLED='true';
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const {deliveryDriverEligible,notifyDeliveryDrivers}=require('../dist/src/common/delivery-notification');
 const profile={id:'profile',userId:'driver',status:'ACTIVE',acceptDelivery:true,online:{isOnline:true,lastLat:49.95,lastLng:82.61,city:{name:'Усть-Каменогорск'}}};

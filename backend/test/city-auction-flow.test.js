@@ -15,6 +15,9 @@ test('city auction broadcasts, delayed acceptance and missed auctions stay avail
   const dispatch=new AutoDispatchService(p,realtime,push);const geo={reverseGeocode:async()=>({cityId:city.id,currency:'KZT'}),getRoute:async()=>({distance:2.1,duration:4})};const service=new OrdersService(p,geo,dispatch,realtime,push,{state:async()=>null});const driverApi=new DriverService(p,{},realtime,push,dispatch);
   const create=()=>service.createOrder(passenger.id,{fromLat:49.95,fromLng:82.6,toLat:49.96,toLng:82.61,fromAddress:'A',toAddress:'B',mode:'CITY',requestType:'CITY_AUCTION',desiredPrice:700,vehicleClass:'ECONOMY',paymentMethod:'KASPI_TRANSFER'});
   const score=async d=>(await p.driverServiceStats.findUnique({where:{driverId:d.id}})).activityScore;
+  await p.driverServiceStats.update({where:{driverId:drivers[2].id},data:{
+   activityScore:0,activityBlockedUntil:new Date(Date.now()+3600000),
+  }});
   const order=await create();assert.equal(order.price,700);assert.equal(order.vehicleClass,null);assert.equal(order.distanceKm,2.1);assert.equal(pushes.length,4);
   for (const driver of drivers) {
    const preview=(await driverApi.getNearbyOrders(driver.userId)).find(item=>item.id===order.id);
@@ -70,7 +73,7 @@ test('city auction broadcasts, delayed acceptance and missed auctions stay avail
   assert.equal(await score(drivers[0]),82);await assert.rejects(service.acceptOrderOffer(offer.id,passenger.id));
   const rejectedView=await service.getOrder(order.id,{userId:drivers[0].userId,role:'PASSENGER'});assert.equal(rejectedView.offers.find(item=>item.id===offer.id).status,'REJECTED');await assert.rejects(service.getOrder(order.id,{userId:'unrelated-user',role:'PASSENGER'}));
   const expired=await service.createOrderOffer(order.id,drivers[1].userId,{price:800});await p.orderOffer.update({where:{id:expired.id},data:{expiresAt:new Date(Date.now()-16000)}});await assert.rejects(service.acceptOrderOffer(expired.id,passenger.id));
-  assert.equal((await driverApi.rejectOrder(drivers[2].userId,order.id)).dismissedInvitation,true);assert.equal(await score(drivers[2]),82);
+  assert.equal((await driverApi.rejectOrder(drivers[2].userId,order.id)).dismissedInvitation,true);assert.equal(await score(drivers[2]),0);
   await p.orderAuctionInvitation.updateMany({where:{orderId:order.id,driverId:drivers[3].id},data:{expiresAt:new Date(Date.now()-1000)}});await dispatch.processQueue();assert.equal((await p.orderOffer.findUnique({where:{id:expired.id}})).status,'EXPIRED');assert.equal(await score(drivers[1]),82);assert.equal(await score(drivers[3]),82);
   assert.equal((await p.driverOnline.findUniqueOrThrow({where:{driverId:drivers[3].id}})).isOnline,true);
   assert.ok((await driverApi.getNearbyOrders(drivers[3].userId,true)).some(item=>item.id===order.id));
@@ -100,7 +103,7 @@ test('city auction broadcasts, delayed acceptance and missed auctions stay avail
   await hold;
   assert.equal((await accepted).selectedOfferId,a.id);
   await assert.rejects(service.acceptOrderOffer(b.id,passenger.id));
-  const trip=await p.order.findUnique({where:{id:second.id}});assert.equal(trip.status,'DRIVER_EN_ROUTE');assert.ok([700,900].includes(trip.price));assert.equal(await p.orderAuctionInvitation.count({where:{orderId:second.id,status:'PENDING'}}),0);await assert.rejects(service.rejectOrderOffer(trip.selectedOfferId,passenger.id));assert.equal(await score({id:trip.driverId}),85);
+  const trip=await p.order.findUnique({where:{id:second.id}});assert.equal(trip.status,'DRIVER_EN_ROUTE');assert.ok([700,900].includes(trip.price));assert.equal(await p.orderAuctionInvitation.count({where:{orderId:second.id,status:'PENDING'}}),0);await assert.rejects(service.rejectOrderOffer(trip.selectedOfferId,passenger.id));assert.equal(await score({id:trip.driverId}),82);
   await p.order.update({where:{id:trip.id},data:{status:'IN_PROGRESS'}});
   await assert.rejects(service.cancelOrder(trip.id,passenger.id));
   await assert.rejects(service.updateOrderStatus(trip.id,'CANCELLED',{userId:passenger.id,role:'ADMIN'}));
