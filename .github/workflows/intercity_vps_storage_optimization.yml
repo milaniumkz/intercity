@@ -1,0 +1,102 @@
+name: InterCity VPS storage optimization
+on:
+  push:
+    branches: [vps-intercity-space-audit]
+    paths: [.github/workflows/intercity_vps_storage_optimization.yml]
+permissions:
+  contents: read
+concurrency:
+  group: intercity-production-vps
+  cancel-in-progress: false
+jobs:
+  optimize:
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 15
+    steps:
+      - name: Remove obsolete build data and verify production storage
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          release=ceb97436cadeacf463d8a99f9fbd6784f5bfe871
+          curl -fsS --max-time 15 'https://intercity.89-207-255-27.sslip.io/version.json' | jq -e --arg release "$release" '.commit == $release'
+          curl -fsS --max-time 15 'https://api.intercity.89-207-255-27.sslip.io/api/geo/cities' > /dev/null
+          key="$(mktemp)"
+          known_hosts="$(mktemp)"
+          trap 'rm -f "$key" "$known_hosts"' EXIT
+          printf '%s\n' "$VPS_KEY" > "$key"
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$known_hosts"
+          ssh -i "$key" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$known_hosts" "$VPS_USER@$VPS_HOST" "bash -s -- '$release'" <<'REMOTE'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          
+          app=/opt/intercity
+          expected="${1:?Missing expected commit}"
+          [[ "$expected" =~ ^[0-9a-f]{40}$ && "$(cat "$app/current_commit")" == "$expected" ]]
+          releases="$app/releases"
+          current="$(realpath -e "$app/current")"
+          [[ "$current" == "$releases/$expected" && "$(realpath -e "$releases")" == "$releases" ]]
+          [[ -f "$current/.release-manifest.json" ]]
+          
+          df -h "$app"
+          mount_targets="$(findmnt -rn -o TARGET)"
+          container_sources="$(docker ps -q | xargs -r docker inspect --format '{{range .Mounts}}{{println .Source}}{{end}}')"
+          
+          can_remove_directory() {
+              local path="$1"
+              [[ -d "$path" && "$(realpath -e "$path")" == "$path" ]] &&
+                  ! grep -F -x -q -e "$path" <<< "$mount_targets" &&
+                  ! grep -F -q -e "$path/" <<< "$mount_targets" &&
+                  ! grep -F -x -q -e "$path" <<< "$container_sources" &&
+                  ! grep -F -q -e "$path/" <<< "$container_sources"
+          }
+          
+          release_index="$(find "$releases" -xdev -mindepth 1 -maxdepth 1 -type d -printf '%T@ %f\n' | sort -nr)"
+          rollback_kept=0
+          release_removed=0
+          while read -r timestamp sha; do
+              [[ "$sha" =~ ^[0-9a-f]{40}$ && "$sha" != "$expected" ]] || continue
+              path="$releases/$sha"
+              [[ -f "$path/.release-manifest.json" ]] || continue
+              if (( rollback_kept < 2 )); then
+                  rollback_kept=$((rollback_kept + 1))
+                  continue
+              fi
+              if [[ -n "$(find "$path" -maxdepth 0 -mtime +14 -print)" ]] && can_remove_directory "$path"; then
+                  find "$path" -xdev -depth -delete
+                  release_removed=$((release_removed + 1))
+              fi
+          done <<< "$release_index"
+          printf 'Old release directories removed: %s\n' "$release_removed"
+          
+          transfer_removed=0
+          while IFS= read -r -d '' path; do
+              [[ "${path##*/}" =~ ^intercity-transfer-[0-9a-f]{40}$ ]] || continue
+              if can_remove_directory "$path"; then
+                  find "$path" -xdev -depth -delete
+                  transfer_removed=$((transfer_removed + 1))
+              fi
+          done < <(find /tmp -xdev -mindepth 1 -maxdepth 1 -type d -mmin +60 -name 'intercity-transfer-*' -print0)
+          printf 'Old transfer directories removed: %s\n' "$transfer_removed"
+          find /tmp -xdev -mindepth 1 -maxdepth 1 -type f -mmin +60 -regextype posix-extended \
+              -regex '/tmp/intercity-vps-[0-9a-f]{40}\.tar\.gz(\.new)?' -printf '.' -delete | wc -c | sed 's/^/Old temporary release bundles removed: /'
+          
+          native_temp_removed=0
+          while IFS= read -r -d '' path; do
+              [[ "${path##*/}" =~ ^intercity-native-panels-[0-9]+$ ]] || continue
+              if can_remove_directory "$path"; then
+                  find "$path" -xdev -depth -delete
+                  native_temp_removed=$((native_temp_removed + 1))
+              fi
+          done < <(find /tmp -xdev -mindepth 1 -maxdepth 1 -type d -mtime +2 -name 'intercity-native-panels-*' -print0)
+          printf 'Old temporary native build directories removed: %s\n' "$native_temp_removed"
+
+          docker builder prune -af --filter 'until=24h' | tail -1
+          du -sh "$releases" "$app/backups" /tmp
+          df -h "$app"
+          docker system df
+          REMOTE
