@@ -2303,9 +2303,13 @@ class _DriverHomePageState extends State<DriverHomePage>
         _nearby = _nearby
             .where((item) => (item as Map<String, dynamic>)['id'] != id)
             .toList();
-        _message = blockedUntil != null
-            ? 'Вы отказались от предложения. Активность: ${activity ?? '-'} (блокировка на 12 часов)'
-            : 'Вы отказались от предложения. Активность: ${activity ?? '-'}';
+        if (data['dismissedInvitation'] == true) {
+          _message = 'Приглашение закрыто.';
+        } else {
+          _message = blockedUntil != null
+              ? 'Вы отказались от предложения. Активность: ${activity ?? '-'} (блокировка на 12 часов)'
+              : 'Вы отказались от предложения. Активность: ${activity ?? '-'}';
+        }
       });
       _stopOfferAlarmIfMatches(id);
       await Future.wait([

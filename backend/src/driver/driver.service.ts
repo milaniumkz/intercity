@@ -533,34 +533,21 @@ export class DriverService {
 
         if (auctionBoard && (!['ACTIVE', 'APPROVED'].includes(profile.status) || (!profile.acceptCityAuction && !profile.acceptCargo) ||
             profile.online.lastLat == null || profile.online.lastLng == null)) return [];
-        if (auctionBoard) {
-            const [activeCity, activeIntercity] = await Promise.all([
-                this.prisma.order.count({ where: {
-                    driverId: profile.id,
-                    status: { in: ['DRIVER_ASSIGNED', 'DRIVER_EN_ROUTE', 'DRIVER_ARRIVED', 'IN_PROGRESS'] },
-                }}),
-                this.prisma.intercityRequest.count({ where: {
-                    selectedDriverId: driverUserId,
-                    status: { in: ['ACCEPTED', 'DRIVER_ASSIGNED', 'DRIVER_EN_ROUTE', 'DRIVER_ARRIVED', 'IN_PROGRESS'] },
-                }}),
-            ]);
-            if (activeCity || activeIntercity) return [];
-        }
+        if (auctionBoard && await this.prisma.intercityRequest.count({ where: {
+            selectedDriverId: driverUserId,
+            status: { in: ['ACCEPTED', 'DRIVER_ASSIGNED', 'DRIVER_EN_ROUTE', 'DRIVER_ARRIVED', 'IN_PROGRESS'] },
+        }})) return [];
 
         const settings = await this.prisma.appSettings.findMany();
         const searchRadiusKm = parseFloat(settings.find(s => s.key === 'searchRadiusKm')?.value || '5');
-        if (auctionBoard) {
-            const freshnessSec = Number(settings.find(s => s.key === 'minDriverLocationFreshSec')?.value || '60');
-            if (!profile.online.lastLocationAt ||
-                profile.online.lastLocationAt.getTime() < Date.now() - freshnessSec * 1000) return [];
-        }
-
-        const activeOrder = auctionBoard ? null : await this.prisma.order.findFirst({
+        const freshnessSeconds = Number(settings.find(s => s.key === 'minDriverLocationFreshSec')?.value ?? 60);
+        const activeOrder = await this.prisma.order.findFirst({
             where: { driverId: profile.id, status: { in: ['DRIVER_ASSIGNED', 'DRIVER_EN_ROUTE', 'DRIVER_ARRIVED', 'IN_PROGRESS', 'DRIVER_QUEUED'] } },
             orderBy: { createdAt: 'desc' },
         });
-        const freshnessSeconds = Number(settings.find(s => s.key === 'minDriverLocationFreshSec')?.value ?? 60);
         const minLocationTime = new Date(Date.now() - freshnessSeconds * 1000);
+
+        if (auctionBoard && (!profile.online.lastLocationAt || profile.online.lastLocationAt < minLocationTime)) return [];
 
         const offerAcceptSec = await this.getOfferAcceptWindowSec();
         const nowMs = Date.now();
@@ -589,7 +576,11 @@ export class DriverService {
             auctionInvitations: { none: {
                 driverId: profile.id, status: 'PRICE_SENT',
             }},
-            AND: [],
+            ...(activeOrder ? {
+                mode: 'CITY',
+                requestType: 'CITY_AUCTION',
+                auctionInvitations: { some: { driverId: profile.id, status: 'DECLINED' } },
+            } : {}),
         } : {
             status: 'SEARCHING_DRIVER',
             OR: orderModeFilters,
@@ -660,7 +651,7 @@ export class DriverService {
 
         const nearbyOrders = withDistance
             .filter(order => {
-                if (auctionBoard) return order.distanceKm <= DRIVER_ORDER_FEED_RADIUS_KM;
+                if (auctionBoard && !activeOrder) return order.distanceKm <= DRIVER_ORDER_FEED_RADIUS_KM;
                 if (order.mode === 'CITY') {
                     const distance = cityOfferDistanceKm(profile.online!, order, activeOrder, minLocationTime);
                     return distance != null && distance <= CITY_NOTIFICATION_RADIUS_KM;
@@ -1009,14 +1000,21 @@ export class DriverService {
             throw new BadRequestException('Order not available');
         }
 
-        const updatedStats = await this.prisma.$transaction(async (tx) => {
+        const dismissedInvitation = order.mode === 'CITY' && order.requestType === 'CITY_AUCTION' &&
+            order.priceSource === 'DRIVER_OFFER';
+        const updatedStats = (await this.prisma.$transaction(async (tx) => {
             let activityKey = driverOfferActivityKey(order, profile.id);
             await tx.$executeRaw`SELECT pg_advisory_xact_lock(741302091)`;
             if (order.priceSource === 'DRIVER_OFFER') {
                 const invitation = await tx.orderAuctionInvitation.findUnique({where: {orderId_driverId: {orderId, driverId: profile.id}}});
                 if (!invitation || invitation.status !== 'PENDING' || invitation.expiresAt <= new Date()) throw new BadRequestException('Время ответа истекло');
-                const declined = await tx.orderAuctionInvitation.updateMany({where: {id: invitation.id, status: 'PENDING', expiresAt: {gt: new Date()}}, data: {status: 'DECLINED'}});
+                const declined = await tx.orderAuctionInvitation.updateMany({
+                    where: { id: invitation.id, status: 'PENDING', expiresAt: { gt: new Date() },
+                        order: { status: 'SEARCHING_DRIVER', driverId: null } },
+                    data: { status: 'DECLINED' },
+                });
                 if (declined.count !== 1) throw new BadRequestException('Заказ уже недоступен');
+                if (dismissedInvitation) return null;
                 activityKey = `auction-invite:${invitation.id}`;
             } else {
                 const declined = await tx.order.updateMany({
@@ -1029,9 +1027,11 @@ export class DriverService {
             const stats = await applyDriverActivity(tx, profile.id, activityKey, -DRIVER_ACTIVITY_RULES.rejectPenalty);
             if (stats.activityScore <= 0) await tx.driverOnline.updateMany({where:{driverId:profile.id},data:{isOnline:false}});
             return stats;
-        });
-        this.realtimeService.publish({ type: 'driver.activity.updated', entity: 'driver', entityId: profile.id, at: new Date().toISOString(), payload: { activityScore: updatedStats.activityScore } });
-        if (updatedStats.activityScore <= 0) this.realtimeService.publish({type:'driver.online.changed',entity:'driver',entityId:profile.id,at:new Date().toISOString(),payload:{isOnline:false,reason:'ACTIVITY_BLOCKED'}});
+        })) ?? await this.ensureDriverActivityState(profile.id);
+        if (!dismissedInvitation) {
+            this.realtimeService.publish({ type: 'driver.activity.updated', entity: 'driver', entityId: profile.id, at: new Date().toISOString(), payload: { activityScore: updatedStats.activityScore } });
+            if (updatedStats.activityScore <= 0) this.realtimeService.publish({type:'driver.online.changed',entity:'driver',entityId:profile.id,at:new Date().toISOString(),payload:{isOnline:false,reason:'ACTIVITY_BLOCKED'}});
+        }
         await this.recordRideEventSafe({
             orderId: order.id,
             fromStatus: order.status,
@@ -1060,6 +1060,7 @@ export class DriverService {
         return {
             ok: true,
             orderId,
+            dismissedInvitation,
             activityScore: updatedStats.activityScore,
             blockedUntil: updatedStats.activityBlockedUntil,
         };
