@@ -1,0 +1,55 @@
+name: InterCity published panel APK retirement
+on:
+  push:
+    branches: [vps-intercity-space-audit]
+    paths: [.github/workflows/intercity_vps_panel_apk_retirement.yml]
+permissions:
+  contents: read
+concurrency:
+  group: intercity-production-vps
+  cancel-in-progress: false
+jobs:
+  retire-apks:
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 8
+    steps:
+      - name: Delete explicitly approved published admin and technical APKs
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          release=ceb97436cadeacf463d8a99f9fbd6784f5bfe871
+          curl -fsS --max-time 15 'https://intercity.89-207-255-27.sslip.io/version.json' | jq -e --arg release "$release" '.commit == $release'
+          curl -fsS --max-time 15 'https://api.intercity.89-207-255-27.sslip.io/api/geo/cities' > /dev/null
+          key="$(mktemp)"
+          known_hosts="$(mktemp)"
+          trap 'rm -f "$key" "$known_hosts"' EXIT
+          printf '%s\n' "$VPS_KEY" > "$key"
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$known_hosts"
+          ssh -i "$key" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$known_hosts" "$VPS_USER@$VPS_HOST" "bash -s -- '$release'" <<'REMOTE'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          app=/opt/intercity
+          expected="${1:?Missing expected commit}"
+          test "$(cat "$app/current_commit")" = "$expected"
+          release="$(realpath -e "$app/current")"
+          test "$release" = "$app/releases/$expected"
+          count=0
+          for directory in "$release/infra/vps/web/admin/downloads" "$app/shared/panel-links/downloads"; do
+              [[ -e "$directory" ]] || continue
+              [[ -d "$directory" && "$(realpath -e "$directory")" == "$directory" ]]
+              while IFS= read -r -d '' package; do
+                  token="$(basename "$(dirname "$package")")"
+                  [[ "$token" =~ ^[a-f0-9]{48}$ ]] || continue
+                  rm -- "$package"
+                  count=$((count + 1))
+              done < <(find "$directory" -xdev -mindepth 2 -maxdepth 2 -type f \( -name intercity-admin.apk -o -name intercity-technical.apk \) -print0)
+              [[ -z "$(find "$directory" -xdev -mindepth 2 -maxdepth 2 -type f \( -name intercity-admin.apk -o -name intercity-technical.apk \) -print -quit)" ]]
+          done
+          printf 'Published InterCity panel APK copies removed and verified: %s\n' "$count"
+          df -h "$app"
+          REMOTE
