@@ -37,9 +37,14 @@ export function requestedStreet(query: string) {
 
 export function matchesRequestedStreet(
     requested: ReturnType<typeof requestedStreet>,
-    address: { road?: string | null; houseNumber?: string | null },
+    address: { displayName?: string; road?: string | null; houseNumber?: string | null },
 ) {
     if (!requested) return true;
-    if (!address.road || normalizeKzStreet(address.road) !== requested.street) return false;
-    return !requested.house || houseKey(address.houseNumber ?? '') === requested.house;
+    const [displayStreet, displayHouse] = (address.displayName ?? '').split(',').map(part => part.trim());
+    const combined = displayHouse && /^\d+[\p{L}]?(?:[/-]\d+[\p{L}]?)?$/iu.test(displayHouse)
+        ? displayStreet + ' ' + displayHouse : displayStreet;
+    const displayed = address.road && address.houseNumber ? null : requestedStreet(combined);
+    const road = address.road ? normalizeKzStreet(address.road) : displayed?.street;
+    const house = address.houseNumber ? houseKey(address.houseNumber) : displayed?.house;
+    return road === requested.street && (!requested.house || house === requested.house);
 }
