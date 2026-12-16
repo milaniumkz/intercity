@@ -371,8 +371,18 @@ export class GeoService {
             let explicitCity = null;
             if (locality) {
                 await this.activeCitySearchRows().catch(() => []);
-                const cities = this.citySearchSnapshot?.exact.get(this.normalizeCityToken(locality)) ?? [];
-                if (cities.length === 1) explicitCity = cities[0];
+                const named = this.citySearchSnapshot?.exact.get(this.normalizeCityToken(locality)) ?? [];
+                const region = requested?.region;
+                const cities = region
+                    ? named.filter(city => this.normalizeCityToken(city.region ?? '') === this.normalizeCityToken(region))
+                    : named;
+                if (cities.length === 1) {
+                    explicitCity = cities[0];
+                } else if (cities.length > 1 && Number.isFinite(nearLat) && Number.isFinite(nearLng)) {
+                    const near = cities.filter(city =>
+                        this.haversine(nearLat!, nearLng!, city.lat, city.lng) <= this.addressSearchRadiusKm);
+                    if (near.length === 1) explicitCity = near[0];
+                }
             }
             const cityContext = locality ? explicitCity : cityId
                 ? await this.prisma.city.findFirst({
