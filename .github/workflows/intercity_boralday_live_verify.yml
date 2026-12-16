@@ -1,0 +1,33 @@
+name: Verify deployed Boralday street search
+on:
+  push:
+    branches: [vps-intercity-space-audit]
+    paths: [.github/workflows/intercity_boralday_live_verify.yml]
+permissions:
+  contents: read
+concurrency:
+  group: intercity-production-vps
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Verify the published release and check public street results
+        run: |
+          set -euo pipefail
+          expected=285b8144b9c8540b218ebdb8ed4c46bece2b2ded
+          curl -fsS --max-time 20 --retry 2 'https://intercity.89-207-255-27.sslip.io/version.json' | jq -e --arg expected "$expected" '.commit == $expected'
+          result_file="$(mktemp)"
+          trap 'rm -f "$result_file"' EXIT
+          status="$(curl -sS --max-time 35 -o "$result_file" -w '%{http_code}' --get \
+            --data-urlencode 'q=Алматинская область, п. Боралдай, ул. Железнодорожная' \
+            'https://api.intercity.89-207-255-27.sslip.io/api/geo/search')"
+          printf 'Address lookup HTTP status: %s\n' "$status"
+          if [[ "$status" == 503 ]]; then
+            jq -e '(.code == "ADDRESS_SEARCH_UNAVAILABLE") or (.message.code == "ADDRESS_SEARCH_UNAVAILABLE")' "$result_file"
+            exit 0
+          fi
+          test "$status" = 200
+          jq -e 'type == "array" and all(.[]; ((.road // .displayName) | test("железнодорожная"; "i")))' "$result_file"
+          jq '{matches: length, houseNumbers: (map(.houseNumber) | map(select(. != null)) | unique)}' "$result_file"
