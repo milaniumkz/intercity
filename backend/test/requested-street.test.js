@@ -26,17 +26,19 @@ test('search ignores an unrelated result from the index and keeps the explicitly
     const wrongStreet = {displayName:'Западная, 42, Тестовый', road:'Западная', houseNumber:'42', lat:43.33, lng:76.85};
     const wrongCity = {...wrongStreet, displayName:'Учебная, 42, Соседний', road:'Учебная'};
     const exact = {...wrongStreet, displayName:'Учебная, 42, посёлок Тестовый', road:'Учебная'};
-    const geo = new GeoService({city: {findMany:async () => [city]}}, {get: () => undefined}, {
+    const otherCity = {...city, id:'other-fixture', region:'Другая область', lat:45};
+    city.region = 'Тестовая область';
+    const geo = new GeoService({city: {findMany:async () => [otherCity, city]}}, {get: () => undefined}, {
         search: async () => [wrongStreet, wrongCity],
     });
     geo.fetchSearchResults = async (query, _country, context) => {
-        assert.equal(context.name, city.name);
+        assert.equal(context.id, city.id);
         assert.equal(query.includes('Тестовый'), true);
         return [];
     };
     geo.fetchPhotonSearchResults = async () => [wrongStreet, wrongCity, exact];
-    const result = await geo.searchLocations('П. Тестовый, ул. Учебная 42', undefined, undefined, 'another-selected-city');
+    const result = await geo.searchLocations('Тестовая область, П. Тестовый, ул. Учебная 42', undefined, undefined, 'another-selected-city');
     assert.deepEqual(result.map(item => item.displayName), [exact.displayName]);
     geo.fetchPhotonSearchResults = async () => [wrongStreet, wrongCity];
-    assert.deepEqual(await geo.searchLocations('п.Тестовый, ул. Учебная, 42'), []);
+    assert.deepEqual(await geo.searchLocations('Тестовая обл., п.Тестовый, ул. Учебная, 42'), []);
 });
