@@ -18,7 +18,7 @@ import 'dart:convert';
 import 'dart:ui' as ui;
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:intercity_shared/intercity_shared.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
@@ -3078,7 +3078,7 @@ class _OrderScreenState extends State<OrderScreen> {
             FlutterMap(
               options: MapOptions(
                 initialCenter: _mapCenter,
-                initialZoom: 16.5,
+                initialZoom: _addressMapZoom,
                 onTap: (_, point) => setState(() => _mapCenter = point),
               ),
               children: [
@@ -3415,7 +3415,7 @@ class _OrderScreenState extends State<OrderScreen> {
                       _userLocation == null &&
                       _selectedCityPoint == null
                   ? 5
-                  : 16,
+                  : (_isAndroid ? _addressMapZoom : 16),
               onMapReady: () {
                 _cityMapReady = true;
                 // Let TileLayer attach before moving the camera. Moving during
@@ -3517,14 +3517,16 @@ class _OrderScreenState extends State<OrderScreen> {
         _cityMapController.fitCamera(CameraFit.bounds(
             bounds: LatLngBounds.fromPoints([from, to]),
             padding: const EdgeInsets.fromLTRB(42, 56, 42, 60),
-            maxZoom: 16.5));
+            maxZoom: _addressMapZoom));
       } else {
         final point = focus ??
             from ??
             _userLocation ??
             _selectedCityPoint ??
             _confirmedCityPoint;
-        _cityMapController.move(point ?? _mapCenter, point == null ? 5 : zoom);
+        final focusZoom =
+            _isAndroid && zoom > _addressMapZoom ? _addressMapZoom : zoom;
+        _cityMapController.move(point ?? _mapCenter, point == null ? 5 : focusZoom);
       }
     } catch (_) {/* Map can detach while changing modes. */}
   }
@@ -11726,6 +11728,28 @@ class _OrderScreenState extends State<OrderScreen> {
     unawaited(_saveBoardDraft());
   }
 
+  bool get _isAndroid => defaultTargetPlatform == TargetPlatform.android;
+
+  double get _addressMapZoom => _isAndroid ? 15 : 16.5;
+
+  Future<Position> _currentDevicePosition() async {
+    try {
+      return await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+            accuracy: LocationAccuracy.high, timeLimit: Duration(seconds: 12)),
+      ).timeout(const Duration(seconds: 15));
+    } on TimeoutException {
+      if (!_isAndroid) rethrow;
+      return Geolocator.getCurrentPosition(
+        locationSettings: AndroidSettings(
+          accuracy: LocationAccuracy.high,
+          forceLocationManager: true,
+          timeLimit: const Duration(seconds: 10),
+        ),
+      ).timeout(const Duration(seconds: 12));
+    }
+  }
+
   bool get _needsAutomaticCityPickup =>
       _showCityComposer &&
       _fromLocation == null &&
@@ -11776,11 +11800,7 @@ class _OrderScreenState extends State<OrderScreen> {
             permission == LocationPermission.deniedForever) {
           throw StateError('Location permission unavailable');
         }
-        final pos = await Geolocator.getCurrentPosition(
-          locationSettings: const LocationSettings(
-              accuracy: LocationAccuracy.high,
-              timeLimit: Duration(seconds: 12)),
-        ).timeout(const Duration(seconds: 15));
+        final pos = await _currentDevicePosition();
         location = BrowserLocation(
             latitude: pos.latitude,
             longitude: pos.longitude,
@@ -11830,6 +11850,13 @@ class _OrderScreenState extends State<OrderScreen> {
       });
 
       if (!isPrecise) {
+        if (_isAndroid &&
+            _fromLocation == null &&
+            _fromController.text.trim().isEmpty &&
+            isReliableCurrentLocation(location, maxAccuracy: 5000)) {
+          setState(() => _mapCenter = point);
+          _moveMap(point, accuracy > 1000 ? 12 : 14);
+        }
         setState(
           () => _statusText =
               'Местоположение недостаточно точное (${_locationAccuracyText(accuracy)}). Выберите город и уточните точку подачи на карте.',
@@ -11954,7 +11981,7 @@ class _OrderScreenState extends State<OrderScreen> {
                               mapController: pickerMapController,
                               options: MapOptions(
                                 initialCenter: selected,
-                                initialZoom: 16.5,
+                                initialZoom: _addressMapZoom,
                                 onTap: (_, point) {
                                   setDialogState(() => selected = point);
                                 },

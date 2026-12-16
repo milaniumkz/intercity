@@ -473,12 +473,13 @@ export class IntercityService {
       if (requestType === 'INTERCITY') {
         await this.ensureDriverRouteHasSeats(driverId, { ...fresh, date: departureAt ?? fresh.date }, normalizedSeats, tx);
       }
-      const existing = await tx.intercityOffer.findFirst({
+      const previousOffers = await tx.intercityOffer.findMany({
         where: { requestId, driverId, status: { in: ['PENDING', 'INVITED', 'INVITE_DECLINED'] } },
       });
-      if (existing?.status === 'INVITE_DECLINED') throw new BadRequestException('Вы уже отклонили это приглашение');
+      const existing = previousOffers.find(offer => offer.status !== 'INVITE_DECLINED');
+      const wasInvited = existing?.isDirect || previousOffers.some(offer => offer.status === 'INVITE_DECLINED');
       if (fresh.noBargain && price !== fresh.price) throw new BadRequestException('Без торга: укажите цену пассажира');
-      if (!existing?.isDirect) {
+      if (!wasInvited) {
         const window = await ensureRouteTopWindow(tx, fresh);
         if (!canSeePriorityRequest(window, profile.id)) throw new BadRequestException('Заказ сначала предложен водителю в топе. Повторите после окончания первого доступа');
       }

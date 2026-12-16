@@ -723,7 +723,7 @@ export class DriverService {
         if (!filters.length) return [];
         const requests = await this.prisma.intercityRequest.findMany({
             where: { status: 'OPEN', OR: filters },
-            include: { offers: { where: { driverId: driverUserId, OR: [{status:'INVITED'}, {status:'PENDING',isDirect:true}, {status:'PENDING',updatedAt:{gt:new Date(Date.now()-30000)}}] },
+            include: { offers: { where: { driverId: driverUserId, OR: [{status:{in:['INVITED','INVITE_DECLINED']}}, {status:'PENDING',isDirect:true}, {status:'PENDING',updatedAt:{gt:new Date(Date.now()-30000)}}] },
                 select: { id: true, price: true, seats: true, status: true } } },
             orderBy: [{ date: 'asc' }, { createdAt: 'desc' }],
         });
@@ -738,8 +738,9 @@ export class DriverService {
                 route.seatsAvailable >= request.seats && routeMatchesRequestSchedule(route, request) &&
                 intercityRouteEndpointsMatch(route, request))) continue;
             const invited = offers.some(offer => offer.status === 'INVITED');
-            const window = invited ? null : await this.prisma.$transaction(tx => ensureRouteTopWindow(tx, request));
-            if (invited || canSeePriorityRequest(window, profile.id)) {
+            const wasInvited = invited || offers.some(offer => offer.status === 'INVITE_DECLINED');
+            const window = wasInvited ? null : await this.prisma.$transaction(tx => ensureRouteTopWindow(tx, request));
+            if (wasInvited || canSeePriorityRequest(window, profile.id)) {
                 visible.push({...request, ...(request.requestType === 'INTERCITY' ? { comment: null, recipientContact: null } : {}), ...(distanceKm == null ? {} : {distanceKm}), invited, myOffer:offers.find(offer => offer.status === 'PENDING') ?? null,
                     priorityAccessUntil:window?.activeDriverIds?.includes(profile.id) && window.expiresAt>new Date()?window.expiresAt:null});
             }
