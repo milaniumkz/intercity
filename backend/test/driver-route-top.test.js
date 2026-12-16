@@ -44,6 +44,16 @@ test('paid route priority charges once, expires after 12 hours and broadcasts to
   assert.equal((await service.getMatchingIntercityRequests(users[4].id)).some(r=>r.id===ids[0]),false);
   const intercity=new IntercityService(p,geo);
   await assert.rejects(intercity.createOffer(users[4].id,ids[0],{price:7100,seats:2}),/сначала предложен/);
+  await intercity.inviteDriver('top-test',ids[2],users[4].id);
+  await intercity.declineInvitation(users[4].id,ids[2]);
+  const declined = (await service.getMatchingIntercityRequests(users[4].id)).find(row=>row.id===ids[2]);
+  assert.equal(declined?.invited,false);
+  assert.equal(declined.myOffer,null);
+  await intercity.inviteDriver('top-test',ids[2],users[4].id);
+  assert.equal(await p.intercityOffer.count({where:{requestId:ids[2],status:'INVITED'}}),0);
+  const afterDecline=await intercity.createOffer(users[4].id,ids[2],{price:7100,seats:2});
+  assert.equal(afterDecline.isDirect,false);
+  await intercity.rejectOffer('top-test',afterDecline.id);
   await intercity.createOffer(users[0].id,ids[0],{price:7100,seats:2});
   // A counteroffer waits for the passenger and does not remove the top phase.
   assert.equal((await service.getMatchingIntercityRequests(users[4].id)).some(r=>r.id===ids[0]),false);
