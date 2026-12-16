@@ -1,0 +1,36 @@
+name: InterCity remaining native artifact inventory
+on:
+  push:
+    branches: [vps-intercity-space-audit]
+    paths: [.github/workflows/intercity_vps_remaining_native.yml]
+permissions:
+  contents: read
+concurrency:
+  group: intercity-production-vps
+  cancel-in-progress: false
+jobs:
+  inventory:
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 8
+    steps:
+      - name: Identify remaining native build files without exposing download tokens
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          release=ceb97436cadeacf463d8a99f9fbd6784f5bfe871
+          curl -fsS --max-time 15 'https://intercity.89-207-255-27.sslip.io/version.json' | jq -e --arg release "$release" '.commit == $release'
+          curl -fsS --max-time 15 'https://api.intercity.89-207-255-27.sslip.io/api/geo/cities' > /dev/null
+          key="$(mktemp)"
+          known_hosts="$(mktemp)"
+          trap 'rm -f "$key" "$known_hosts"' EXIT
+          printf '%s\n' "$VPS_KEY" > "$key"
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$known_hosts"
+          ssh -i "$key" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$known_hosts" "$VPS_USER@$VPS_HOST" "bash -s -- '$release'" <<'REMOTE'
+          set -euo pipefail
+          find /opt/intercity /tmp -xdev \( -type f \( -iname '*.apk' -o -iname '*.aab' -o -iname '*.ipa' \) -o -type d -iname '*.xcarchive' \) -printf '%s %p\n' | sed -E 's|/[a-f0-9]{48}/|/[download-token]/|g'
+          REMOTE
