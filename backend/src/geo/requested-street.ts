@@ -32,7 +32,9 @@ export function requestedStreet(query: string) {
     const locality = localityParts.find(part => localityMarker.test(part))?.replace(localityMarker, '').trim()
         ?? (localityParts.length === 1 && !/(?:область|район|край|россия|казахстан)/iu.test(localityParts[0])
             ? localityParts[0] : undefined);
-    return { street, house: houseKey(suffix?.[1] ?? ''), locality };
+    const region = localityParts.find(part => /(?:\s|^)(?:область|обл\.?|край)$/iu.test(part))
+        ?.replace(/обл\.?$/iu, 'область');
+    return { street, house: houseKey(suffix?.[1] ?? ''), locality, region };
 }
 
 export function matchesRequestedStreet(
