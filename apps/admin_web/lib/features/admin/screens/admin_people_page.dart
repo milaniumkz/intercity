@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../../core/api/admin_api_client.dart';
 import 'admin_dashboard_page.dart';
+import 'driver_review_tools.dart';
 
 const recordStatuses = {
   'PENDING': 'На проверке',
@@ -117,9 +118,31 @@ Future<String?> recordReason(BuildContext context, String title) async {
                   ])));
 }
 
+Future<void> _openDriverChat(BuildContext context, String driverId) async {
+  try {
+    final result = await AdminApiClient.instance
+        .get('/admin/drivers/$driverId/whatsapp-dialog');
+    if (!context.mounted) return;
+    final data = result.data as Map;
+    await Navigator.pushNamed(context, '/whatsapp-dialogs', arguments: data);
+  } catch (error) {
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(recordError(error))));
+  }
+}
+
+String _driverRejectionResult(dynamic data) {
+  return data is Map && data['pushAccepted'] == true
+      ? 'Анкета возвращена. Пуш принят сервисом уведомлений.'
+      : 'Анкета возвращена. Отправку пуша подтвердить не удалось.';
+}
+
 class AdminPeoplePage extends StatefulWidget {
-  const AdminPeoplePage({super.key, this.drivers = false});
+  const AdminPeoplePage(
+      {super.key, this.drivers = false, this.reviewOnly = false});
   final bool drivers;
+  final bool reviewOnly;
   @override
   State<AdminPeoplePage> createState() => _AdminPeoplePageState();
 }
@@ -141,7 +164,8 @@ class _AdminPeoplePageState extends State<AdminPeoplePage> {
         ...((ModalRoute.of(context)?.settings.arguments as Map?)
                 ?.cast<String, dynamic>() ??
             {}),
-        if (widget.drivers) 'kind': 'driver'
+        if (widget.drivers) 'kind': 'driver',
+        if (widget.reviewOnly) 'driverStatus': 'PENDING',
       };
       _search.text = '${_filter.remove('search') ?? ''}';
       _load();
@@ -153,6 +177,37 @@ class _AdminPeoplePageState extends State<AdminPeoplePage> {
     _search.dispose();
     _debounce?.cancel();
     super.dispose();
+  }
+
+  bool _manageDrivers = false;
+  bool _contactDrivers = false;
+  bool _reviewBusy = false;
+
+  Future<void> _reviewDriver(String driverId, {required bool reject}) async {
+    if (_reviewBusy) return;
+    setState(() => _reviewBusy = true);
+    try {
+      final data =
+          reject ? await driverRejectionDialog(context) : <String, dynamic>{};
+      if (data == null || !mounted) return;
+      final result = await AdminApiClient.instance.post(
+        '/admin/drivers/$driverId/${reject ? 'reject' : 'approve'}',
+        data: data,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(
+            reject ? _driverRejectionResult(result.data) : 'Водитель одобрен'),
+      ));
+      await _load();
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(recordError(error))));
+      }
+    } finally {
+      if (mounted) setState(() => _reviewBusy = false);
+    }
   }
 
   Future<void> _load() async {
@@ -171,6 +226,8 @@ class _AdminPeoplePageState extends State<AdminPeoplePage> {
       if (mounted && request == _request) {
         setState(() {
           _items = r.data['items'] as List;
+          _manageDrivers = r.data['permissions']?['manageDrivers'] == true;
+          _contactDrivers = r.data['permissions']?['contactDrivers'] == true;
           _total = (r.data['total'] as num).toInt();
         });
       }
@@ -197,10 +254,16 @@ class _AdminPeoplePageState extends State<AdminPeoplePage> {
 
   @override
   Widget build(BuildContext context) => AdminShell(
-      title: widget.drivers ? 'Водители' : 'Пользователи',
-      subtitle: widget.drivers
-          ? 'Все водители: одобренные, на проверке и отклонённые. Поиск по имени, телефону или автомобилю.'
-          : 'Найдите человека по имени или телефону и откройте его карточку.',
+      title: widget.reviewOnly
+          ? 'Водители на проверке'
+          : widget.drivers
+              ? 'Водители'
+              : 'Пользователи',
+      subtitle: widget.reviewOnly
+          ? 'Откройте документы и примите решение по анкете.'
+          : widget.drivers
+              ? 'Все водители: одобренные, на проверке и отклонённые. Поиск по имени, телефону или автомобилю.'
+              : 'Найдите человека по имени или телефону и откройте его карточку.',
       child: ListView(children: [
         recordSection(context, 'Поиск и фильтры', [
           TextField(
@@ -242,7 +305,7 @@ class _AdminPeoplePageState extends State<AdminPeoplePage> {
                     DropdownMenuItem(value: 'driver', child: Text('Водители'))
                   ],
                   onChanged: (v) => _change('kind', v)),
-            if (widget.drivers)
+            if (widget.drivers && !widget.reviewOnly)
               DropdownButton<String>(
                   value: _filter['driverStatus'] ?? '',
                   items: [
@@ -292,21 +355,65 @@ class _AdminPeoplePageState extends State<AdminPeoplePage> {
               final name = '${u['name'] ?? 'Без имени'}';
               return Card(
                   color: Theme.of(context).colorScheme.surfaceContainerLow,
-                  child: ListTile(
-                      contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 16, vertical: 12),
-                      leading: CircleAvatar(
-                          child: Icon(d == null
-                              ? Icons.person_outline
-                              : Icons.directions_car)),
-                      title: Text(name,
-                          style: const TextStyle(fontWeight: FontWeight.w600)),
-                      subtitle: Text(
-                          '${u['phone']} • ${u['city']?['name'] ?? 'Город не указан'}\n${d == null ? recordRole(u) : 'Водитель • ${recordStatuses[d['status']] ?? d['status']}'}${d == null ? '' : ' • ${d['carModel'] ?? 'Автомобиль не указан'} ${d['carNumber'] ?? ''}'}${u['blockedAt'] != null ? ' • Заблокирован' : ''}'),
-                      isThreeLine: true,
-                      trailing: const Icon(Icons.chevron_right),
-                      onTap: () =>
-                          Navigator.pushNamed(context, '/person/${u['id']}')));
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        ListTile(
+                          contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 16, vertical: 12),
+                          leading: CircleAvatar(
+                              child: Icon(d == null
+                                  ? Icons.person_outline
+                                  : Icons.directions_car)),
+                          title: Text(name,
+                              style:
+                                  const TextStyle(fontWeight: FontWeight.w600)),
+                          subtitle: Text(
+                              '${u['phone']} • ${u['city']?['name'] ?? 'Город не указан'}\n${d == null ? recordRole(u) : 'Водитель • ${recordStatuses[d['status']] ?? d['status']}'}${d == null ? '' : ' • ${d['carModel'] ?? 'Автомобиль не указан'} ${d['carNumber'] ?? ''}'}${u['blockedAt'] != null ? ' • Заблокирован' : ''}'),
+                          isThreeLine: true,
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () async {
+                            await Navigator.pushNamed(
+                                context, '/person/${u['id']}');
+                            if (mounted && widget.reviewOnly) await _load();
+                          },
+                        ),
+                        if (widget.reviewOnly && d != null)
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                            child: Wrap(
+                              spacing: 8,
+                              runSpacing: 6,
+                              children: [
+                                OutlinedButton.icon(
+                                    onPressed: () => openDriverDocuments(
+                                        context, '${u['id']}'),
+                                    icon: const Icon(Icons.folder_open),
+                                    label: const Text('Документы')),
+                                if (_contactDrivers)
+                                  OutlinedButton.icon(
+                                      onPressed: () => _openDriverChat(
+                                          context, '${d['id']}'),
+                                      icon: const Icon(Icons.chat_outlined),
+                                      label: const Text('WhatsApp')),
+                                if (_manageDrivers) ...[
+                                  FilledButton(
+                                      onPressed: _reviewBusy
+                                          ? null
+                                          : () => _reviewDriver('${d['id']}',
+                                              reject: false),
+                                      child: const Text('Одобрить')),
+                                  OutlinedButton(
+                                      onPressed: _reviewBusy
+                                          ? null
+                                          : () => _reviewDriver('${d['id']}',
+                                              reject: true),
+                                      child: const Text('Отклонить')),
+                                ],
+                              ],
+                            ),
+                          ),
+                      ]));
             }),
           const SizedBox(height: 12),
           Wrap(
@@ -612,71 +719,7 @@ class _AdminPersonPageState extends State<AdminPersonPage> {
     }
   }
 
-  Future<void> _documents() async {
-    setState(() => _busy = true);
-    try {
-      final r = await AdminApiClient.instance
-          .get('/admin/people/${widget.userId}/documents');
-      final docs = r.data as Map? ?? {};
-      final images = <String, dynamic>{};
-      for (final entry in {
-        'selfieUrl': 'Фото водителя',
-        'passportUrl': 'Удостоверение личности',
-        'driverLicenseUrl': 'Водительское удостоверение',
-        'techPassportFrontUrl': 'Техпаспорт — лицевая сторона',
-        'techPassportBackUrl': 'Техпаспорт — оборотная сторона'
-      }.entries) {
-        final path = docs[entry.key]?.toString();
-        if (path != null && path.startsWith('/api/driver/docs/files/')) {
-          try {
-            images[entry.value] = await AdminApiClient.instance
-                .readPrivateBytes(path.substring(4));
-          } catch (_) {
-            images[entry.value] = null;
-          }
-        }
-      }
-      if (!mounted) return;
-      await showDialog<void>(
-          context: context,
-          builder: (dialog) => AlertDialog(
-                  title: const Text('Документы водителя'),
-                  content: SizedBox(
-                      width: 700,
-                      child: SingleChildScrollView(
-                          child: Column(children: [
-                        if (images.isEmpty)
-                          const Text(
-                              'Загруженных документов для просмотра пока нет.'),
-                        for (final entry in images.entries)
-                          Column(children: [
-                            Text(entry.key),
-                            const SizedBox(height: 8),
-                            if (entry.value != null)
-                              Image.memory(entry.value,
-                                  height: 280,
-                                  fit: BoxFit.contain,
-                                  errorBuilder: (_, __, ___) =>
-                                      const Text('Предпросмотр недоступен'))
-                            else
-                              const Text('Документ недоступен или отклонён'),
-                            const SizedBox(height: 20)
-                          ])
-                      ]))),
-                  actions: [
-                    TextButton(
-                        onPressed: () => Navigator.pop(dialog),
-                        child: const Text('Закрыть'))
-                  ]));
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(recordError(e))));
-      }
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
+  Future<void> _documents() => openDriverDocuments(context, widget.userId);
 
   Future<void> _changeDriverStatus(Map driver) async {
     final current =
@@ -701,6 +744,12 @@ class _AdminPersonPageState extends State<AdminPersonPage> {
     );
     if (status == null || !mounted) return;
     final (label, action) = actions[status]!;
+    if (status == 'REJECTED') {
+      final decision = await driverRejectionDialog(context);
+      if (!mounted || decision == null) return;
+      await _action('/admin/drivers/${driver['id']}/$action', decision);
+      return;
+    }
     final reason = await recordReason(context, '$label?');
     if (reason == null || !mounted) return;
     await _action('/admin/drivers/${driver['id']}/$action', {'reason': reason});
@@ -865,7 +914,13 @@ class _AdminPersonPageState extends State<AdminPersonPage> {
                   OutlinedButton.icon(
                       onPressed: _busy ? null : _documents,
                       icon: const Icon(Icons.folder_open),
-                      label: const Text('Документы водителя'))
+                      label: const Text('Документы водителя')),
+                  if (_data?['permissions']?['contactDrivers'] == true)
+                    OutlinedButton.icon(
+                      onPressed: () => _openDriverChat(context, '${d['id']}'),
+                      icon: const Icon(Icons.chat_outlined),
+                      label: const Text('Открыть WhatsApp'),
+                    ),
                 ]),
                 const SizedBox(height: 12),
                 Wrap(spacing: 8, runSpacing: 8, children: [

@@ -1,3 +1,4 @@
+import { driverReviewDocuments } from '../common/driver-review-documents';
 import { APP_UI_KEY, requireAppBookingEnabled } from '../common/app-ui-settings';
 import { intercityRouteCityFilters, intercityRouteCityKey, intercityRouteEndpointFilters, intercityRouteEndpointsMatch } from '../common/intercity-route-city';
 import { debitOrderCommission } from '../common/order-commission';
@@ -77,7 +78,8 @@ export class DriverService {
                     data: {
                         carModel: dto.carModel,
                         carNumber: dto.carNumber,
-                        ...(preserveApproval ? {} : { status: 'PENDING', rejectionReason: null, manuallyApprovedAt: null }),
+                        ...(preserveApproval || existingProfile.status === 'REJECTED'
+                            ? {} : { status: 'PENDING', rejectionReason: null, manuallyApprovedAt: null }),
                         ...(carChanged ? { vehicleClass: null } : {}),
                         ...this.driverAcceptModesData(dto),
                     },
@@ -1122,11 +1124,15 @@ export class DriverService {
             await tx.$executeRaw`SELECT id FROM "User" WHERE id=${driverUserId} FOR UPDATE`;
             if (!await tx.user.findUnique({where:{id:driverUserId}})) throw new NotFoundException('Аккаунт удалён');
             const current = await tx.driverProfile.findUniqueOrThrow({ where: { id: profile.id } });
+            if (current.status === 'REJECTED' &&
+                (profile.status !== 'REJECTED' || profile.rejectionReason !== current.rejectionReason)) {
+                throw new BadRequestException('Администратор вернул анкету на исправление. Загрузите документ повторно.');
+            }
             await tx.driverProfile.update({
                 where: { id: profile.id },
                 data: {
                     [updateField]: url,
-                    ...(current.status === 'ACTIVE' && current.manuallyApprovedAt
+                    ...(current.status === 'REJECTED' || (current.status === 'ACTIVE' && current.manuallyApprovedAt)
                         ? {} : { status: 'PENDING', rejectionReason: null, manuallyApprovedAt: null }),
                 },
             });
@@ -1170,6 +1176,14 @@ export class DriverService {
         const updated = await this.prisma.$transaction(async tx => {
             await tx.$executeRaw`SELECT id FROM "User" WHERE id=${driverUserId} FOR UPDATE`;
             const current = await tx.driverProfile.findUniqueOrThrow({ where: { userId: driverUserId } });
+            if (current.status === 'REJECTED') {
+                if (Object.values(driverReviewDocuments).some(field => !current[field])) {
+                    throw new BadRequestException('Загрузите все документы, отмеченные для повторной проверки');
+                }
+                if (Object.values(driverReviewDocuments).some(field => dto[field] && dto[field] !== current[field])) {
+                    throw new BadRequestException('Для повторной проверки загрузите документы заново');
+                }
+            }
             return tx.driverProfile.update({
                 where: { userId: driverUserId },
                 data: {

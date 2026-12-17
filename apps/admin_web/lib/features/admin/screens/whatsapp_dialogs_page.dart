@@ -5,7 +5,9 @@ import '../../../core/api/admin_api_client.dart';
 import 'admin_dashboard_page.dart';
 
 class WhatsappDialogsPage extends StatefulWidget {
-  const WhatsappDialogsPage({super.key});
+  const WhatsappDialogsPage({super.key, this.initialChat, this.initialName});
+  final String? initialChat;
+  final String? initialName;
   @override
   State<WhatsappDialogsPage> createState() => _DialogsState();
 }
@@ -31,6 +33,8 @@ class _DialogsState extends State<WhatsappDialogsPage> {
   @override
   void initState() {
     super.initState();
+    chat = widget.initialChat;
+    title = widget.initialName ?? title;
     refresh();
     timer = Timer.periodic(const Duration(seconds: 8), (_) {
       if (!refreshing) refresh();
