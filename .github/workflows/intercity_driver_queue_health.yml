@@ -1,0 +1,46 @@
+name: Check InterCity driver queue
+on:
+  push:
+    branches: [vps-intercity-space-audit]
+    paths: [.github/workflows/intercity_driver_queue_health.yml]
+permissions:
+  contents: read
+jobs:
+  driver-queue:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    environment: production
+    steps:
+      - name: Verify read-only queue queries on VPS
+        env:
+          VPS_SSH_PRIVATE_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+          eval "$(ssh-agent -s)"
+          ssh-add - <<< "$VPS_SSH_PRIVATE_KEY"
+          ssh -o StrictHostKeyChecking=yes "$VPS_USER@$VPS_HOST" bash -s <<'REMOTE'
+          docker exec -i intercity-backend node <<'JS'
+          const {PrismaClient} = require('@prisma/client');
+          const {listCustomers} = require('./dist/src/admin/customer-records');
+          const db = new PrismaClient({log:[]});
+          (async () => {
+            for (const [label, filters] of [
+              ['pending',{driverStatus:'PENDING'}],
+              ['approved',{approved:'true'}],
+              ['rejected',{driverStatus:'REJECTED'}],
+            ]) {
+              const {total} = await listCustomers(db,{kind:'driver',take:1,...filters});
+              console.log('DRIVER_QUEUE',label,total);
+            }
+          })().catch(error => {
+            console.error('DRIVER_QUEUE_ERROR',/^P[0-9]{4}$/.test(error?.code) ? error.code : 'unknown');
+            process.exitCode = 1;
+          }).finally(() => db.$disconnect());
+          JS
+          REMOTE
