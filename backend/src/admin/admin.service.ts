@@ -1,3 +1,4 @@
+import { driverReviewDocuments } from '../common/driver-review-documents';
 import { APP_UI_KEY, parseAppUiSettings } from '../common/app-ui-settings';
 import { DRIVER_ACTIVITY_ENABLED_KEY } from '../common/driver-performance';
 import { isPassengerMinPriceKzt, PASSENGER_MIN_PRICE_KZT_KEY } from '../common/passenger-min-price';
@@ -155,31 +156,54 @@ export class AdminService {
         return { success: true, status: 'ACTIVE' };
     }
 
-    async rejectDriver(driverId: string, reason?: string) {
-        return this.setDriverReviewStatus(driverId, 'REJECTED', reason);
+    async rejectDriver(driverId: string, reason?: string, documentTypes?: unknown) {
+        const text = typeof reason === 'string' ? reason.trim() : '';
+        if (text.length < 5 || text.length > 500) {
+            throw new BadRequestException('Укажите причину отказа от 5 до 500 символов');
+        }
+        const types = documentTypes ?? Object.keys(driverReviewDocuments);
+        if (!Array.isArray(types) || types.length === 0 || types.some(type =>
+            typeof type !== 'string' || !Object.prototype.hasOwnProperty.call(driverReviewDocuments, type))) {
+            throw new BadRequestException('Выберите документы для повторной загрузки');
+        }
+        const documents = Object.fromEntries(types.map(type => [driverReviewDocuments[type], null]));
+        const { driver, changed } = await this.setDriverReviewStatus(driverId, 'REJECTED', text, documents);
+        const pushAccepted = changed && !!await this.push?.sendToUser(driver.userId, {
+            title: 'Анкета водителя отклонена',
+            body: text,
+            data: { type: 'driver_review', status: 'REJECTED', reason: text, route: '/driver/verification/docs' },
+        }).catch(() => false);
+        return { ...driver, pushAccepted };
     }
 
     async returnDriverToReview(driverId: string) {
-        return this.setDriverReviewStatus(driverId, 'PENDING');
+        return (await this.setDriverReviewStatus(driverId, 'PENDING')).driver;
     }
 
-    private async setDriverReviewStatus(driverId: string, status: 'PENDING' | 'REJECTED', reason?: string) {
+    private async setDriverReviewStatus(driverId: string, status: 'PENDING' | 'REJECTED',
+        reason?: string, documents: Partial<Record<string, null>> = {}) {
         const profile = await this.prisma.driverProfile.findUnique({
             where: { id: driverId },
             select: { userId: true },
         });
-        if (!profile) throw new NotFoundException('Driver not found');
+        if (!profile) throw new NotFoundException('Водитель не найден');
 
         return this.prisma.$transaction(async tx => {
             await tx.$executeRaw`SELECT id FROM "User" WHERE id=${profile.userId} FOR UPDATE`;
+            const current = await tx.driverProfile.findUniqueOrThrow({ where: { id: driverId } });
+            if (status === 'REJECTED' && current.status === 'REJECTED' &&
+                current.rejectionReason === reason && Object.keys(documents).every(field => !current[field])) {
+                return { driver: current, changed: false };
+            }
             await tx.driverOnline.updateMany({
                 where: { driverId, isOnline: true },
                 data: { isOnline: false },
             });
-            return tx.driverProfile.update({
+            const driver = await tx.driverProfile.update({
                 where: { id: driverId },
-                data: { status, rejectionReason: reason || null, manuallyApprovedAt: null },
+                data: { ...documents, status, rejectionReason: reason || null, manuallyApprovedAt: null },
             });
+            return { driver, changed: true };
         });
     }
 

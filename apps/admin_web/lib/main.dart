@@ -147,9 +147,17 @@ class _IntercityAdminAppState extends State<IntercityAdminApp> {
             : const AdminPeoplePage(),
         '/trip-register': (context) => const AdminTripRegisterPage(),
         '/drivers': (context) => const AdminPeoplePage(drivers: true),
+        '/drivers/review': (context) =>
+            const AdminPeoplePage(drivers: true, reviewOnly: true),
         '/cities': (context) => const AdminCitiesPage(),
         '/tariffs': (context) => const AdminTariffsPage(),
-        '/whatsapp-dialogs': (context) => const WhatsappDialogsPage(),
+        '/whatsapp-dialogs': (context) {
+          final args = ModalRoute.of(context)?.settings.arguments;
+          return WhatsappDialogsPage(
+            initialChat: args is Map ? args['chat'] as String? : null,
+            initialName: args is Map ? args['name'] as String? : null,
+          );
+        },
         '/whatsapp': (context) => const WhatsappPage(),
         '/settings': (context) => const AdminSettingsPage(),
         '/topups': (context) => const AdminTopupsPage(),

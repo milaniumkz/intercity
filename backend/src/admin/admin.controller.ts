@@ -259,6 +259,36 @@ export class AdminController {
         return reason;
     }
 
+    @Get('drivers/:id/whatsapp-dialog')
+    @Header('Cache-Control', 'no-store')
+    async driverWhatsappDialog(@Request() req, @Param('id') id: string) {
+        await this.ensurePermission(req, 'drivers.view');
+        await this.ensurePermission(req, 'settings.manage');
+        const driver = await this.db.driverProfile.findUnique({
+            where: { id }, select: { user: { select: { name: true, phone: true } } },
+        });
+        const digits = driver?.user.phone?.replace(/\D/g, '');
+        if (!digits || !/^\d{7,15}$/.test(digits)) {
+            throw new BadRequestException('У водителя нет номера для WhatsApp');
+        }
+        if (await channelState() !== 'WORKING') {
+            throw new ConflictException('WhatsApp не подключён. Проверьте канал WhatsApp в админке.');
+        }
+        const recipient = await channelRequest('/api/contacts/check-exists?session=default&phone=' + digits);
+        if (recipient?.numberExists !== true || typeof recipient.chatId !== 'string' ||
+            !/^\d{5,20}@(c\.us|lid|s\.whatsapp\.net)$/.test(recipient.chatId)) {
+            throw new BadRequestException('WhatsApp не подтвердил номер водителя');
+        }
+        let chat = recipient.chatId;
+        if (!chat.endsWith('@lid')) {
+            const phone = chat.split('@')[0];
+            const mapping = await channelRequest('/api/default/lids/pn/' + phone, undefined, 4000).catch(() => null);
+            chat = typeof mapping?.lid === 'string' && /^\d{5,20}@lid$/.test(mapping.lid)
+                ? mapping.lid : phone + '@c.us';
+        }
+        return { chat, name: driver.user.name };
+    }
+
     @Get('drivers/pending')
     @ApiOperation({ summary: 'Get pending drivers' })
     async getPendingDrivers(@Request() req) {
@@ -284,7 +314,7 @@ export class AdminController {
 
     @Post('drivers/:id/reject')
     @ApiOperation({ summary: 'Reject driver' })
-    async rejectDriver(@Request() req, @Param('id') id: string, @Body() body?: { reason?: string }) {
+    async rejectDriver(@Request() req, @Param('id') id: string, @Body() body?: { reason?: string; documentTypes?: string[] }) {
         await this.ensurePermission(req, 'drivers.manage');
         const reason = this.requiredReason(body?.reason);
         return this.runTracked(
@@ -292,7 +322,7 @@ export class AdminController {
             'driver.reject',
             `DriverProfile:${id}`,
             { reason },
-            () => this.adminService.rejectDriver(id, reason),
+            () => this.adminService.rejectDriver(id, reason, body?.documentTypes),
         );
     }
 

@@ -10,6 +10,7 @@ String? adminPanelDestination(String path) {
   const sections = {
     '/attention',
     '/drivers',
+    '/drivers/review',
     '/finance-audit',
     '/identity-reviews',
     '/kaspi-payouts',

@@ -24,16 +24,25 @@ export class AdminPeopleController {
   return this.attention.nativeSubscription('ADMIN', req.user.sub, body);
  }
  @Get('people-cities') async cities(@Request()req,@Query('search')search:string){await this.permit(req,'users.manage');return this.db.city.findMany({where:{isActive:true,name:{contains:String(search||'').slice(0,100),mode:'insensitive'}},take:30,select:{id:true,name:true,countryCode:true,region:true},orderBy:{name:'asc'}});}
- @Get('people') @Header('Cache-Control','no-store') async people(@Request()req,@Query()q:any){await this.permit(req,q.kind==='driver'?'drivers.view':'users.view');return listCustomers(this.db,q);}
+ @Get('people') @Header('Cache-Control','no-store') async people(@Request()req,@Query()q:any){const drivers = q.kind === 'driver';
+  await this.permit(req,drivers?'drivers.view':'users.view');
+  const result = await listCustomers(this.db,q);
+  if (!drivers) return result;
+  const [manageDrivers, contactDrivers] = await Promise.all([
+   this.admin.adminHasPermission(req.user.sub, 'drivers.manage'),
+   this.admin.adminHasPermission(req.user.sub, 'settings.manage'),
+  ]);
+  return { ...result, permissions: { manageDrivers, contactDrivers } };}
  @Get('people/:id') @Header('Cache-Control','no-store')
  async person(@Request() req, @Param('id') id: string) {
   await this.permit(req, 'users.view');
-  const [finance, manageDrivers] = await Promise.all([
+  const [finance, manageDrivers, contactDrivers] = await Promise.all([
    this.admin.adminHasPermission(req.user.sub, 'finance.view'),
    this.admin.adminHasPermission(req.user.sub, 'drivers.manage'),
+   this.admin.adminHasPermission(req.user.sub, 'settings.manage'),
   ]);
   const overview = await customerOverview(this.db, id, finance);
-  return { ...overview, permissions: { ...overview.permissions, manageDrivers } };
+  return { ...overview, permissions: { ...overview.permissions, manageDrivers, contactDrivers } };
  }
  @Get('people/:id/referrals') async referrals(@Request()req,@Param('id')id:string,@Query()q:any){await this.permit(req,'users.view');const u=await this.db.user.findUnique({where:{id},select:{refCode:true}});if(!u)throw new NotFoundException('Пользователь не найден');return listCustomers(this.db,{...q,invitedBy:u.refCode});}
  @Get('people/:id/trips') @Header('Cache-Control','no-store') async trips(@Request()req,@Param('id')id:string,@Query()q:any){await this.permit(req,'users.view');await this.permit(req,'orders.view');return customerTrips(this.db,{...q,userId:id});}

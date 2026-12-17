@@ -2415,6 +2415,7 @@ class AdminShell extends StatelessWidget {
 
   static const _items = [
     ('/dashboard', 'Панель', Icons.grid_view_rounded),
+    ('/drivers/review', 'Водители на проверке', Icons.fact_check_outlined),
     ('/users', 'Пользователи', Icons.people_alt_outlined),
     ('/drivers', 'Водители', Icons.verified_user_outlined),
     ('/trip-register', 'Заказы и поездки', Icons.route_outlined),
@@ -2469,6 +2470,13 @@ class AdminShell extends StatelessWidget {
           appBar: AppBar(
             title: Text(title),
             actions: [
+              IconButton(
+                tooltip: 'Водители на проверке',
+                onPressed: route == '/drivers/review'
+                    ? null
+                    : () => Navigator.pushNamed(context, '/drivers/review'),
+                icon: const Icon(Icons.fact_check_outlined),
+              ),
               const AdminAttentionBell(),
               const AdminRatingReviewBell(),
               const AdminTripReviewBell(),

@@ -1,6 +1,8 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),{randomUUID}=require('crypto'),{PrismaClient}=require('@prisma/client');
 const {financeDashboard,financeEntries,transactionCategory}=require('../dist/src/admin/finance-dashboard');
 const {AttentionService}=require('../dist/src/attention/attention.service');
+const {AdminService}=require('../dist/src/admin/admin.service');
+const {DriverService}=require('../dist/src/driver/driver.service');
 const {issueExplanation}=require('../dist/src/technical/issue-explanation');
 test('Russian issue explanation separates observed failure from unconfirmed cause',()=>{
  const d=issueExplanation({count:1},[{id:'e',stage:'FINISH',action:'POST /api/wallet/topup',status:500,message:'ECONNREFUSED 127.0.0.1'}]);assert.match(d.whatHappened,/соединиться/);assert.match(d.confirmedCause,/не подтверждена/);assert.equal(d.action,'Пополнение кошелька');assert(!JSON.stringify(d).includes('127.0.0.1'));
@@ -29,6 +31,40 @@ test('financial dashboard and attention queues use actual isolated PostgreSQL',{
   await service.scan();
   assert((await tx.adminAttention.findUnique({where:{eventKey:'topup:'+topup.id}})).resolvedAt);
  });
+ await t.test('rejection keeps valid documents and resubmission generates a new alert',async()=>{
+  const sent=[];
+  const admin=new AdminService(db,{}, {}, {
+   sendToUser:async (userId,push)=>{sent.push({userId,push});return true;},
+  });
+  const driverApi=new DriverService(db,{}, {}, {}, {}, {}, {
+   saveFile:async ()=>({id:randomUUID().replaceAll('-',''),verdict:'PASS'}),
+  });
+  const attention=new AttentionService(db,{});
+  attention.deliver=async()=>{};
+  const reason='Нужна читаемая фотография удостоверения';
+  const rejected=await admin.rejectDriver(driver.id,reason,['passport']);
+  assert.equal(rejected.status,'REJECTED');
+  assert.equal(rejected.passportUrl,null);
+  assert.equal(rejected.driverLicenseUrl,'/license');
+  assert.equal(rejected.pushAccepted,true);
+  assert.equal(sent[0].userId,user.id);
+  assert.equal(sent[0].push.body,reason);
+  assert.equal(sent[0].push.data.route,'/driver/verification/docs');
+  assert.equal((await admin.rejectDriver(driver.id,reason,['passport'])).status,'REJECTED');
+  assert.equal(sent.length,1);
+  await assert.rejects(driverApi.completeDocs(user.id,{}),/повторной проверки/);
+  await attention.scan();
+  await driverApi.uploadDoc(user.id,'passport',{buffer:Buffer.from('fixture')});
+  assert.equal((await tx.driverProfile.findUniqueOrThrow({where:{id:driver.id}})).status,'REJECTED');
+  const submitted=await driverApi.completeDocs(user.id,{});
+  assert.equal(submitted.status,'PENDING');
+  assert.equal(submitted.rejectionReason,null);
+  await attention.scan();
+  await attention.scan();
+  const alerts=await tx.adminAttention.findMany({where:{category:'driver',sourceId:driver.id}});
+  assert.equal(alerts.length,2);
+  assert.equal(alerts.filter(alert=>alert.resolvedAt===null).length,1);
+ });
  await t.test('push delivery retries on provider failure and never repeats an accepted event',async()=>{
   const alert=await tx.adminAttention.findUnique({where:{eventKey:'payout:'+payout.id}}),actor=randomUUID();let sends=0;
   const limited=new Proxy(db,{get:(target,key)=>key==='adminWebPushSubscription'?{findMany:async()=>[{id:'device-qa',userId:actor,subscription:{}}]}:key==='techPush'?{findMany:async()=>[]}:key==='adminAttention'?{findMany:args=>tx.adminAttention.findMany({...args,where:{...args.where,id:alert.id}})}:target[key]});
@@ -39,7 +75,7 @@ test('financial dashboard and attention queues use actual isolated PostgreSQL',{
  await t.test('native panel push uses role-bound subscriptions and the matching route',async()=>{
   const admin=await tx.user.create({data:{name:'QA admin',phone:'qa:'+randomUUID(),password:'test',refCode:randomUUID(),refLink:'',role:'ADMIN'}});
   const tech=await tx.techAccount.create({data:{login:'qa:'+randomUUID(),passwordHash:'test',permissions:['events']}});
-  const alert=await tx.adminAttention.findUnique({where:{eventKey:'payout:'+payout.id}});
+  const alert=await tx.adminAttention.findFirst({where:{category:'driver',sourceId:driver.id,resolvedAt:null}});
   const sends=[];
   const limited=new Proxy(db,{get(target,key){
    if(key==='adminAttention')return{findMany:args=>tx.adminAttention.findMany({...args,where:{...args.where,id:alert.id}})};
@@ -58,7 +94,7 @@ test('financial dashboard and attention queues use actual isolated PostgreSQL',{
   await service.nativeSubscription('ADMIN',user.id,{token:adminToken,enabled:false});
   await service.deliver();
   assert.deepEqual(sends.sort(),[
-   [adminToken,'/payouts'],[techToken,alert.technicalRoute.startsWith('/')?alert.technicalRoute:'/'+alert.technicalRoute],
+   [adminToken,'/person/'+user.id],[techToken,alert.technicalRoute.startsWith('/')?alert.technicalRoute:'/'+alert.technicalRoute],
   ].sort());
   await service.deliver();
   assert.equal(sends.length,2);
