@@ -3,12 +3,13 @@ on:
   workflow_dispatch:
     inputs:
       panel:
-        description: Panel to build and publish
+        description: Panel to build
         type: choice
         options: [both, technical, admin]
         default: both
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: intercity-panel-signing
   cancel-in-progress: false
@@ -48,13 +49,8 @@ jobs:
           set -euo pipefail
           umask 077
           keys=/opt/intercity/shared/panel-signing
-          mkdir -p "$keys"
-          if [[ ! -f "$keys/panel.key" ]]; then
-            openssl req -x509 -newkey rsa:3072 -noenc -days 10000 -subj '/CN=InterCity Android Panels' \
-              -keyout "$keys/panel.pem" -out "$keys/panel.crt"
-            openssl pkcs8 -topk8 -inform PEM -outform DER -nocrypt -in "$keys/panel.pem" -out "$keys/panel.key"
-            rm -f "$keys/panel.pem"
-          fi
+          test -s "$keys/panel.key"
+          test -s "$keys/panel.crt"
           REMOTE
           echo "SSH_AUTH_SOCK=$SSH_AUTH_SOCK" >> "$GITHUB_ENV"
         shell: bash
@@ -70,11 +66,34 @@ jobs:
           PANEL_SIGNING_KEY="$RUNNER_TEMP/panel-signing/panel.key" \
             PANEL_CERTIFICATE="$RUNNER_TEMP/panel-signing/panel.crt" \
             bash scripts/build_panel_apks.sh "$RUNNER_TEMP/panel-apks" "${{ inputs.panel }}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/download-artifact@v4
+        if: inputs.panel == 'admin'
         with:
           name: intercity-panel-apks
-          path: ${{ runner.temp }}/panel-apks/*.apk
-          if-no-files-found: error
+          run-id: 48844800778
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/prior-panel-apks
+      - name: Verify update compatibility with the previous admin APK
+        if: inputs.panel == 'admin'
+        run: |
+          set -euo pipefail
+          tools="$ANDROID_SDK_ROOT/build-tools/35.0.0"
+          prior="$RUNNER_TEMP/prior-panel-apks/intercity-admin.apk"
+          current="$RUNNER_TEMP/panel-apks/intercity-admin.apk"
+          fingerprint() {
+            "$tools/apksigner" verify --print-certs "$1" | awk '/certificate SHA-256 digest:/ {print $NF}'
+          }
+          old_cert="$(fingerprint "$prior")"
+          test -n "$old_cert"
+          test "$old_cert" = "$(fingerprint "$current")"
+          prior_package="$("$tools/aapt2" dump badging "$prior" | sed -n '1p')"
+          current_package="$("$tools/aapt2" dump badging "$current" | sed -n '1p')"
+          for package in "$prior_package" "$current_package"; do
+            grep -Fq "name='kz.intercity.panel.admin'" <<< "$package"
+          done
+          code() { sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" <<< "$1"; }
+          test "$(code "$current_package")" -gt "$(code "$prior_package")"
+          printf 'Matching certificate and package. Previous versionCode %s, new versionCode %s.\n' "$(code "$prior_package")" "$(code "$current_package")"
       - name: Remove local signing key
         if: always()
         run: rm -rf "$RUNNER_TEMP/panel-signing"
@@ -90,37 +109,11 @@ jobs:
           arch: x86_64
           target: google_apis
           disable-animations: true
-          script: bash scripts/smoke_native_panels.sh "$RUNNER_TEMP/panel-apks" "${{ inputs.panel }}"
-      - name: Replace the selected APKs at the existing private download links
-        env:
-          VPS_HOST: ${{ secrets.VPS_HOST }}
-          VPS_USER: ${{ secrets.VPS_USER }}
-        run: |
-          set -euo pipefail
-          target="$VPS_USER@$VPS_HOST"
-          remote_dir="/tmp/intercity-native-panels-$GITHUB_RUN_ID"
-          ssh "$target" "umask 077 && mkdir -p '$remote_dir'"
-          scp -q "$RUNNER_TEMP/panel-apks/"*.apk "$target:$remote_dir/"
-          ssh "$target" "bash -s -- '$remote_dir'" <<'REMOTE'
-          set -euo pipefail
-          [[ "$1" =~ ^/tmp/intercity-native-panels-[0-9]+$ ]]
-          trap 'rm -rf "$1"' EXIT
-          active=/opt/intercity/current/infra/vps/web/admin/downloads
-          shared=/opt/intercity/shared/panel-links/downloads
-          mkdir -p "$shared"
-          mapfile -t published < <(find "$active" "$shared" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | awk -F/ '!seen[$NF]++')
-          test "${#published[@]}" -eq 1
-          token="$(basename "${published[0]}")"
-          [[ "$token" =~ ^[a-f0-9]{48}$ ]]
-          for root in "$active" "$shared"; do
-            mkdir -p "$root/$token"
-            chmod 755 "$root" "$root/$token"
-            for panel in admin technical; do
-              file="intercity-$panel.apk"
-              [[ -f "$1/$file" ]] || continue
-              install -m 644 "$1/$file" "$root/$token/.$file.new"
-              mv -f "$root/$token/.$file.new" "$root/$token/$file"
-            done
-          done
-          echo 'Native Android APKs published'
-          REMOTE
+          script: |
+            if [[ "${{ inputs.panel }}" == admin ]]; then adb install "$RUNNER_TEMP/prior-panel-apks/intercity-admin.apk"; fi
+            bash scripts/smoke_native_panels.sh "$RUNNER_TEMP/panel-apks" "${{ inputs.panel }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: intercity-panel-apks
+          path: ${{ runner.temp }}/panel-apks/*.apk
+          if-no-files-found: error

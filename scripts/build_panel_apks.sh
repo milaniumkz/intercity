@@ -20,8 +20,8 @@ esac
 
 for panel in "${panels[@]}"; do
   target=lib/main.dart
-  version=2.0
-  build=3
+  version=2.3
+  build=6
   if [[ "$panel" == technical ]]; then
     target=lib/technical_main.dart
     version=2.2
