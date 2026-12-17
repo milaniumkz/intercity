@@ -43,7 +43,17 @@ jobs:
           (async()=>{
             const prefs=await db.appSettings.findMany({where:{key:{in:['whatsapp.channel.state','whatsapp.channel.recovery-armed','whatsapp.channel.restart-at']}}});
             const replies=await Promise.all(['/api/sessions?all=true','/api/sessions/default','/api/default/chats/overview?limit=1'].map(read));
-            console.log('WHATSAPP_HEALTH', JSON.stringify({keyConfigured:!!process.env.WHATSAPP_CHANNEL_KEY,
+            let qrReady=null;
+            if(replies[1].state==='SCAN_QR_CODE'){
+              try {
+                const res=await fetch('http://whatsapp:3000/api/default/auth/qr',{
+                  headers:{'X-Api-Key':process.env.WHATSAPP_CHANNEL_KEY||'','Accept':'application/json'},signal:AbortSignal.timeout(8000)
+                });
+                const code=await res.json().catch(()=>null);
+                qrReady=res.ok && typeof code?.data==='string' && code.data.length>100;
+              }catch{qrReady=false;}
+            }
+            console.log('WHATSAPP_HEALTH', JSON.stringify({qrReady,keyConfigured:!!process.env.WHATSAPP_CHANNEL_KEY,
               monitor:prefs.map(x=>[x.key,x.value]),list:replies[0],session:replies[1],chats:replies[2]}));
           })().finally(()=>db.$disconnect());
           JS
