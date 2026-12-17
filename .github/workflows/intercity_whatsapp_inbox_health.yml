@@ -1,0 +1,65 @@
+name: Check InterCity WhatsApp inbox readiness
+on:
+  push:
+    branches: [vps-intercity-space-audit]
+    paths: [.github/workflows/intercity_whatsapp_inbox_health.yml]
+permissions:
+  contents: read
+jobs:
+  inbox-status:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment: production
+    steps:
+      - name: Wait for the inbox release
+        run: |
+          for attempt in {1..39}; do
+            if curl -fsS --max-time 8 https://admin.intercity.89-207-255-27.sslip.io/version.json | jq -e '.commit == "69f431790c1ceea6360ae77abfb5dabed589b06a"' >/dev/null; then
+              exit 0
+            fi
+            sleep 30
+          done
+          exit 1
+      - name: Verify polling cursor advancement and count receipts
+        env:
+          VPS_SSH_PRIVATE_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+          eval "$(ssh-agent -s)"
+          ssh-add - <<< "$VPS_SSH_PRIVATE_KEY"
+          ssh -o StrictHostKeyChecking=yes "$VPS_USER@$VPS_HOST" bash -s <<'REMOTE'
+          docker exec -i intercity-backend node <<'JS'
+          const {PrismaClient} = require('@prisma/client');
+          const db = new PrismaClient({log:[]});
+          const readCursor = async () => {
+            const row = await db.appSettings.findUnique({where:{key:'whatsapp.inbox.cursor'},select:{value:true}});
+            return row && JSON.parse(row.value);
+          };
+          (async () => {
+            let cursor;
+            for (let attempt=0; attempt<9; attempt++) {
+              cursor = await readCursor();
+              if (cursor && cursor.through > cursor.baseline) break;
+              await new Promise(resolve => setTimeout(resolve, 10000));
+            }
+            const where={category:'whatsapp-message'};
+            const [alerts, accepted, activeWeb, native] = await Promise.all([
+              db.adminAttention.count({where}),
+              db.adminAttentionReceipt.count({where:{alert:where,pushAt:{not:null}}}),
+              db.adminWebPushSubscription.count({where:{user:{role:'ADMIN',blockedAt:null}}}),
+              db.panelNativePush.count({where:{audience:'ADMIN'}}),
+            ]);
+            const polling = !!cursor && cursor.through > cursor.baseline &&
+              Math.floor(Date.now()/1000) - cursor.through < 90;
+            console.log('WHATSAPP_INBOX_HEALTH', JSON.stringify({polling,alerts,accepted,activeWeb,native}));
+            if (!polling) process.exitCode=1;
+          })().catch(() => { console.error('WHATSAPP_INBOX_CHECK_FAILED'); process.exitCode=1; })
+            .finally(() => db.$disconnect());
+          JS
+          REMOTE
