@@ -167,6 +167,7 @@ class _AdminPeoplePageState extends State<AdminPeoplePage> {
         if (widget.drivers) 'kind': 'driver',
         if (widget.reviewOnly) 'driverStatus': 'PENDING',
       };
+      if (widget.reviewOnly) _filter.remove('approved');
       _search.text = '${_filter.remove('search') ?? ''}';
       _load();
     }
@@ -252,6 +253,27 @@ class _AdminPeoplePageState extends State<AdminPeoplePage> {
     _load();
   }
 
+  String get _reviewStatus => _filter['approved'] == 'true'
+      ? 'APPROVED'
+      : _filter['driverStatus'] ?? 'PENDING';
+
+  void _selectReviewStatus(String status) {
+    if (status == _reviewStatus) return;
+    setState(() {
+      _filter.remove('approved');
+      _filter.remove('driverStatus');
+      if (status == 'APPROVED') {
+        _filter['approved'] = 'true';
+      } else {
+        _filter['driverStatus'] = status;
+      }
+      _skip = 0;
+      _items = [];
+      _total = 0;
+    });
+    _load();
+  }
+
   @override
   Widget build(BuildContext context) => AdminShell(
       title: widget.reviewOnly
@@ -265,6 +287,26 @@ class _AdminPeoplePageState extends State<AdminPeoplePage> {
               ? 'Все водители: одобренные, на проверке и отклонённые. Поиск по имени, телефону или автомобилю.'
               : 'Найдите человека по имени или телефону и откройте его карточку.',
       child: ListView(children: [
+        if (widget.reviewOnly)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final option in const {
+                  'PENDING': 'Ожидающие',
+                  'APPROVED': 'Одобренные',
+                  'REJECTED': 'Отклонённые',
+                }.entries)
+                  ChoiceChip(
+                    label: Text(option.value),
+                    selected: _reviewStatus == option.key,
+                    onSelected: (_) => _selectReviewStatus(option.key),
+                  ),
+              ],
+            ),
+          ),
         recordSection(context, 'Поиск и фильтры', [
           TextField(
               controller: _search,
@@ -396,7 +438,8 @@ class _AdminPeoplePageState extends State<AdminPeoplePage> {
                                           context, '${d['id']}'),
                                       icon: const Icon(Icons.chat_outlined),
                                       label: const Text('WhatsApp')),
-                                if (_manageDrivers) ...[
+                                if (_manageDrivers &&
+                                    d['status'] == 'PENDING') ...[
                                   FilledButton(
                                       onPressed: _reviewBusy
                                           ? null
