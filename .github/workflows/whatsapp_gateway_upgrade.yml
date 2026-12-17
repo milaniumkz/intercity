@@ -1,0 +1,108 @@
+name: Upgrade the InterCity WhatsApp gateway only
+on:
+  push:
+    branches: [whatsapp-stable-2026-11-1]
+    paths: [.github/workflows/whatsapp_gateway_upgrade.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: intercity-production-vps
+  cancel-in-progress: false
+jobs:
+  upgrade:
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 10
+    steps:
+      - name: Upgrade only an unpaired WhatsApp gateway
+        env:
+          VPS_SSH_PRIVATE_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+          eval "$(ssh-agent -s)"
+          ssh-add - <<< "$VPS_SSH_PRIVATE_KEY"
+          ssh -o StrictHostKeyChecking=yes "$VPS_USER@$VPS_HOST" bash -s <<'REMOTE'
+          set -euo pipefail
+          image='devlikeapro/waha:latest-2026.11.1@sha256:10269d02a020472ca6ed6d58a3a7c3a67cae6a551bb45ebdfe3492077121feaf'
+          cd /opt/intercity/current/infra/vps
+          container=$(docker ps -aq --filter label=com.docker.compose.service=whatsapp)
+          [[ "$container" =~ ^[a-f0-9]+$ ]]
+          project=$(docker inspect --format '{{ index .Config.Labels "com.docker.compose.project" }}' "$container")
+          old_image=$(docker inspect --format '{{.Image}}' "$container")
+          volume_of() {
+            docker inspect --format '{{range .Mounts}}{{if and (eq .Type "volume") (eq .Destination "/app/.sessions")}}{{.Name}}{{end}}{{end}}' "$1"
+          }
+          session_volume=$(volume_of "$container")
+          [[ -n "$session_volume" ]]
+          probe() {
+            docker exec -i intercity-backend node <<'JS'
+          (async()=>{
+            const headers={'X-Api-Key':process.env.WHATSAPP_CHANNEL_KEY};
+            const read=async path=>{
+              const r=await fetch('http://whatsapp:3000'+path,{headers,signal:AbortSignal.timeout(5000)});
+              if(!r.ok)throw Error();
+              return r.json();
+            };
+            const [info,sessions]=await Promise.all([read('/api/version'), read('/api/sessions?all=true')]);
+            const version=String(info?.version ?? '');
+            const state=Array.isArray(sessions)&&sessions.find(x=>x.name==='default')?.status;
+            if(!/^[0-9.]{3,30}$/.test(version)||!['WORKING','FAILED','SCAN_QR_CODE','STARTING','STOPPED'].includes(state))throw Error();
+            console.log(version,state);
+          })().catch(()=>{process.exitCode=1;});
+          JS
+          }
+          before=$(probe)
+          echo "WA_BEFORE $before"
+          if [[ "$before" == '2026.11.1 '* || "$before" != *' SCAN_QR_CODE' ]]; then
+            echo 'WA_SKIP No gateway upgrade necessary while this session is in its current state'
+            exit 0
+          fi
+          docker pull "$image"
+          if [[ "$(probe)" != "$before" ]]; then
+            echo 'WA_SKIP Session state changed during the download'
+            exit 0
+          fi
+          override=$(mktemp)
+          trap 'rm -f "$override"' EXIT
+          compose() { docker compose -p "$project" -f docker-compose.prod.yml -f "$override" --profile whatsapp "$@"; }
+          replace() {
+            printf 'services:\n  whatsapp:\n    image: "%s"\n' "$1" > "$override"
+            compose up -d --no-deps --no-build --pull never --force-recreate whatsapp
+          }
+          if replace "$image"; then
+            for i in {1..15}; do
+              after=$(probe || true)
+              if [[ "$after" == '2026.11.1 SCAN_QR_CODE' || "$after" == '2026.11.1 WORKING' ]]; then
+                test "$(volume_of "$(compose ps -q whatsapp)")" = "$session_volume"
+                # Retain this exact image on later application releases using the existing shared configuration.
+                python3 - "$image" /opt/intercity/shared/.env <<'PY'
+          import os, re, sys, tempfile
+          from pathlib import Path
+          image, target = sys.argv[1], Path(sys.argv[2])
+          original = target.read_text()
+          kept = re.sub(r'(?m)^[ \t]*WHATSAPP_CHANNEL_IMAGE[ \t]*=.*(?:\n|$)', '', original)
+          with tempfile.NamedTemporaryFile(dir=target.parent, prefix='.whatsapp-image-', delete=False, mode='w') as f:
+              os.fchmod(f.fileno(), 0o600)
+              f.write(kept.rstrip('\n') + '\nWHATSAPP_CHANNEL_IMAGE=' + image + '\n')
+          os.replace(f.name, target)
+          PY
+                echo "WA_AFTER $after; session volume retained"
+                exit 0
+              fi
+              if [[ "$after" == '2026.11.1 STOPPED' ]]; then
+                docker exec -i intercity-backend node -e 'fetch("http://whatsapp:3000/api/sessions/default/start",{method:"POST",headers:{"X-Api-Key":process.env.WHATSAPP_CHANNEL_KEY,"Content-Type":"application/json"},body:"{}",signal:AbortSignal.timeout(8000)}).then(response=>{if(!response.ok)process.exitCode=1}).catch(()=>{process.exitCode=1})' || true
+              fi
+              sleep 4
+            done
+          fi
+          echo 'WA_ROLLBACK Gateway verification failed'
+          replace "$old_image"
+          exit 1
+          REMOTE
