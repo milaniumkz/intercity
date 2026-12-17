@@ -127,8 +127,17 @@ Future<void> _openDriverChat(BuildContext context, String driverId) async {
     await Navigator.pushNamed(context, '/whatsapp-dialogs', arguments: data);
   } catch (error) {
     if (!context.mounted) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(recordError(error))));
+    final unavailable = error is DioException &&
+        {409, 503}.contains(error.response?.statusCode);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(recordError(error)),
+      action: unavailable
+          ? SnackBarAction(
+              label: 'Канал WhatsApp',
+              onPressed: () => Navigator.pushNamed(context, '/whatsapp'),
+            )
+          : null,
+    ));
   }
 }
 

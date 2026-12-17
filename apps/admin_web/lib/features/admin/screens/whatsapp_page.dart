@@ -228,7 +228,8 @@ class _WhatsappState extends State<WhatsappPage> {
               'SCAN_QR_CODE': 'Отсканируйте QR-код',
               'STARTING': 'Подключается',
               'STOPPED': 'Отключён',
-              'FAILED': 'Соединение потеряно'
+              'FAILED':
+                  'Соединение потеряно. Можно попробовать восстановить его без повторной привязки.'
             }[status] ??
             (refreshError == null ? 'Загрузка' : 'Канал недоступен')),
         if (refreshError != null) Text(refreshError!),
@@ -288,6 +289,8 @@ class _WhatsappState extends State<WhatsappPage> {
         if (status == 'STOPPED' || status == 'FAILED')
           FilledButton(
               onPressed: connecting ? null : () => refresh(connect: true),
-              child: const Text('Подключить WhatsApp')),
+              child: Text(status == 'FAILED'
+                  ? 'Восстановить соединение'
+                  : 'Подключить WhatsApp')),
       ]));
 }

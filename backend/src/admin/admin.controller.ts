@@ -1,8 +1,8 @@
 import {randomInt,randomUUID} from 'crypto';
 import {PrismaService} from '../prisma.service';
-import {channelRequest, channelState, sendRecoveryCode} from '../attention/whatsapp.channel';
+import {channelRequest, channelState, requireWorkingWhatsapp, sendRecoveryCode} from '../attention/whatsapp.channel';
 import {AccountDeletionService} from '../auth/account-deletion.service';
-import { Controller, Get, Post, Body, Param, Patch, Delete, UseGuards, Request, ForbiddenException, Query, BadRequestException, ConflictException, Header, ServiceUnavailableException } from '@nestjs/common';
+import { Controller, Get, Post, Body, Param, Patch, Delete, UseGuards, Request, ForbiddenException, Query, BadRequestException, Header, ServiceUnavailableException } from '@nestjs/common';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { AdminService } from './admin.service';
@@ -26,12 +26,7 @@ export class AdminController {
     @Header('Cache-Control','no-store')
     async whatsappDialogs(@Request() req) {
         await this.ensurePermission(req,'settings.manage');
-        const state = await channelState();
-        if (state !== 'WORKING') {
-            throw new ConflictException(state === 'STARTING'
-                ? 'WhatsApp подключается. Повторите загрузку диалогов немного позже.'
-                : 'WhatsApp не подключён. Откройте «Канал WhatsApp» и восстановите привязку.');
-        }
+        await requireWorkingWhatsapp();
         const chats = await channelRequest('/api/default/chats/overview?limit=100', undefined, 15000);
         if (!Array.isArray(chats)) {
             throw new ServiceUnavailableException('WhatsApp не вернул список диалогов. Повторите загрузку.');
@@ -73,7 +68,7 @@ export class AdminController {
     async whatsapp(@Request() req) {
         await this.ensurePermission(req,'settings.manage');
         const status = await channelState();
-        const qr = status === 'SCAN_QR_CODE' ? await channelRequest('/api/default/auth/qr') : null;
+        const qr = status === 'SCAN_QR_CODE' ? await channelRequest('/api/default/auth/qr').catch(() => null) : null;
         return {status, image:qr?.data || null};
     }
 
@@ -125,6 +120,11 @@ export class AdminController {
     async logoutWhatsapp(@Request() req) {
         await this.ensurePermission(req,'settings.manage');
         await channelRequest('/api/sessions/default/logout',{});
+        await this.db.appSettings.upsert({
+            where: { key: 'whatsapp.channel.recovery-armed' },
+            create: { key: 'whatsapp.channel.recovery-armed', value: 'false' },
+            update: { value: 'false' },
+        });
         return {loggedOut:true};
     }
 
@@ -134,7 +134,8 @@ export class AdminController {
         const sessions = await channelRequest('/api/sessions?all=true');
         const existing = sessions.find(s => s.name === 'default');
         if (!existing) await channelRequest('/api/sessions',{name:'default',start:true});
-        else if (['STOPPED','FAILED'].includes(existing.status)) await channelRequest('/api/sessions/default/start',{});
+        else if (existing.status === 'FAILED') await channelRequest('/api/sessions/default/restart',{},25000);
+        else if (existing.status === 'STOPPED') await channelRequest('/api/sessions/default/start',{});
         return {started:true};
     }
 
@@ -271,9 +272,7 @@ export class AdminController {
         if (!digits || !/^\d{7,15}$/.test(digits)) {
             throw new BadRequestException('У водителя нет номера для WhatsApp');
         }
-        if (await channelState() !== 'WORKING') {
-            throw new ConflictException('WhatsApp не подключён. Проверьте канал WhatsApp в админке.');
-        }
+        await requireWorkingWhatsapp();
         const recipient = await channelRequest('/api/contacts/check-exists?session=default&phone=' + digits);
         if (recipient?.numberExists !== true || typeof recipient.chatId !== 'string' ||
             !/^\d{5,20}@(c\.us|lid|s\.whatsapp\.net)$/.test(recipient.chatId)) {
