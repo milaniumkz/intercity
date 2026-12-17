@@ -1,0 +1,66 @@
+name: Recover the existing WhatsApp session
+on:
+  push:
+    branches: [vps-intercity-space-audit]
+    paths: [.github/workflows/intercity_whatsapp_recover.yml]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    environment: production
+    steps:
+      - name: Restart only the failed session and check its state
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          key="$(mktemp)"
+          hosts="$(mktemp)"
+          trap 'rm -f "$key" "$hosts"' EXIT
+          printf '%s\n' "$VPS_KEY" > "$key"
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$hosts"
+          ssh -i "$key" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$hosts" "$VPS_USER@$VPS_HOST" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          docker inspect --format '{{.State.Status}} {{.RestartCount}}' intercity-backend
+          docker ps --filter name=whatsapp --format '{{.Status}}'
+          docker exec -i intercity-backend node <<'JS'
+          const {PrismaClient}=require('@prisma/client');
+          const db=new PrismaClient();
+          async function read(path) {
+            try {
+              const res=await fetch('http://whatsapp:3000'+path,{headers:{'X-Api-Key':process.env.WHATSAPP_CHANNEL_KEY||''},signal:AbortSignal.timeout(8000)});
+              const d=await res.json().catch(()=>null);
+              const row=Array.isArray(d)?d.find(x=>x.name==='default'):d;
+              return {http:res.status,state:typeof row?.status==='string'&&/^[A-Z_]{2,30}$/.test(row.status)?row.status:null,
+                paired:!!(row?.me||row?.config?.metadata?.paired),array:Array.isArray(d)};
+            }catch(e){return{transport:e.cause?.code||e.name};}
+          }
+          (async()=>{
+            const before=await read('/api/sessions/default');
+            if(before.state==='FAILED'){
+              try {
+                const res=await fetch('http://whatsapp:3000/api/sessions/default/restart',{
+                  method:'POST', headers:{'X-Api-Key':process.env.WHATSAPP_CHANNEL_KEY,'Content-Type':'application/json'},
+                  body:'{}',signal:AbortSignal.timeout(25000),
+                });
+                console.log('WA_RESTART_HTTP',res.status);
+              }catch(e){console.log('WA_RESTART_TRANSPORT',e.cause?.code||e.name);}
+            }
+            for(let i=0;i<8;i++){
+              const last=await read('/api/sessions/default');
+              console.log('WA_STATE',JSON.stringify(last));
+              if(['WORKING','SCAN_QR_CODE','STOPPED'].includes(last.state))break;
+              await new Promise(r=>setTimeout(r,4000));
+            }
+            const prefs=await db.appSettings.findMany({where:{key:{in:['whatsapp.channel.state','whatsapp.channel.recovery-armed','whatsapp.channel.restart-at']}}});
+            const replies=await Promise.all(['/api/sessions?all=true','/api/sessions/default','/api/default/chats/overview?limit=1'].map(read));
+            console.log('WHATSAPP_HEALTH', JSON.stringify({keyConfigured:!!process.env.WHATSAPP_CHANNEL_KEY,
+              monitor:prefs.map(x=>[x.key,x.value]),list:replies[0],session:replies[1],chats:replies[2]}));
+          })().finally(()=>db.$disconnect());
+          JS
+          REMOTE
