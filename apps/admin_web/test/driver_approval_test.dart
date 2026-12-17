@@ -16,6 +16,19 @@ class _ApprovalApi implements AdminApi {
   @override
   Future<Response<dynamic>> get(String path,
       {Map<String, dynamic>? query}) async {
+    if (path == '/admin/people' && query?['driverStatus'] == 'PENDING') {
+      return Response(requestOptions: RequestOptions(path: path), data: {
+        'items': [
+          {
+            'id': 'test-driver',
+            'name': 'Водитель',
+            'driverProfile': {'id': 'driver-profile', 'status': 'PENDING'}
+          },
+        ],
+        'total': 1,
+        'permissions': {'manageDrivers': true},
+      });
+    }
     if (path == '/admin/people/test-driver/documents') {
       return Response(requestOptions: RequestOptions(path: path), data: {
         'passportUrl': '/api/driver/docs/files/first',
@@ -79,15 +92,18 @@ void main() {
     expect(find.text('Одобрить'), findsNothing);
   });
 
-  testWidgets('documents open in a full screen with zoom and switching',
+  testWidgets('queue opens documents in full screen with zoom and switching',
       (tester) async {
     AdminApiClient.debugOverride(_ApprovalApi());
     addTearDown(() => AdminApiClient.debugOverride(null));
-    await tester.pumpWidget(
-        const MaterialApp(home: AdminPersonPage(userId: 'test-driver')));
+    tester.view.physicalSize = const Size(1440, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(const MaterialApp(
+      home: AdminPeoplePage(drivers: true, reviewOnly: true),
+    ));
     await tester.pumpAndSettle();
-    final open = find.text('Документы водителя');
-    await tester.ensureVisible(open);
+    final open = find.widgetWithText(OutlinedButton, 'Документы');
     await tester.tap(open);
     await tester.pumpAndSettle();
     final viewer = find.byType(InteractiveViewer);
