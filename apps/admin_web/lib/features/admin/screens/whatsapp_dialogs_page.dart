@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import '../../../core/api/admin_api_client.dart';
 import 'admin_dashboard_page.dart';
 import 'whatsapp_reply_templates.dart';
+import 'whatsapp_photo.dart';
 
 class WhatsappDialogsPage extends StatefulWidget {
   const WhatsappDialogsPage({
@@ -292,6 +294,79 @@ class _DialogsState extends State<WhatsappDialogsPage> {
     }
   }
 
+  Future<void> attachPhoto() async {
+    final recipient = chat;
+    if (recipient == null || sending) return;
+    setState(() => sending = true);
+    try {
+      final picked = await ImagePicker().pickImage(source: ImageSource.gallery);
+      if (!mounted || picked == null) return;
+      if (await picked.length() > 5 * 1024 * 1024) {
+        throw const FormatException('Выберите фото размером до 5 МБ');
+      }
+      if (!mounted) return;
+      final caption = draft.text.trim();
+      if (caption.length > 1024) {
+        throw const FormatException(
+            'Сократите подпись к фото до 1024 символов');
+      }
+      final bytes = await picked.readAsBytes();
+      if (!mounted || chat != recipient) return;
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text('Отправить фото · $title'),
+          content: SizedBox(
+              width: 460,
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Image.memory(bytes,
+                    height: 220,
+                    fit: BoxFit.contain,
+                    errorBuilder: (_, error, stack) =>
+                        const Text('Предпросмотр недоступен')),
+                if (caption.isNotEmpty)
+                  Text(caption, maxLines: 3, overflow: TextOverflow.ellipsis),
+              ])),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('Отмена')),
+            FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('Отправить фото')),
+          ],
+        ),
+      );
+      if (!mounted || confirmed != true || chat != recipient) return;
+      await AdminApiClient.instance.post(
+        '/admin/whatsapp/dialogs/${Uri.encodeComponent(recipient)}/photos',
+        data: FormData.fromMap({
+          'file': MultipartFile.fromBytes(bytes, filename: 'photo'),
+          if (caption.isNotEmpty) 'caption': caption,
+        }),
+      );
+      if (!mounted) return;
+      setState(() {
+        draft.clear();
+        reply = null;
+      });
+      await Future.wait([refresh(), refreshInbox()]);
+    } catch (error) {
+      if (!mounted) return;
+      final payload = error is DioException ? error.response?.data : null;
+      final reason = payload is Map ? payload['message'] : null;
+      final message = error is FormatException
+          ? error.message
+          : reason is String
+              ? reason
+              : 'Не удалось подтвердить отправку фото';
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+    } finally {
+      if (mounted) setState(() => sending = false);
+    }
+  }
+
   Future<void> send() async {
     if (sending || draft.text.trim().isEmpty || chat == null) return;
     setState(() => sending = true);
@@ -562,7 +637,17 @@ class _DialogsState extends State<WhatsappDialogsPage> {
                                           Text('▎ ${row['quote']}',
                                               maxLines: 3,
                                               overflow: TextOverflow.ellipsis),
-                                        SelectableText(row['text'].toString()),
+                                        if (row['photo'] == true &&
+                                            row['id'] is String)
+                                          WhatsappPhoto(
+                                            key: ValueKey('$chat/${row['id']}'),
+                                            path:
+                                                '/admin/whatsapp/dialogs/${Uri.encodeComponent(chat!)}/messages/${Uri.encodeComponent(row['id'] as String)}/photo',
+                                          ),
+                                        if (row['photo'] != true ||
+                                            row['text'] != 'Фото')
+                                          SelectableText(
+                                              row['text'].toString()),
                                         Wrap(
                                             crossAxisAlignment:
                                                 WrapCrossAlignment.center,
@@ -637,6 +722,10 @@ class _DialogsState extends State<WhatsappDialogsPage> {
       ]),
       if (chat != null)
         Row(children: [
+          IconButton(
+              onPressed: sending ? null : attachPhoto,
+              tooltip: 'Прикрепить фото',
+              icon: const Icon(Icons.add_photo_alternate_outlined)),
           Expanded(
               child: TextField(
                   controller: draft,
