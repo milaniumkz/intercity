@@ -1,0 +1,63 @@
+name: Identify WhatsApp session disconnect reason
+on:
+  push:
+    branches: [vps-intercity-space-audit]
+    paths: [.github/workflows/intercity_whatsapp_reason.yml]
+permissions:
+  contents: read
+jobs:
+  reason:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    environment: production
+    steps:
+      - name: Read software version and allowlisted disconnect categories
+        env:
+          VPS_SSH_PRIVATE_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+          eval "$(ssh-agent -s)"
+          ssh-add - <<< "$VPS_SSH_PRIVATE_KEY"
+          ssh -o StrictHostKeyChecking=yes "$VPS_USER@$VPS_HOST" bash -s <<'REMOTE'
+          set -euo pipefail
+          container=$(docker ps -aq --filter label=com.docker.compose.service=whatsapp | head -1)
+          test -n "$container"
+          image=$(docker inspect --format '{{.Image}}' "$container")
+          docker image inspect --format 'WA_IMAGE {{.Created}} {{.Id}}' "$image"
+          docker logs --since 24h --timestamps "$container" 2>&1 | awk '
+            /^[0-9]{4}-/ {time=$1}
+            /Session has been logged out!/ { print "WA_REASON",time,"LOGOUT" }
+            /Session has failed to authenticate!/ { print "WA_REASON",time,"AUTH_FAILURE" }
+            /Session has been disconnected!/ { print "WA_REASON",time,"DISCONNECTED" }
+            /The browser has been disconnected/ { print "WA_REASON",time,"BROWSER_DISCONNECTED" }
+            /Session .* is ready!/ { print "WA_REASON",time,"READY" }
+            /Session has been authenticated!/ { print "WA_REASON",time,"AUTHENTICATED" }
+            /Session engine state changed/ {
+              if ($0 ~ /"state":"CONFLICT"/) print "WA_REASON",time,"CONFLICT"
+              if ($0 ~ /"state":"UNPAIRED(_IDLE)?"/) print "WA_REASON",time,"UNPAIRED"
+              if ($0 ~ /"state":"TIMEOUT"/) print "WA_REASON",time,"TIMEOUT"
+            }' | tail -35
+          docker exec -i intercity-backend node <<'JS'
+          (async()=>{
+            const headers={'X-Api-Key':process.env.WHATSAPP_CHANNEL_KEY};
+            for (const path of ['/api/version','/api/sessions?all=true']) {
+              const r=await fetch('http://whatsapp:3000'+path,{headers,signal:AbortSignal.timeout(8000)});
+              if(!r.ok) {console.log('WA_HTTP',r.status);continue;}
+              const payload=await r.json();
+              if(path==='/api/version'){
+                const version=String(payload?.version ?? '');
+                console.log('WA_VERSION',/^[0-9.]{3,30}$/.test(version)?version:'unknown');
+              }else{
+                const status=Array.isArray(payload)&&payload.find(s=>s.name==='default')?.status;
+                console.log('WA_STATE',['WORKING','FAILED','STOPPED','STARTING','SCAN_QR_CODE'].includes(status)?status:'UNKNOWN');
+              }
+            }
+          })().catch(()=>{console.error('WA_DIAGNOSTIC_FAILED');process.exitCode=1;});
+          JS
+          REMOTE
