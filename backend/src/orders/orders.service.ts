@@ -257,6 +257,9 @@ export class OrdersService {
                     },
                 }).catch(() => null);
             }
+            if (preview.cityId) {
+                await tx.user.updateMany({ where: { id: userId, cityId: null }, data: { cityId: preview.cityId } });
+            }
             return createdOrder;
         });
 

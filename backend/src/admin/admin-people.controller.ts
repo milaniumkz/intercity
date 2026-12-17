@@ -1,3 +1,4 @@
+import { userCities } from './campaign-audience';
 import {financeDashboard,financeEntries} from './finance-dashboard';
 import {AttentionService} from '../attention/attention.service';
 import {IdentityPushService} from '../identity/identity-push.service';
@@ -33,6 +34,10 @@ export class AdminPeopleController {
    this.admin.adminHasPermission(req.user.sub, 'settings.manage'),
   ]);
   return { ...result, permissions: { manageDrivers, contactDrivers } };}
+ @Get('people/locations') async locations(@Request()req,@Query('kind') kind:string){
+  await this.permit(req, kind==='driver'?'drivers.view':'users.view');
+  return userCities(this.db);
+ }
  @Get('people/:id') @Header('Cache-Control','no-store')
  async person(@Request() req, @Param('id') id: string) {
   await this.permit(req, 'users.view');

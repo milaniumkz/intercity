@@ -711,6 +711,18 @@ export class AdminController {
         );
     }
 
+    @Get('notifications/locations')
+    async notificationLocations(@Request() req) {
+        await this.ensurePermission(req, 'notifications.view');
+        return this.adminService.getCampaignLocations();
+    }
+
+    @Post('notifications/preview')
+    async notificationPreview(@Request() req, @Body() body: Record<string, unknown>) {
+        await this.ensurePermission(req, 'notifications.view');
+        return this.adminService.previewNotificationCampaign(body ?? {});
+    }
+
     @Get('notifications/jobs/:jobId')
     @ApiOperation({ summary: 'Get notification dispatch job status' })
     async getNotificationDispatchJob(@Request() req, @Param('jobId') jobId: string) {

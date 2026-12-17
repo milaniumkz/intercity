@@ -1,4 +1,7 @@
-import { Injectable } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import { Prisma } from '@prisma/client';
+import { campaignRecipients, countCampaignRecipients, storedCampaignTarget } from './campaign-audience';
+import { BadRequestException, ConflictException, Injectable, OnApplicationBootstrap, OnModuleDestroy } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
 import { PushService } from '../notifications/push.service';
 import { RealtimeService } from '../realtime/realtime.service';
@@ -20,10 +23,10 @@ type DispatchJob = {
 };
 
 @Injectable()
-export class NotificationDispatchService {
+export class NotificationDispatchService implements OnApplicationBootstrap, OnModuleDestroy {
     private readonly jobs = new Map<string, DispatchJob>();
-    private readonly queue: string[] = [];
     private isWorkerRunning = false;
+    private poll?: ReturnType<typeof setInterval>;
     private readonly maxJobs = 1000;
     private readonly retentionMs = 24 * 60 * 60 * 1000;
     private lastRetrySpikeAtMs = 0;
@@ -35,12 +38,21 @@ export class NotificationDispatchService {
         private readonly pushService: PushService,
     ) { }
 
+    onApplicationBootstrap() {
+        if (process.env.NODE_ENV === 'test') return;
+        this.poll = setInterval(() => void this.runWorker().catch(() => null), 15000);
+        this.poll.unref();
+        void this.runWorker().catch(() => null);
+    }
+
+    onModuleDestroy() { clearInterval(this.poll); }
+
     async enqueue(
         campaignId: string,
         options?: { retryCount?: number; requeuedFromJobId?: string },
     ): Promise<DispatchJob> {
         this.cleanupJobs();
-        const id = `job_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+        const id = randomUUID();
         const job: DispatchJob = {
             id,
             campaignId,
@@ -51,9 +63,13 @@ export class NotificationDispatchService {
             successCount: 0,
             failCount: 0,
         };
-        this.jobs.set(id, job);
+        const selected = await this.prisma.notificationCampaign.findUnique({ where: { id: campaignId } });
+        if (!selected) throw new BadRequestException('Рассылка не найдена');
+        const target = storedCampaignTarget(selected);
+        const count = await countCampaignRecipients(this.prisma, target);
+        if (!count.devices) throw new BadRequestException('В выбранной аудитории нет устройств с push');
         await this.createPersistentJob(job);
-        this.queue.push(id);
+        this.jobs.set(id, job);
         this.runWorker().catch(() => null);
         return job;
     }
@@ -87,16 +103,31 @@ export class NotificationDispatchService {
         if (this.isWorkerRunning) return;
         this.isWorkerRunning = true;
         try {
-            while (this.queue.length > 0) {
-                const jobId = this.queue.shift();
-                if (!jobId) continue;
-                const job = this.jobs.get(jobId);
-                if (!job) continue;
-                job.status = 'RUNNING';
-                job.startedAt = new Date().toISOString();
-                await this.updatePersistentJob(job);
+            while (true) {
+                const row = await this.prisma.notificationDispatchJob.findFirst({
+                    where: { status: 'QUEUED' }, orderBy: [{ queuedAt: 'asc' }, { id: 'asc' }],
+                });
+                if (!row) break;
+                const startedAt = new Date();
+                const claimed = await this.prisma.notificationDispatchJob.updateMany({
+                    where: { id: row.id, status: 'QUEUED' }, data: { status: 'RUNNING', startedAt },
+                });
+                if (!claimed.count) continue;
+                const job = this.mapDbJob({ ...row, status: 'RUNNING', startedAt });
+                this.jobs.set(job.id, job);
+                if (startedAt.getTime() - row.queuedAt.getTime() > 3600000) {
+                    job.status = 'FAILED';
+                    job.lastError = 'Рассылка была в очереди более часа. Заново проверьте аудиторию.';
+                    job.finishedAt = startedAt.toISOString();
+                    await this.updatePersistentJob(job);
+                    continue;
+                }
                 try {
-                    const result = await this.dispatchCampaign(job.campaignId);
+                    const result = await this.dispatchCampaign(job.campaignId, async (successCount, failCount) => {
+                        job.successCount = successCount;
+                        job.failCount = failCount;
+                        await this.updatePersistentJob(job);
+                    });
                     job.successCount = result.successCount;
                     job.failCount = result.failCount;
                     job.status = result.failCount > 0 ? 'FAILED' : 'DONE';
@@ -118,7 +149,7 @@ export class NotificationDispatchService {
         }
     }
 
-    private async dispatchCampaign(campaignId: string): Promise<{ successCount: number; failCount: number; lastError?: string }> {
+    private async dispatchCampaign(campaignId: string, progress?: (successCount: number, failCount: number) => Promise<void>): Promise<{ successCount: number; failCount: number; lastError?: string }> {
         const campaign = await (this.prisma as any).notificationCampaign.findUnique({
             where: { id: campaignId },
         });
@@ -126,35 +157,33 @@ export class NotificationDispatchService {
             throw new Error('Campaign not found');
         }
 
-        const audience = (campaign.audience || 'ALL').toUpperCase();
-        if (!['ALL', 'DRIVER', 'DRIVERS', 'PASSENGER', 'PASSENGERS'].includes(audience))
-            throw new Error('Неизвестная аудитория рассылки');
+        const recipients = campaignRecipients(storedCampaignTarget(campaign));
         const seen = new Set<string>();
         let successCount = 0, failCount = 0;
         let cursor: string | undefined, lastError: string | undefined;
         while (true) {
-            const users = await this.prisma.user.findMany({
-                where: {
-                    ...(campaign.cityId ? { cityId: campaign.cityId } : {}),
-                    blockedAt: null,
-                    ...(audience.startsWith('DRIVER') ? { driverProfile: { isNot: null } } :
-                        audience.startsWith('PASSENGER') ? { role: 'PASSENGER', driverProfile: null } : {}),
-                    pushToken: { not: null },
-                },
-                select: { id: true, pushToken: true },
-                orderBy: { id: 'asc' }, take: 500,
-                ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
-            });
-            for (const user of users) {
-                const token = (user.pushToken || '').trim();
-                if (!token || seen.has(token)) continue;
+            const users: { id: string; pushToken: string }[] = await this.prisma.$queryRaw(Prisma.sql`
+                SELECT u.id, u."pushToken" ${recipients}
+                AND NULLIF(BTRIM(u."pushToken"), '') IS NOT NULL
+                ${cursor ? Prisma.sql`AND u.id > ${cursor}` : Prisma.empty}
+                ORDER BY u.id ASC LIMIT 500`);
+            const tokens = users.flatMap(user => {
+                const token = user.pushToken?.trim();
+                if (!token || seen.has(token)) return [];
                 seen.add(token);
-                if (await this.sendPushWithRetry(token, campaign.title, campaign.body)) successCount++;
-                else {
-                    failCount++;
-                    lastError = 'Push-сервис не принял часть уведомлений. Проверьте настройки Firebase и актуальность токенов.';
+                return [token];
+            });
+            for (let index = 0; index < tokens.length; index += 12) {
+                const batch = await Promise.all(tokens.slice(index, index + 12).map(
+                    token => this.sendPushWithRetry(token, campaign.title, campaign.body),
+                ));
+                for (const accepted of batch) {
+                    if (accepted) successCount++;
+                    else failCount++;
                 }
             }
+            if (failCount) lastError = 'Push-сервис не принял часть уведомлений. Проверьте настройки Firebase и актуальность токенов.';
+            if (tokens.length && progress) await progress(successCount, failCount);
             if (users.length < 500) break;
             cursor = users[users.length - 1].id;
         }
@@ -164,7 +193,7 @@ export class NotificationDispatchService {
             where: { id: campaignId },
             data: {
                 isSent: successCount > 0 && failCount === 0,
-                sentAt: new Date(),
+                sentAt: successCount > 0 ? new Date() : null,
             },
         });
 
@@ -198,25 +227,23 @@ export class NotificationDispatchService {
     }
 
     private async createPersistentJob(job: DispatchJob) {
-        try {
-            await (this.prisma as any).notificationDispatchJob.create({
-                data: {
-                    id: job.id,
-                    campaignId: job.campaignId,
-                    status: job.status,
-                    retryCount: job.retryCount ?? 0,
-                    requeuedFromJobId: job.requeuedFromJobId ?? null,
-                    queuedAt: new Date(job.queuedAt),
-                    startedAt: job.startedAt ? new Date(job.startedAt) : null,
-                    finishedAt: job.finishedAt ? new Date(job.finishedAt) : null,
-                    successCount: job.successCount,
-                    failCount: job.failCount,
-                    lastError: job.lastError ?? null,
-                },
+        await this.prisma.$transaction(async tx => {
+            await tx.$executeRaw`SELECT id FROM "NotificationCampaign" WHERE id = ${job.campaignId} FOR UPDATE`;
+            const campaign = await tx.notificationCampaign.findUnique({ where: { id: job.campaignId } });
+            if (!campaign || campaign.sentAt) throw new ConflictException('Рассылка уже отправлялась');
+            const existing = await tx.notificationDispatchJob.findFirst({
+                where: { campaignId: job.campaignId }, orderBy: { queuedAt: 'desc' },
             });
-        } catch (_) {
-            // Table may be unavailable before migration; keep in-memory flow.
-        }
+            if (existing && (!job.requeuedFromJobId || existing.id !== job.requeuedFromJobId ||
+                existing.status !== 'FAILED' || existing.successCount > 0)) {
+                throw new ConflictException('Рассылка уже поставлена в очередь или выполнена');
+            }
+            await tx.notificationDispatchJob.create({ data: {
+                id: job.id, campaignId: job.campaignId, status: job.status,
+                retryCount: job.retryCount ?? 0, requeuedFromJobId: job.requeuedFromJobId ?? null,
+                queuedAt: new Date(job.queuedAt), successCount: 0, failCount: 0,
+            } });
+        });
     }
 
     private async updatePersistentJob(job: DispatchJob) {

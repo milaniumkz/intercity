@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
 import 'admin_attention_page.dart';
 import '../widgets/finance_dashboard.dart';
@@ -2169,6 +2170,201 @@ class AdminNotificationsPage extends StatefulWidget {
 }
 
 class _AdminNotificationsPageState extends State<AdminNotificationsPage> {
+  static const _audiences = {
+    'ALL': 'Все пользователи',
+    'DRIVER': 'Водители',
+    'PASSENGER': 'Пассажиры',
+  };
+  static const _driverStatuses = {
+    'ANY': 'Любой статус',
+    'ONLINE': 'На линии',
+    'OFFLINE': 'Вне линии',
+  };
+  static const _orderActivities = {
+    'ANY': 'Любая активность',
+    'RECENT': 'Заказывали за указанный период',
+    'INACTIVE': 'Не заказывали за указанный период',
+    'NEVER': 'Никогда не заказывали',
+  };
+  List<Map<String, dynamic>> _locations = [];
+  Set<String> _cities = {}, _regions = {};
+  String _audience = 'ALL', _driverStatus = 'ANY', _orderActivity = 'ANY';
+  final _daysCtrl = TextEditingController(text: '30');
+  bool _locationScoped = false;
+  Map? _preview;
+  int _previewRequest = 0;
+
+  void _invalidatePreview() {
+    _previewRequest++;
+    _preview = null;
+  }
+
+  Map<String, dynamic> _filters() => {
+        'audience': _audience,
+        'cityIds': _locationScoped ? _cities.toList() : <String>[],
+        'regionKeys': _locationScoped ? _regions.toList() : <String>[],
+        'driverStatus': _driverStatus,
+        'orderActivity': _orderActivity,
+        'days': ['RECENT', 'INACTIVE'].contains(_orderActivity)
+            ? int.tryParse(_daysCtrl.text) ?? 0
+            : 30,
+      };
+
+  bool _canPreview() {
+    if (_locationScoped && _cities.isEmpty && _regions.isEmpty) {
+      setState(() => _message = 'Выберите хотя бы один город или область');
+      return false;
+    }
+    return true;
+  }
+
+  Future<void> _loadLocations() async {
+    try {
+      final result =
+          await AdminApiClient.instance.get('/admin/notifications/locations');
+      if (mounted) {
+        setState(() => _locations = (result.data as List)
+            .map((row) => Map<String, dynamic>.from(row as Map))
+            .toList());
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _message = 'Не удалось загрузить города пользователей');
+      }
+    }
+  }
+
+  Map<String, String> get _cityOptions => {
+        for (final city in _locations)
+          '${city['id']}':
+              '${city['name']}${city['region'] == null ? '' : ' · ${city['region']}'}',
+      };
+  Map<String, String> get _regionOptions => {
+        for (final city in _locations)
+          if ((city['region'] as String?)?.trim().isNotEmpty ?? false)
+            '${city['countryCode']}|${city['region']}':
+                '${city['region']} · ${city['countryCode']}',
+      };
+
+  Future<void> _selectLocations({required bool regions}) async {
+    final options = regions ? _regionOptions : _cityOptions;
+    final selected = {...(regions ? _regions : _cities)};
+    var search = '';
+    final result = await showDialog<Set<String>>(
+      context: context,
+      builder: (context) => StatefulBuilder(builder: (context, update) {
+        final rows = options.entries
+            .where((row) => row.value.toLowerCase().contains(search))
+            .toList()
+          ..sort((a, b) => a.value.compareTo(b.value));
+        return AlertDialog(
+          title:
+              Text(regions ? 'Области пользователей' : 'Города пользователей'),
+          content: SizedBox(
+              width: 440,
+              height: 400,
+              child: Column(children: [
+                TextField(
+                    decoration: const InputDecoration(labelText: 'Поиск'),
+                    onChanged: (value) =>
+                        update(() => search = value.trim().toLowerCase())),
+                Expanded(
+                    child: rows.isEmpty
+                        ? const Center(child: Text('Нет совпадений'))
+                        : ListView.builder(
+                            itemCount: rows.length,
+                            itemBuilder: (_, i) {
+                              final row = rows[i];
+                              return CheckboxListTile(
+                                title: Text(row.value),
+                                value: selected.contains(row.key),
+                                onChanged: (checked) => update(() {
+                                  if (checked == true) {
+                                    selected.add(row.key);
+                                  } else {
+                                    selected.remove(row.key);
+                                  }
+                                }),
+                              );
+                            })),
+              ])),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Отмена')),
+            FilledButton(
+                onPressed: () => Navigator.pop(context, selected),
+                child: const Text('Применить')),
+          ],
+        );
+      }),
+    );
+    if (!mounted || result == null) return;
+    setState(() {
+      if (regions) {
+        _regions = result;
+      } else {
+        _cities = result;
+      }
+      _invalidatePreview();
+    });
+  }
+
+  Future<void> _previewAudience() =>
+      _runAction('Проверить аудиторию', () async {
+        if (!_canPreview()) return;
+        final serial = ++_previewRequest;
+        final response = await AdminApiClient.instance
+            .post('/admin/notifications/preview', data: _filters());
+        if (mounted && serial == _previewRequest) {
+          setState(() => _preview = response.data as Map);
+        }
+      });
+
+  Widget _dropdown(String label, String value, Map<String, String> options,
+      ValueChanged<String> change) {
+    return DropdownButtonFormField<String>(
+      key: ValueKey(label),
+      initialValue: value,
+      isExpanded: true,
+      decoration: InputDecoration(labelText: label),
+      items: options.entries
+          .map((entry) =>
+              DropdownMenuItem(value: entry.key, child: Text(entry.value)))
+          .toList(),
+      onChanged: (next) {
+        if (next == null) return;
+        setState(() {
+          change(next);
+          _invalidatePreview();
+        });
+      },
+    );
+  }
+
+  String _campaignLabel(Map<String, dynamic> campaign) {
+    final filters = (campaign['targeting'] as Map?) ?? {};
+    final cityIds = (filters['cityIds'] as List?) ?? [];
+    final regions = (filters['regionKeys'] as List?) ?? [];
+    final geography = [
+      if (campaign['city'] is Map) (campaign['city'] as Map)['name'],
+      for (final id in cityIds) _cityOptions[id] ?? 'Город пользователя',
+      for (final key in regions)
+        _regionOptions[key] ?? key.toString().split('|').last,
+    ];
+    return [
+      _audiences[campaign['audience']] ?? campaign['audience'],
+      geography.isEmpty ? 'Все города' : geography.join(', '),
+      if (filters['driverStatus'] != null && filters['driverStatus'] != 'ANY')
+        _driverStatuses[filters['driverStatus']],
+      if (filters['orderActivity'] != null && filters['orderActivity'] != 'ANY')
+        '${_orderActivities[filters['orderActivity']]}${[
+          'RECENT',
+          'INACTIVE'
+        ].contains(filters['orderActivity']) ? ' (${filters['days']} дн.)' : ''}',
+    ].join(' · ');
+  }
+
   List<dynamic> _campaigns = [];
   final _titleCtrl = TextEditingController();
   final _bodyCtrl = TextEditingController();
@@ -2182,6 +2378,7 @@ class _AdminNotificationsPageState extends State<AdminNotificationsPage> {
   void initState() {
     super.initState();
     _load();
+    _loadLocations();
     _poll = Timer.periodic(const Duration(seconds: 4), (_) {
       if (!_loading &&
           _jobsByCampaign.values
@@ -2196,6 +2393,7 @@ class _AdminNotificationsPageState extends State<AdminNotificationsPage> {
     _poll?.cancel();
     _titleCtrl.dispose();
     _bodyCtrl.dispose();
+    _daysCtrl.dispose();
     super.dispose();
   }
 
@@ -2205,7 +2403,11 @@ class _AdminNotificationsPageState extends State<AdminNotificationsPage> {
       await task();
     } catch (e) {
       if (!mounted) return;
-      setState(() => _message = 'Не удалось выполнить действие «$action»: $e');
+      final reason = e is DioException ? e.response?.data : null;
+      final message = reason is Map ? reason['message'] : null;
+      setState(() => _message = message is String
+          ? message
+          : 'Не удалось выполнить действие «$action».');
     } finally {
       if (mounted) {
         setState(() => _busyAction = null);
@@ -2258,6 +2460,7 @@ class _AdminNotificationsPageState extends State<AdminNotificationsPage> {
   }
 
   Future<void> _create() => _runAction('Создать кампанию', () async {
+        if (!_canPreview()) return;
         if (_titleCtrl.text.trim().isEmpty || _bodyCtrl.text.trim().isEmpty) {
           setState(() => _message = 'Укажите заголовок и текст уведомления');
           return;
@@ -2265,39 +2468,61 @@ class _AdminNotificationsPageState extends State<AdminNotificationsPage> {
         await AdminApiClient.instance.post('/admin/notifications', data: {
           'title': _titleCtrl.text.trim(),
           'body': _bodyCtrl.text.trim(),
-          'audience': 'ALL',
-          'isSent': false,
+          ..._filters(),
         });
+        if (!mounted) return;
         _titleCtrl.clear();
         _bodyCtrl.clear();
         await _load();
       });
 
-  Future<void> _queueSend(String campaignId) =>
+  Future<void> _queueSend(Map<String, dynamic> campaign,
+          {String? retryJobId}) =>
       _runAction('Отправить кампанию', () async {
-        await AdminApiClient.instance
-            .post('/admin/notifications/$campaignId/send', data: {
-          'reason': 'Поставлено в очередь через admin_web',
+        final id = campaign['id'];
+        final response = await AdminApiClient.instance
+            .post('/admin/notifications/preview', data: {
+          ...?campaign['targeting'] as Map?,
+          'audience': campaign['audience'],
+          if (campaign['cityId'] != null) 'cityIds': [campaign['cityId']],
         });
-        setState(() => _message = 'Кампания поставлена в очередь');
-        await _load();
-      });
-
-  Future<void> _requeue(String jobId) =>
-      _runAction('Повторить задачу', () async {
-        await AdminApiClient.instance
-            .post('/admin/notifications/jobs/$jobId/requeue', data: {
-          'reason': 'Повторный запуск неуспешной задачи через admin_web',
+        if (!mounted) return;
+        final count = response.data as Map;
+        if (count['devices'] == 0) {
+          setState(
+              () => _message = 'В выбранной аудитории нет устройств с push');
+          return;
+        }
+        final confirmed = await showDialog<bool>(
+            context: context,
+            builder: (context) => AlertDialog(
+                  title: const Text('Отправить push-рассылку?'),
+                  content: Text(
+                      '${campaign['title']}\n${_campaignLabel(campaign)}\nПодходящих пользователей: ${count['users']}. Устройств с push: ${count['devices']}.'),
+                  actions: [
+                    TextButton(
+                        onPressed: () => Navigator.pop(context, false),
+                        child: const Text('Отмена')),
+                    FilledButton(
+                        onPressed: () => Navigator.pop(context, true),
+                        child: const Text('Отправить')),
+                  ],
+                ));
+        if (!mounted || confirmed != true) return;
+        final path = retryJobId == null
+            ? '/admin/notifications/$id/send'
+            : '/admin/notifications/jobs/$retryJobId/requeue';
+        await AdminApiClient.instance.post(path, data: {
+          'reason': 'Подтверждена отправка push-уведомления',
         });
-        setState(() => _message = 'Задача повторно поставлена в очередь');
-        await _load();
+        if (mounted) await _load();
       });
 
   @override
   Widget build(BuildContext context) {
     return AdminShell(
-      title: 'Уведомления',
-      subtitle: 'Создание кампаний, очередь отправки и повторы ошибок.',
+      title: 'Push-рассылки',
+      subtitle: 'Настройте аудиторию и проверьте получателей перед отправкой.',
       child: ListView(
         children: [
           _StatusBanner(message: _message),
@@ -2319,9 +2544,75 @@ class _AdminNotificationsPageState extends State<AdminNotificationsPage> {
                   decoration: const InputDecoration(labelText: 'Текст'),
                 ),
                 const SizedBox(height: 12),
+                _dropdown('Получатели', _audience, _audiences, (value) {
+                  _audience = value;
+                  _driverStatus = 'ANY';
+                  _orderActivity = 'ANY';
+                }),
+                const SizedBox(height: 12),
+                if (_audience == 'DRIVER')
+                  _dropdown('Статус водителя', _driverStatus, _driverStatuses,
+                      (value) => _driverStatus = value),
+                if (_audience == 'PASSENGER')
+                  _dropdown('Заказы пассажира', _orderActivity,
+                      _orderActivities, (value) => _orderActivity = value),
+                if (['RECENT', 'INACTIVE'].contains(_orderActivity))
+                  Padding(
+                      padding: const EdgeInsets.only(top: 12),
+                      child: TextField(
+                        controller: _daysCtrl,
+                        keyboardType: TextInputType.number,
+                        inputFormatters: [
+                          FilteringTextInputFormatter.digitsOnly
+                        ],
+                        onChanged: (_) => setState(_invalidatePreview),
+                        decoration:
+                            const InputDecoration(labelText: 'Период, дней'),
+                      )),
+                SwitchListTile(
+                  title: const Text('Ограничить городами и областями'),
+                  value: _locationScoped,
+                  onChanged: (value) => setState(() {
+                    _locationScoped = value;
+                    _invalidatePreview();
+                  }),
+                ),
+                if (_locationScoped)
+                  Wrap(spacing: 8, runSpacing: 8, children: [
+                    OutlinedButton(
+                        onPressed: () => _selectLocations(regions: false),
+                        child: Text('Города (${_cities.length})')),
+                    OutlinedButton(
+                        onPressed: () => _selectLocations(regions: true),
+                        child: Text('Области (${_regions.length})')),
+                    for (final id in _cities)
+                      Chip(
+                          label: Text(_cityOptions[id] ?? id),
+                          onDeleted: () => setState(() {
+                                _cities.remove(id);
+                                _invalidatePreview();
+                              })),
+                    for (final id in _regions)
+                      Chip(
+                          label: Text(_regionOptions[id] ?? id),
+                          onDeleted: () => setState(() {
+                                _regions.remove(id);
+                                _invalidatePreview();
+                              })),
+                  ]),
+                if (_preview != null)
+                  Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Text(
+                          'Пользователей: ${_preview!['users']} · устройств с push: ${_preview!['devices']}')),
+                const SizedBox(height: 12),
                 Wrap(
                   spacing: 8,
                   children: [
+                    OutlinedButton(
+                      onPressed: _busyAction == null ? _previewAudience : null,
+                      child: const Text('Проверить аудиторию'),
+                    ),
                     FilledButton(
                         onPressed: _busyAction == null ? _create : null,
                         child: const Text('Создать кампанию')),
@@ -2341,8 +2632,7 @@ class _AdminNotificationsPageState extends State<AdminNotificationsPage> {
                 : Column(
                     children: _campaigns.map((raw) {
                       final c = raw as Map<String, dynamic>;
-                      final id = (c['id'] ?? '').toString();
-                      final job = _jobsByCampaign[id];
+                      final job = _jobsByCampaign[c['id']];
                       final jobStatus =
                           (job?['status'] ?? '').toString().toUpperCase();
                       final jobLabel = const {
@@ -2362,7 +2652,7 @@ class _AdminNotificationsPageState extends State<AdminNotificationsPage> {
                           tileColor: const Color(0xFFF7FAFC),
                           title: Text('${c['title'] ?? ''}'),
                           subtitle: Text(
-                              '${c['body'] ?? ''}\n${sent ? 'Передано push-сервису' : (job?['successCount'] ?? 0) > 0 ? 'Отправлено частично' : 'Не отправлено'}${jobStatus.isNotEmpty ? ' • $jobLabel' : ''}\nПринято сервисом: ${job?['successCount'] ?? 0}, ошибок: ${job?['failCount'] ?? 0}${(job?['lastError'] ?? '').toString().isNotEmpty ? '\n${job?['lastError']}' : ''}'),
+                              '${c['body'] ?? ''}\n${_campaignLabel(c)}\n${sent ? 'Передано push-сервису' : (job?['successCount'] ?? 0) > 0 ? 'Отправлено частично' : 'Не отправлено'}${jobStatus.isNotEmpty ? ' • $jobLabel' : ''}\nПринято сервисом: ${job?['successCount'] ?? 0}, ошибок: ${job?['failCount'] ?? 0}${(job?['lastError'] ?? '').toString().isNotEmpty ? '\n${job?['lastError']}' : ''}'),
                           isThreeLine: true,
                           trailing: sent
                               ? const Text('Отправлено')
@@ -2370,16 +2660,19 @@ class _AdminNotificationsPageState extends State<AdminNotificationsPage> {
                                   spacing: 8,
                                   children: [
                                     FilledButton.tonal(
-                                      onPressed: _busyAction == null
-                                          ? () => _queueSend(id)
-                                          : null,
+                                      onPressed:
+                                          _busyAction == null && job == null
+                                              ? () => _queueSend(c)
+                                              : null,
                                       child: const Text('В очередь'),
                                     ),
                                     if (jobStatus == 'FAILED' &&
-                                        jobId.isNotEmpty)
+                                        jobId.isNotEmpty &&
+                                        (job?['successCount'] ?? 0) == 0)
                                       OutlinedButton(
                                         onPressed: _busyAction == null
-                                            ? () => _requeue(jobId)
+                                            ? () =>
+                                                _queueSend(c, retryJobId: jobId)
                                             : null,
                                         child: const Text('Повторить'),
                                       ),
@@ -2427,7 +2720,7 @@ class AdminShell extends StatelessWidget {
     ('/topups', 'Пополнения', Icons.account_balance_wallet_outlined),
     ('/kaspi-payouts', 'Kaspi выводы', Icons.account_balance_wallet_outlined),
     ('/payouts', 'Выплаты', Icons.payments_outlined),
-    ('/notifications', 'Уведомления', Icons.notifications_active_outlined),
+    ('/notifications', 'Push-рассылки', Icons.notifications_active_outlined),
     ('/attention', 'Требуют внимания', Icons.notification_important_outlined),
     ('/finance-audit', 'Финансовый аудит', Icons.receipt_long_outlined),
     ('/tax-self-employed', 'Самозанятые', Icons.person_outline),

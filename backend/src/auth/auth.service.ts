@@ -88,7 +88,6 @@ export class AuthService {
             // attribution only while its owner still exists.
             if (referrer && !referrer.phone.startsWith('erased:')) {
                 referredBy = referrer.refCode;
-                cityId = referrer.cityId;
             }
         }
 

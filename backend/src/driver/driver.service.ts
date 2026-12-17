@@ -320,6 +320,9 @@ export class DriverService {
                 cityId,
             },
         });
+        if (cityId) {
+            await this.prisma.user.updateMany({ where: { id: driverUserId, cityId: null }, data: { cityId } });
+        }
         const now = new Date();
         if (freshGps) {
             await this.prisma.$transaction(tx => appendTripPoint(tx, profile.id, {lat:dto.lat,lng:dto.lng,accuracy:dto.accuracy!,at:now.toISOString()}));
