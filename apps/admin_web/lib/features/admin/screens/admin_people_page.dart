@@ -227,12 +227,27 @@ class _AdminPeoplePageState extends State<AdminPeoplePage> {
       _error = null;
     });
     try {
-      final r = await AdminApiClient.instance.get('/admin/people', query: {
+      final query = {
         ..._filter,
         'search': _search.text.trim(),
         'skip': _skip,
-        'take': 30
-      });
+        'take': 30,
+      };
+      Future<Response<dynamic>> fetch() =>
+          AdminApiClient.instance.get('/admin/people', query: query);
+      Response<dynamic> r;
+      try {
+        r = await fetch();
+      } on DioException catch (error) {
+        final status = error.response?.statusCode;
+        if (status != 502 && status != 503 && status != 504 &&
+            error.type != DioExceptionType.connectionError) {
+          rethrow;
+        }
+        await Future<void>.delayed(const Duration(seconds: 2));
+        if (!mounted || request != _request) return;
+        r = await fetch();
+      }
       if (mounted && request == _request) {
         setState(() {
           _items = r.data['items'] as List;
@@ -393,8 +408,9 @@ class _AdminPeoplePageState extends State<AdminPeoplePage> {
             Text(_error!),
             TextButton(onPressed: _load, child: const Text('Повторить'))
           ]),
+        if (!_loading && _error == null)
         recordSection(context, 'Найдено: $_total', [
-          if (!_loading && _items.isEmpty)
+          if (_items.isEmpty)
             const Padding(
                 padding: EdgeInsets.all(24),
                 child: Text(
