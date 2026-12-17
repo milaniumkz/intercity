@@ -2,6 +2,7 @@ import {randomInt,randomUUID} from 'crypto';
 import {PrismaService} from '../prisma.service';
 import {channelRequest, channelState, requireWorkingWhatsapp, sendRecoveryCode} from '../attention/whatsapp.channel';
 import {isDirectWhatsappChat, whatsappInboxCategory} from '../attention/whatsapp.inbox';
+import {AuthService} from '../auth/auth.service';
 import {AccountDeletionService} from '../auth/account-deletion.service';
 import { Controller, Get, Post, Body, Param, Patch, Delete, UseGuards, Request, ForbiddenException, Query, BadRequestException, Header, ServiceUnavailableException } from '@nestjs/common';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
@@ -16,7 +17,7 @@ import { MonthlyBasisDto, RemittanceDto, TaxSettingsDto, VerifyTaxProfileDto } f
 @UseGuards(JwtAuthGuard)
 @ApiBearerAuth()
 export class AdminController {
-    constructor(private adminService: AdminService, private taxService: TaxService, private accountDeletion:AccountDeletionService, private db:PrismaService) { }
+    constructor(private adminService: AdminService, private taxService: TaxService, private accountDeletion:AccountDeletionService, private db:PrismaService, private auth:AuthService) { }
 
     private directChat(id:string) {
         if(!isDirectWhatsappChat(id)) throw new BadRequestException('Выберите личный диалог');
@@ -32,7 +33,27 @@ export class AdminController {
         if (!Array.isArray(chats)) {
             throw new ServiceUnavailableException('WhatsApp не вернул список диалогов. Повторите загрузку.');
         }
-        return chats.filter(c=>typeof c.id==='string' && /^\d+@(c\.us|lid)$/.test(c.id)).map(c=>({id:c.id,name:c.name||c.id.split('@')[0]}));
+        const direct = chats.filter(c => isDirectWhatsappChat(c?.id));
+        const phones = direct.filter(c => c.id.endsWith('@c.us')).map(c => '+' + c.id.split('@')[0]);
+        const users = phones.length ? await this.db.user.findMany({
+            where: { phone: { in: phones } }, select: { phone: true, name: true },
+        }) : [];
+        const names = new Map(users.map(user => [user.phone, user.name]));
+        return direct.map(chat => {
+            const message = chat.lastMessage;
+            const phone = chat.id.endsWith('@c.us') ? '+' + chat.id.split('@')[0] : null;
+            const count = chat.unreadCount ?? chat._chat?.unreadCount;
+            return {
+                id: chat.id,
+                name: (phone && names.get(phone)) || chat.name || phone || chat.id.split('@')[0],
+                phone,
+                text: message ? this.whatsappPreview(message.body) : null,
+                mine: message?.fromMe === true,
+                time: message?.timestamp ?? chat._chat?.timestamp ?? null,
+                unread: typeof count === 'number' && Number.isInteger(count) ? Math.max(0, count) : 0,
+            };
+        }).sort((a, b) => (b.time ?? 0) - (a.time ?? 0));
+
     }
 
     @Get('whatsapp/alerts/:id')
@@ -50,17 +71,46 @@ export class AdminController {
         return { chat, name: user?.name ?? null };
     }
 
+    private whatsappPreview(body: unknown) {
+        if (typeof body !== 'string' || !body.trim()) return 'Вложение';
+        return /^(Тестовый код InterCity|Код восстановления InterCity):/.test(body.trimStart())
+            ? 'Код подтверждения скрыт' : body;
+    }
+
+    @Post('whatsapp/dialogs/:chat/recovery-code')
+    @UseGuards(ThrottlerGuard)
+    @Throttle({ default: { limit: 8, ttl: 60000 } })
+    async sendWhatsappRecovery(@Request() req, @Param('chat') chat: string) {
+        await this.ensurePermission(req, 'settings.manage');
+        await this.ensurePermission(req, 'users.manage');
+        const address = this.directChat(chat);
+        await requireWorkingWhatsapp();
+        const phoneAddress = chat.endsWith('@lid')
+            ? (await channelRequest('/api/default/lids/' + address))?.pn
+            : chat;
+        if (typeof phoneAddress !== 'string' || !/^7\d{10}@(c\.us|s\.whatsapp\.net)$/.test(phoneAddress)) {
+            throw new BadRequestException('WhatsApp не подтвердил номер телефона этого диалога');
+        }
+        await this.runTracked(req, 'user.recovery.whatsapp', undefined, undefined, () =>
+            this.auth.requestWhatsappCode(phoneAddress.split('@')[0], chat));
+        return { success: true };
+    }
+
+    @Post('whatsapp/dialogs/:chat/read')
+    async markWhatsappRead(@Request() req, @Param('chat') chat: string) {
+        await this.ensurePermission(req, 'settings.manage');
+        await channelRequest('/api/default/chats/' + this.directChat(chat) + '/messages/read', {});
+        return { success: true };
+    }
+
     @Get('whatsapp/dialogs/:chat/messages')
     @Header('Cache-Control','no-store')
     async whatsappMessages(@Request() req,@Param('chat') chat:string) {
         await this.ensurePermission(req,'settings.manage');
         const rows=await channelRequest('/api/default/chats/'+this.directChat(chat)+'/messages?limit=50&downloadMedia=false');
-        const preview = (body: unknown) => typeof body === 'string' && body
-            ? (/^(Тестовый код InterCity|Код восстановления InterCity):/.test(body) ? 'Код подтверждения скрыт' : body)
-            : 'Вложение';
         return rows.map(m => ({
-            id: m.id, mine: m.fromMe === true, time: m.timestamp, text: preview(m.body),
-            quote: m.replyTo ? preview(m.replyTo.body) : null,
+            id: m.id, mine: m.fromMe === true, time: m.timestamp, text: this.whatsappPreview(m.body),
+            quote: m.replyTo ? this.whatsappPreview(m.replyTo.body) : null,
             ack: typeof m.ack === 'number' ? m.ack : null,
         })).sort((a,b) => a.time-b.time);
     }
