@@ -3,6 +3,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import '../../../core/api/admin_api_client.dart';
 import 'admin_dashboard_page.dart';
+import 'whatsapp_reply_templates.dart';
 
 class WhatsappDialogsPage extends StatefulWidget {
   const WhatsappDialogsPage({super.key, this.initialChat, this.initialName});
@@ -14,6 +15,50 @@ class WhatsappDialogsPage extends StatefulWidget {
 
 class _DialogsState extends State<WhatsappDialogsPage> {
   final draft = TextEditingController();
+  final _preferences = createDefaultAdminTokenStore();
+  static const _operatorPreference = 'admin_whatsapp_operator_name';
+  String _operatorName = defaultWhatsappOperatorName;
+
+  Future<void> _loadOperatorName() async {
+    try {
+      final name = await _preferences.read(_operatorPreference);
+      if (mounted && name != null && name.trim().isNotEmpty) {
+        _operatorName = name;
+      }
+    } catch (_) {
+      // The default works if local storage is unavailable.
+    }
+  }
+
+  Future<void> _insertTemplate() async {
+    final currentChat = chat;
+    if (currentChat == null || sending) return;
+    final selected = await chooseWhatsappReply(
+      context,
+      customerName: widget.initialName == null || currentChat != widget.initialChat
+          ? title : widget.initialName!,
+      operatorName: _operatorName,
+    );
+    if (!mounted || selected == null || chat != currentChat || sending) return;
+    _operatorName = selected.operatorName;
+    final existing = draft.text.trimRight();
+    final value = existing.isEmpty ? selected.text : '$existing\n\n${selected.text}';
+    if (value.length > 4096) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Шаблон не помещается. Сократите черновик.')),
+      );
+      return;
+    }
+    draft.value = TextEditingValue(
+      text: value,
+      selection: TextSelection.collapsed(offset: value.length),
+    );
+    try {
+      await _preferences.write(_operatorPreference, selected.operatorName);
+    } catch (_) {
+      // The editor still works without stored preferences.
+    }
+  }
   Timer? timer;
   String? chat;
   String title = 'Диалоги WhatsApp';
@@ -35,6 +80,7 @@ class _DialogsState extends State<WhatsappDialogsPage> {
     super.initState();
     chat = widget.initialChat;
     title = widget.initialName ?? title;
+    unawaited(_loadOperatorName());
     refresh();
     timer = Timer.periodic(const Duration(seconds: 8), (_) {
       if (!refreshing) refresh();
@@ -135,6 +181,15 @@ class _DialogsState extends State<WhatsappDialogsPage> {
     if(reply!=null) ListTile(leading:const Icon(Icons.reply),title:Text(reply!['mine']==true?'Ответ на ваше сообщение':'Ответ клиенту'),
       subtitle:Text(reply!['text'].toString(),maxLines:2,overflow:TextOverflow.ellipsis),
       trailing:IconButton(tooltip:'Убрать цитату',onPressed:sending?null:()=>setState(()=>reply=null),icon:const Icon(Icons.close))),
+    if (chat != null)
+      Align(
+        alignment: Alignment.centerLeft,
+        child: TextButton.icon(
+          icon: const Icon(Icons.quickreply_outlined),
+          label: const Text('Шаблоны ответов'),
+          onPressed: sending ? null : _insertTemplate,
+        ),
+      ),
     if(chat!=null) Row(children:[
       Expanded(child:TextField(controller:draft,enabled:!sending,maxLength:4096,decoration:const InputDecoration(labelText:'Сообщение клиенту'))),
       IconButton(onPressed:sending?null:send,tooltip:'Отправить',icon:const Icon(Icons.send)),
