@@ -2,11 +2,57 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intercity_admin/core/api/admin_api_client.dart';
 import 'package:intercity_shared/intercity_shared.dart';
 
 void main() {
+  test(
+      'Android selects the reachable InterCity host before sending the password',
+      () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    const primary = 'api.intercity.89-207-255-27.sslip.io';
+    const alternate = 'api.intercity.89-207-255-27.nip.io';
+    final probes = <String>[];
+    final requests = <Uri>[];
+    final client = AdminApiClient(
+      baseUrl: 'https://$primary/api',
+      tokenStore: _MemoryAdminTokenStore(),
+      probeDio: _buildMockDio((options) async {
+        expect(options.headers.containsKey('Authorization'), isFalse);
+        expect(options.method, 'GET');
+        probes.add(options.uri.host);
+        if (options.uri.host == primary) {
+          throw DioException(
+              requestOptions: options, type: DioExceptionType.connectionError);
+        }
+        return _jsonBody({'passengerMinPriceKzt': 500});
+      }),
+      dio: _buildMockDio((options) async {
+        requests.add(options.uri);
+        if (options.method == 'POST') {
+          expect(options.data, {'phone': 'fixture', 'password': 'fixture'});
+          return _jsonBody({
+            'accessToken': 'access-token',
+            'refreshToken': 'refresh-token',
+            'user': {'role': 'ADMIN'},
+          });
+        }
+        expect(options.headers['Authorization'], 'Bearer access-token');
+        return _jsonBody({'ok': true});
+      }),
+    );
+    await client.login('fixture', 'fixture');
+    await client.get('/admin/dashboard');
+    expect(probes, [primary, alternate]);
+    expect(requests, [
+      Uri.parse('https://$alternate/api/auth/admin/login'),
+      Uri.parse('https://$alternate/api/admin/dashboard'),
+    ]);
+  });
+
   group('AdminApiClient refresh flow', () {
     test('missing refresh token clears stale session and notifies the app',
         () async {

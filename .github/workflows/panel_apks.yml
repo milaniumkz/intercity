@@ -70,7 +70,7 @@ jobs:
         if: inputs.panel == 'admin'
         with:
           name: intercity-panel-apks
-          run-id: 48295149473
+          run-id: 49988515313
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/prior-panel-apks
       - name: Verify update compatibility with the previous admin APK
@@ -112,7 +112,17 @@ jobs:
           script: |
             if [[ "${{ inputs.panel }}" == admin ]]; then adb install "$RUNNER_TEMP/prior-panel-apks/intercity-admin.apk"; fi
             bash scripts/smoke_native_panels.sh "$RUNNER_TEMP/panel-apks" "${{ inputs.panel }}"
+      - name: Name the APK for direct download
+        if: inputs.panel == 'admin'
+        run: mv "$RUNNER_TEMP/panel-apks/intercity-admin.apk" "$RUNNER_TEMP/panel-apks/InterCity-Admin-2.4.apk"
+      - uses: actions/upload-artifact@v7
+        if: inputs.panel == 'admin'
+        with:
+          path: ${{ runner.temp }}/panel-apks/InterCity-Admin-2.4.apk
+          archive: false
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
+        if: inputs.panel != 'admin'
         with:
           name: intercity-panel-apks
           path: ${{ runner.temp }}/panel-apks/*.apk

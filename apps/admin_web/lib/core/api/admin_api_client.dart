@@ -21,6 +21,7 @@ class AdminApiClient implements AdminApi {
   AdminApiClient({
     Dio? dio,
     Dio? refreshDio,
+    Dio? probeDio,
     AdminTokenStore? tokenStore,
     String? baseUrl,
   }) : _storage = tokenStore ?? createDefaultAdminTokenStore() {
@@ -33,6 +34,11 @@ class AdminApiClient implements AdminApi {
     );
     _dio = dio ?? Dio();
     _refreshDio = refreshDio ?? Dio();
+    if (!kIsWeb &&
+        defaultTargetPlatform == TargetPlatform.android &&
+        _alternateApiBases.containsKey(resolvedBaseUrl)) {
+      _probeDio = probeDio ?? Dio();
+    }
     _configureDio(_dio, baseUrl: resolvedBaseUrl);
     _configureDio(_refreshDio, baseUrl: resolvedBaseUrl);
     _dio.interceptors.insert(
@@ -43,6 +49,14 @@ class AdminApiClient implements AdminApi {
       ),
     );
   }
+
+  // Both authenticated endpoints are operated by InterCity.
+  static const _alternateApiBases = {
+    'https://api.intercity.89-207-255-27.sslip.io/api':
+        'https://api.intercity.89-207-255-27.nip.io/api',
+    'https://api.intercity.89-207-255-27.nip.io/api':
+        'https://api.intercity.89-207-255-27.sslip.io/api',
+  };
 
   static final AdminApiClient _defaultInstance = AdminApiClient();
   static AdminApi? _overrideInstance;
@@ -63,6 +77,9 @@ class AdminApiClient implements AdminApi {
   late final Dio _dio;
   late final Dio _refreshDio;
   final AdminTokenStore _storage;
+  Dio? _probeDio;
+  Future<String?>? _endpointProbe;
+  String? _confirmedEndpoint;
   Future<void>? _refreshFuture;
 
   void _configureDio(Dio dio, {required String baseUrl}) {
@@ -74,10 +91,54 @@ class AdminApiClient implements AdminApi {
     dio.options.headers = headers;
   }
 
+  Future<String?> _findReachableEndpoint(String configured) async {
+    final probe = _probeDio!;
+    for (final endpoint in [configured, _alternateApiBases[configured]!]) {
+      final uri = Uri.parse('$endpoint/app/runtime-settings');
+      try {
+        final response = await probe
+            .getUri<dynamic>(uri, options: Options(followRedirects: false))
+            .timeout(const Duration(seconds: 5));
+        if (response.data is Map &&
+            response.data['passengerMinPriceKzt'] is num) {
+          return endpoint;
+        }
+      } on DioException catch (_) {
+        // Try the other hostname before creating an authenticated request.
+      } on TimeoutException catch (_) {
+        // The two endpoints have separate DNS names and a bounded deadline.
+      }
+    }
+    return null;
+  }
+
   Future<void> _onRequest(
     RequestOptions options,
     RequestInterceptorHandler handler,
   ) async {
+    if (_probeDio != null &&
+        _alternateApiBases.containsKey(options.baseUrl) &&
+        options.path.startsWith('/') &&
+        !options.path.startsWith('//')) {
+      if (_confirmedEndpoint == null) {
+        final pending =
+            _endpointProbe ??= _findReachableEndpoint(options.baseUrl);
+        final endpoint = await pending;
+        if (identical(_endpointProbe, pending)) _endpointProbe = null;
+        if (endpoint == null) {
+          handler.reject(DioException(
+            requestOptions: options,
+            type: DioExceptionType.connectionError,
+            message: 'Не удалось связаться с сервером InterCity',
+          ));
+          return;
+        }
+        _confirmedEndpoint = endpoint;
+        _dio.options.baseUrl = endpoint;
+        _refreshDio.options.baseUrl = endpoint;
+      }
+      options.baseUrl = _confirmedEndpoint!;
+    }
     if (_shouldAttachAuthorization(options)) {
       final token = await _storage.read(_accessTokenKey);
       if (token != null && token.isNotEmpty) {
@@ -92,6 +153,13 @@ class AdminApiClient implements AdminApi {
     DioException error,
     ErrorInterceptorHandler handler,
   ) async {
+    if (error.response == null &&
+        error.requestOptions.baseUrl == _confirmedEndpoint &&
+        (error.type == DioExceptionType.connectionError ||
+            error.type == DioExceptionType.connectionTimeout ||
+            error.type == DioExceptionType.receiveTimeout)) {
+      _confirmedEndpoint = null;
+    }
     if (error.response?.statusCode == 403 &&
         _extractServerMessage(error.response?.data) == 'MUST_CHANGE_PASSWORD') {
       sessionExpired.value++;
