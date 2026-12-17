@@ -122,10 +122,11 @@ class _IntercityAdminAppState extends State<IntercityAdminApp> {
             '/drivers' => const AdminPeoplePage(drivers: true),
             '/trip-register' => const AdminTripRegisterPage(),
             '/identity-history' => const AdminIdentityHistoryPage(),
-            '/whatsapp-dialogs' => WhatsappDialogsPage(
-                initialAlertId: uri.queryParameters['alert']),
+            '/whatsapp-dialogs' =>
+              WhatsappDialogsPage(initialAlertId: uri.queryParameters['alert']),
             '/attention' => AdminAttentionPage(
-                initialCategory: uri.queryParameters['category']),
+                initialCategory: uri.queryParameters['category'],
+                initialAlertId: uri.queryParameters['alert']),
             _ => page
           };
         }
