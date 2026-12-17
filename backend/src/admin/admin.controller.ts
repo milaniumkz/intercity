@@ -133,7 +133,11 @@ export class AdminController {
     @Header('Cache-Control','no-store')
     async whatsapp(@Request() req) {
         await this.ensurePermission(req,'settings.manage');
-        const status = await channelState();
+        const reported = await channelState();
+        const monitored = reported === 'WORKING'
+            ? await this.db.appSettings.findUnique({ where: { key: 'whatsapp.channel.state' } })
+            : null;
+        const status = monitored?.value === 'DEGRADED' ? 'DEGRADED' : reported;
         const qr = status === 'SCAN_QR_CODE' ? await channelRequest('/api/default/auth/qr').catch(() => null) : null;
         return {status, image:qr?.data || null};
     }
