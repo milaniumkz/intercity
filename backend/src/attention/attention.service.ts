@@ -13,9 +13,27 @@ const attentionPermissions = ['identity.review','drivers.view','finance.view','s
 @Injectable()
 export class AttentionService implements OnApplicationBootstrap,OnModuleDestroy {
  private timer:any;private running=false;private pending:any;
+ private whatsappTimer?: ReturnType<typeof setInterval>;
+ private whatsappChecking = false;
+ private whatsappState: string | undefined;
  constructor(private readonly db:PrismaService,private readonly push:IdentityPushService,private readonly nativePush:PushService){}
- onApplicationBootstrap(){if(process.env.NODE_ENV!=='test'){this.timer=setInterval(()=>void this.scan().catch(()=>{}),10000);this.timer.unref();this.schedule();}}
- onModuleDestroy(){clearInterval(this.timer);clearTimeout(this.pending);}
+ onApplicationBootstrap(){
+  if(process.env.NODE_ENV==='test')return;
+  this.timer=setInterval(()=>void this.scan().catch(()=>{}),10000);
+  this.timer.unref();
+  this.whatsappTimer=setInterval(()=>void this.checkWhatsapp(),30000);
+  this.whatsappTimer.unref();
+  void this.checkWhatsapp();
+  this.schedule();
+ }
+ private async checkWhatsapp(){
+  if(this.whatsappChecking)return;
+  this.whatsappChecking=true;
+  try{this.whatsappState=await monitorWhatsapp(this.db);}
+  catch{this.whatsappState=undefined;}
+  finally{this.whatsappChecking=false;}
+ }
+ onModuleDestroy(){clearInterval(this.timer);clearInterval(this.whatsappTimer);clearTimeout(this.pending);}
  schedule(){if(this.pending||process.env.NODE_ENV==='test')return;this.pending=setTimeout(()=>{this.pending=null;void this.scan().catch(()=>{});},250);this.pending.unref();}
  async allowed(userId:string,permission:string){const u=await this.db.user.findUnique({where:{id:userId},select:{role:true,blockedAt:true}});if(u?.role!=='ADMIN'||u.blockedAt)return false;if(!await this.db.adminRole.count())return true;return !!await this.db.adminUserRole.findFirst({where:{userId,role:{OR:[{code:'SUPER_ADMIN'},{permissions:{some:{permission:{key:permission}}}}]}}});}
  async scan(){if(this.running)return;this.running=true;try{
@@ -33,8 +51,7 @@ export class AttentionService implements OnApplicationBootstrap,OnModuleDestroy 
    const route = category==='driver'?'/person/'+row.userId:adminRoute;
    const technicalRoute = category==='driver'?'users/'+row.userId:category==='technical'?'issues/'+row.id:technical.startsWith('data/')?technical+'?record='+row.id:(category==='identity-failed'?'identity?status=FAILURES':'identity?status=REVIEW');
    await this.db.adminAttention.upsert({where:{eventKey},create:{eventKey,category,severity:row.severity||(category==='topup-completed'?'INFO':'WARNING'),title:row.title||title,body,permission,adminRoute:route,technicalRoute,sourceId:row.id},update:{adminRoute:route,technicalRoute,...(category==='driver'?{resolvedAt:null}:{})}});}if(rows.length<500)await this.db.adminAttention.updateMany({where:{category,resolvedAt:null,eventKey:{notIn:active}},data:{resolvedAt:new Date()}});}
-  const whatsapp = await monitorWhatsapp(this.db).catch(() => null);
-  if (whatsapp === 'WORKING') await scanWhatsappInbox(this.db).catch(() => {});
+  if (this.whatsappState === 'WORKING') await scanWhatsappInbox(this.db).catch(() => {});
   await this.deliver();
  }finally{this.running=false;}}
  async nativeSubscription(audience: 'ADMIN' | 'TECHNICAL', actorId: string, input: any) {

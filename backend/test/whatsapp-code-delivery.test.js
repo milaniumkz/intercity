@@ -109,11 +109,15 @@ test('retries failed sessions after cooldown and leaves pairing and intentional 
     const alerts = [];
     let state = 'STARTING';
     let restarts = 0;
+    let browserHealthy = true;
     global.fetch = async (url, request) => {
         if (request.method === 'POST') {
             assert.match(url, /\/api\/sessions\/default\/restart$/);
             restarts++;
             return Response.json({});
+        }
+        if (url.includes('/chats/overview')) {
+            return Response.json(browserHealthy ? [] : {}, { status: browserHealthy ? 200 : 503 });
         }
         return Response.json([{ name: 'default', status: state }]);
     };
@@ -163,6 +167,20 @@ test('retries failed sessions after cooldown and leaves pairing and intentional 
     state = 'FAILED';
     await monitorWhatsapp(db);
     assert.equal(restarts, 2);
+
+    state = 'WORKING';
+    browserHealthy = false;
+    settings.set('whatsapp.channel.restart-at', String(Date.now() - 6 * 60 * 1000));
+    await monitorWhatsapp(db);
+    assert.equal(restarts, 2);
+    settings.set('whatsapp.channel.stalled-since', String(Date.now() - 91000));
+    assert.equal(await monitorWhatsapp(db), 'DEGRADED');
+    assert.equal(restarts, 3);
+    await monitorWhatsapp(db);
+    assert.equal(restarts, 3);
+    browserHealthy = true;
+    assert.equal(await monitorWhatsapp(db), 'WORKING');
+    assert.equal(settings.get('whatsapp.channel.stalled-since'), '0');
 });
 
 test('admin WhatsApp dialogs report that pairing is required without calling chat overview', async t => {
