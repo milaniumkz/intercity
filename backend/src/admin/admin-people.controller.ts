@@ -17,6 +17,7 @@ export class AdminPeopleController {
  @Get('finance-entries') async financeRows(@Request()req,@Query()q:any){await this.permit(req,'finance.view');return financeEntries(this.db,q);}
  @Get('attention') async attentionRows(@Request()req,@Query()q:any){if(!await this.db.user.count({where:{id:req.user.sub,role:'ADMIN',blockedAt:null}}))throw new ForbiddenException('Требуется доступ администратора');return this.attention.list('ADMIN',req.user.sub,q);}
  @Get('attention/:id/details') attentionDetails(@Request()req,@Param('id')id:string){return this.attention.details(req.user.sub,id);}
+ @Post('attention/:id/review') reviewAttention(@Request()req,@Param('id')id:string,@Body()body:any){return this.attention.review(req.user.sub,id,body);}
  @Post('attention/:id/read') async attentionRead(@Request()req,@Param('id')id:string){return this.attention.acknowledge('ADMIN',req.user.sub,id);}
  @Get('attention/push-key') async attentionKey(@Request()req){if(!await this.db.user.count({where:{id:req.user.sub,role:'ADMIN',blockedAt:null}}))throw new ForbiddenException('Требуется доступ администратора');return{publicKey:this.push.publicKey()};}
  @Post('attention/push-subscribe') async attentionSubscribe(@Request()req,@Body()body:any){await this.attentionKey(req);try{return await this.push.subscribe(req.user.sub,body);}catch{throw new BadRequestException('Не удалось подключить уведомления');}}

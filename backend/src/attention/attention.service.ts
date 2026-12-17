@@ -1,8 +1,9 @@
-import { createHash } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import {scanWhatsappInbox,whatsappInboxCategory} from './whatsapp.inbox';
 import {monitorWhatsapp} from './whatsapp.channel';
-import {issueExplanation} from '../technical/issue-explanation';
-import {Injectable,OnApplicationBootstrap,OnModuleDestroy,BadRequestException,ForbiddenException} from '@nestjs/common';
+import {humanAction} from '../technical/activity-feed';
+import {explainFailure,issueExplanation} from '../technical/issue-explanation';
+import {Injectable,OnApplicationBootstrap,OnModuleDestroy,BadRequestException,ConflictException,ForbiddenException} from '@nestjs/common';
 import {PrismaService} from '../prisma.service';
 import {IdentityPushService} from '../identity/identity-push.service';
 import {promises as fs} from 'fs';import {join} from 'path';import * as webpush from 'web-push';
@@ -44,13 +45,46 @@ export class AttentionService implements OnApplicationBootstrap,OnModuleDestroy 
    ['payout',await this.db.payoutRequest.findMany({where:{status:'PENDING',kaspiPhone:null},take:500,select:{id:true}}),'Выплата ожидает проверки','Поступила заявка на вывод средств.','finance.view','/payouts','data/PayoutRequest'],
    ['kaspi-payout',await this.db.payoutRequest.findMany({where:{status:'PENDING',kaspiPhone:{not:null}},take:500,select:{id:true}}),'Вывод через Kaspi','Поступила заявка на ручной перевод.','finance.view','/kaspi-payouts','data/PayoutRequest'],
    ['trip-review',await this.db.tripVerification.findMany({where:{status:'REVIEW'},take:500,select:{id:true}}),'Поездка требует проверки','Автоматическая проверка обнаружила отклонения. Требуется решение администратора.','orders.view','/trip-reviews','data/TripVerification'],
-   ['complaint',await this.db.complaint.findMany({where:{status:'NEW'},take:500,select:{id:true}}),'Новое обращение','Поступила жалоба или обращение пользователя.','support.view','/attention?category=complaint','data/Complaint'],
+   ['complaint',await this.db.complaint.findMany({where:{status:{in:['NEW','IN_REVIEW']}},take:500,select:{id:true}}),'Новое обращение','Поступила жалоба или обращение пользователя.','support.view','/attention?category=complaint','data/Complaint'],
    ['technical',await this.db.techIssue.findMany({where:{status:{notIn:['RESOLVED','NOT_CONFIRMED']}},take:500,select:{id:true,title:true,severity:true,lastAt:true}}),'Техническая проблема','Зафиксирована проблема, требующая проверки.','system.view','/attention?category=technical','issues']
   ];
-  for(const [category,rows,title,body,permission,adminRoute,technical]of specs){const active:string[]=[];for(const row of rows){const eventKey=category+':'+row.id+(category==='technical'?':'+row.lastAt.toISOString().slice(0,13):category==='driver'?':'+createHash('sha256').update(JSON.stringify([row.passportUrl,row.driverLicenseUrl,row.techPassportFrontUrl])).digest('hex').slice(0,24):'');active.push(eventKey);
-   const route = category==='driver'?'/person/'+row.userId:adminRoute;
-   const technicalRoute = category==='driver'?'users/'+row.userId:category==='technical'?'issues/'+row.id:technical.startsWith('data/')?technical+'?record='+row.id:(category==='identity-failed'?'identity?status=FAILURES':'identity?status=REVIEW');
-   await this.db.adminAttention.upsert({where:{eventKey},create:{eventKey,category,severity:row.severity||(category==='topup-completed'?'INFO':'WARNING'),title:row.title||title,body,permission,adminRoute:route,technicalRoute,sourceId:row.id},update:{adminRoute:route,technicalRoute,...(category==='driver'?{resolvedAt:null}:{})}});}if(rows.length<500)await this.db.adminAttention.updateMany({where:{category,resolvedAt:null,eventKey:{notIn:active}},data:{resolvedAt:new Date()}});}
+  for (const [category, rows, title, body, permission, adminRoute, technical] of specs) {
+   const entries = rows.map((row: any) => {
+    const revision = category === 'technical' ? ':' + row.lastAt.toISOString().slice(0, 13) :
+     category === 'driver' ? ':' + createHash('sha256').update(JSON.stringify(
+      [row.passportUrl, row.driverLicenseUrl, row.techPassportFrontUrl])).digest('hex').slice(0, 24) : '';
+    return { row, eventKey: category + ':' + row.id + revision };
+   });
+   const active = entries.map((entry: { eventKey: string }) => entry.eventKey);
+   const existing = category === 'technical' && active.length ? await this.db.adminAttention.findMany({
+    where: { eventKey: { in: active } }, select: { eventKey: true, id: true },
+   }) : [];
+   const byKey = new Map(existing.map(alert => [alert.eventKey, alert.id]));
+   for (const { row, eventKey } of entries) {
+    const storedId = byKey.get(eventKey);
+    const id = category === 'technical' ? (storedId ?? randomUUID()) : undefined;
+    const route = category === 'driver' ? '/person/' + row.userId :
+     id ? '/attention?category=technical&alert=' + id : adminRoute;
+    const technicalRoute = category === 'driver' ? 'users/' + row.userId :
+     category === 'technical' ? 'issues/' + row.id : technical.startsWith('data/') ? technical + '?record=' + row.id :
+      category === 'identity-failed' ? 'identity?status=FAILURES' : 'identity?status=REVIEW';
+    await this.db.adminAttention.upsert({
+     where: { eventKey },
+     create: { id, eventKey, category, severity: row.severity || (category === 'topup-completed' ? 'INFO' : 'WARNING'),
+      title: row.title || title, body, permission, adminRoute: route, technicalRoute, sourceId: row.id },
+     update: {
+      ...(category === 'technical' && !storedId ? {} : { adminRoute: route }),
+      technicalRoute,
+      ...(['driver', 'technical', 'complaint'].includes(category) ? { resolvedAt: null } : {}),
+     },
+    });
+   }
+   if (rows.length < 500) {
+    await this.db.adminAttention.updateMany({
+     where: { category, resolvedAt: null, eventKey: { notIn: active } }, data: { resolvedAt: new Date() },
+    });
+   }
+  }
   if (this.whatsappState === 'WORKING') await scanWhatsappInbox(this.db).catch(() => {});
   await this.deliver();
  }finally{this.running=false;}}
@@ -101,10 +135,108 @@ export class AttentionService implements OnApplicationBootstrap,OnModuleDestroy 
  }
  async list(audience:string,actorId:string,q:any){const page=recordPage(q),where:any={};const dates=recordDates(q);if(dates)where.createdAt=dates;if(q.category)where.category=String(q.category);if(audience!=='ADMIN')where.NOT={category:whatsappInboxCategory};if(q.severity)where.severity=String(q.severity);if(q.state!=='ALL')where.resolvedAt=q.state==='DONE'?{not:null}:null;if(q.unread==='true')where.receipts={none:{audience,actorId,acknowledgedAt:{not:null}}};if(audience==='ADMIN'){const allowed=[];for(const key of attentionPermissions)if(await this.allowed(actorId,key))allowed.push(key);where.permission={in:allowed};}
  const [items,total]=await Promise.all([this.db.adminAttention.findMany({where,...page,orderBy:{createdAt:'desc'},include:{receipts:{where:{audience,actorId},select:{acknowledgedAt:true,pushAt:true,lastError:true}}}}),this.db.adminAttention.count({where})]);return{items:items.map(({receipts,...r})=>({...r,sourceId:r.category===whatsappInboxCategory?null:r.sourceId,read:receipts.some(d=>d.acknowledgedAt),pushAccepted:receipts.some(d=>d.pushAt),pushError:receipts.find(d=>d.lastError)?.lastError||null})),total,...page};}
- async details(actorId:string,id:string){const row=await this.db.adminAttention.findUnique({where:{id}});if(!row||!await this.allowed(actorId,row.permission))throw new ForbiddenException('Нет доступа к уведомлению');let description=row.body,userId=null;
-  if(row.category==='technical'){const issue=await this.db.techIssue.findUnique({where:{id:row.sourceId}});if(issue){const events=await this.db.techEvent.findMany({where:{issueId:issue.id},orderBy:{at:'desc'},take:10});const why=issueExplanation(issue,events);description=why.action+'. '+why.whatHappened+' '+why.confirmedCause;}}
-  if(row.category==='complaint'){const source=await this.db.complaint.findUnique({where:{id:row.sourceId},select:{text:true,userId:true}});if(source){description=source.text;userId=source.userId;try{const parsed=JSON.parse(description);description=parsed.reason||parsed.text||description;}catch{}}}
-  return{title:row.title,description,userId,technicalUrl:'https://api.intercity.89-207-255-27.sslip.io/api/technical/panel/#'+row.technicalRoute};
+ async details(actorId: string, id: string) {
+  const row = await this.db.adminAttention.findUnique({ where: { id } });
+  if (!row || !await this.allowed(actorId, row.permission)) throw new ForbiddenException('Нет доступа к уведомлению');
+  const canSeePeople = await this.allowed(actorId, 'users.view');
+  let description = row.body;
+  let userId: string | null = null;
+  let technical = null;
+  let handling = null;
+  let summary = null;
+  let relatedRoute = row.adminRoute.split('?')[0] === '/attention' ? null : row.adminRoute;
+  if (row.category === 'technical') {
+   const issue = await this.db.techIssue.findUnique({ where: { id: row.sourceId } });
+   if (issue) {
+    const events = await this.db.techEvent.findMany({ where: { issueId: issue.id }, orderBy: [{ at: 'desc' }, { id: 'desc' }], take: 30 });
+    const ids = [...new Set(events.flatMap(event => event.userId ? [event.userId] : []))];
+    const users = canSeePeople && ids.length ? await this.db.user.findMany({
+     where: { id: { in: ids }, NOT: { phone: { startsWith: 'erased:' } } }, select: { id: true, name: true, phone: true },
+    }) : [];
+    const byId = new Map(users.map(user => [user.id, user]));
+    const why = issueExplanation(issue, events);
+    description = why.whatHappened;
+    technical = {
+     status: issue.status, count: issue.count, firstAt: issue.firstAt, lastAt: issue.lastAt,
+     cause: issue.confirmedCause, verification: issue.verification, fixedVersion: issue.fixedVersion,
+     events: events.map(event => {
+      const client = event.client as { platform?: string; version?: string } | null;
+      // Display only the registered API route, never request parameters or query data.
+      const endpoint = /^(GET|POST|PATCH|PUT|DELETE|HEAD|OPTIONS) [\w/:.-]{1,170}$/.test(event.action) ? event.action : null;
+      const platform = ({ web: 'Веб-версия', android: 'Android', ios: 'iPhone / iPad' } as Record<string, string>)[String(client?.platform ?? '').toLowerCase()];
+      return { id: event.id, at: event.at, action: humanAction(event.action), endpoint,
+       status: event.status, description: explainFailure(event.message ? safeMessage(event.message) : null, event.status ?? undefined),
+       platform: platform ?? 'Не определено', version: client?.version ? safeMessage(client.version) : null,
+       user: event.userId ? byId.get(event.userId) ?? null : null,
+       userState: !event.userId ? 'Пользователь не установлен' : !canSeePeople ? 'Данные доступны с правом просмотра пользователей' : 'Карточка пользователя недоступна',
+      };
+     }),
+    };
+    handling = { status: issue.status, lastAt: issue.lastAt, note: issue.verification,
+     canManage: await this.allowed(actorId, 'system.manage') };
+   } else {
+    description = 'Связанная техническая запись отсутствует. Доступны сведения из уведомления.';
+   }
+  }
+  if (row.category === 'complaint') {
+   const source = await this.db.complaint.findUnique({ where: { id: row.sourceId }, select: { text: true, userId: true, status: true, type: true, updatedAt: true, resolutionNote: true } });
+   if (source) {
+    description = source.text;
+    userId = source.userId;
+    if (source.type === 'LOW_DRIVER_RATING') relatedRoute = '/rating-reviews';
+    else handling = { status: source.status, lastAt: source.updatedAt, note: source.resolutionNote,
+     canManage: await this.allowed(actorId, 'support.manage') };
+    try {
+     const parsed = JSON.parse(description);
+     description = parsed.reason || parsed.text || description;
+    } catch {}
+   }
+  }
+  if (row.category === 'driver' && row.adminRoute.startsWith('/person/')) userId = row.adminRoute.split('/').pop() ?? null;
+  const moneyFields = { amount: true, currency: true, status: true, createdAt: true,
+   wallet: { select: { userId: true } } } as const;
+  const payment = ['topup', 'topup-completed'].includes(row.category)
+   ? await this.db.topupRequest.findUnique({ where: { id: row.sourceId }, select: moneyFields })
+   : ['payout', 'kaspi-payout'].includes(row.category)
+    ? await this.db.payoutRequest.findUnique({ where: { id: row.sourceId }, select: moneyFields }) : null;
+  if (payment) {
+   userId = payment.wallet.userId;
+   const { amount, currency, status, createdAt } = payment;
+   summary = { amount, currency, status, createdAt };
+  }
+  return { title: row.title, description, createdAt: row.createdAt, resolvedAt: row.resolvedAt,
+   userId: canSeePeople ? userId : null, relatedRoute, technical, handling, summary };
+ }
+
+ async review(actorId: string, id: string, body: { status?: unknown; note?: unknown; lastAt?: unknown }) {
+  const row = await this.db.adminAttention.findUnique({ where: { id } });
+  const permission = row?.category === 'technical' ? 'system.manage' : row?.category === 'complaint' ? 'support.manage' : null;
+  if (!row || !permission || !await this.allowed(actorId, row.permission) || !await this.allowed(actorId, permission)) {
+   throw new ForbiddenException('Нет доступа к изменению проблемы');
+  }
+  const status = body?.status;
+  if (status !== 'IN_REVIEW' && status !== 'RESOLVED') throw new BadRequestException('Выберите статус проблемы');
+  const note = typeof body.note === 'string' ? body.note.trim() : '';
+  if (note.length < 5 || note.length > 1000) throw new BadRequestException('Опишите результат или следующий шаг, от 5 до 1000 символов');
+  const lastAt = new Date(typeof body.lastAt === 'string' ? body.lastAt : '');
+  if (!Number.isFinite(lastAt.getTime())) throw new BadRequestException('Обновите карточку проблемы');
+  const verification = safeMessage(note);
+  return this.db.$transaction(async tx => {
+   const technical = row.category === 'technical';
+   const changed = technical
+    ? await tx.techIssue.updateMany({ where: { id: row.sourceId, lastAt,
+       status: { notIn: ['RESOLVED','NOT_CONFIRMED'] } }, data: { status, verification } })
+    : await tx.complaint.updateMany({ where: { id: row.sourceId, updatedAt: lastAt,
+       type: { not: 'LOW_DRIVER_RATING' }, status: { in: ['NEW','IN_REVIEW'] } },
+       data: { status, resolutionNote: verification } });
+   if (!changed.count) throw new ConflictException('Проблема изменилась. Откройте карточку снова и проверьте новые события.');
+   await tx.adminAuditLog.create({ data: { adminId: actorId, action: 'attention.review',
+    targetType: technical ? 'TechIssue' : 'Complaint', targetId: row.sourceId, details: { status, verification } } });
+   if (status === 'RESOLVED') {
+    await tx.adminAttention.updateMany({ where: { category: row.category, sourceId: row.sourceId, resolvedAt: null }, data: { resolvedAt: new Date() } });
+   }
+   return { status };
+  });
  }
  async acknowledge(audience:string,actorId:string,id:string){const row=await this.db.adminAttention.findUnique({where:{id}});if(!row||(audience!=='ADMIN'&&row.category===whatsappInboxCategory)||audience==='ADMIN'&&!await this.allowed(actorId,row.permission))throw new ForbiddenException('Нет доступа к уведомлению');return this.db.adminAttentionReceipt.upsert({where:{alertId_audience_deviceId:{alertId:id,audience,deviceId:'read:'+actorId}},create:{alertId:id,audience,actorId,deviceId:'read:'+actorId,acknowledgedAt:new Date()},update:{acknowledgedAt:new Date()}});}
 }
