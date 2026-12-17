@@ -1,0 +1,31 @@
+name: Prepare the verified Admin APK for direct download
+on:
+  push:
+    branches: [admin-apk-2.3]
+    paths: [.github/workflows/admin_apk_download.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  download:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: intercity-panel-apks
+          run-id: 49988515313
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/admin-apk
+      - name: Verify the APK and name the download
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/admin-apk"
+          unzip -tq intercity-admin.apk
+          mv intercity-admin.apk InterCity-Admin-2.3.apk
+          sha256sum InterCity-Admin-2.3.apk
+      - uses: actions/upload-artifact@v7
+        with:
+          path: ${{ runner.temp }}/admin-apk/InterCity-Admin-2.3.apk
+          archive: false
+          if-no-files-found: error
