@@ -115,7 +115,7 @@ export async function monitorWhatsapp(db: PrismaService) {
     return state;
 }
 
-export async function sendRecoveryCode(db: PrismaService, digits: string, code: string, attemptId: string, test = false) {
+export async function sendRecoveryCode(db: PrismaService, digits: string, code: string, attemptId: string, test = false, expectedChat?: string) {
     let stage = 'contact';
     try {
         const recipient = await channelRequest('/api/contacts/check-exists?session=default&phone=' + encodeURIComponent(digits));
@@ -139,6 +139,13 @@ export async function sendRecoveryCode(db: PrismaService, digits: string, code: 
             }
         }
 
+        if (expectedChat) {
+            const matches = expectedChat.endsWith('@lid')
+                ? chatId === expectedChat
+                : expectedChat === digits + '@c.us' &&
+                    (chatId.endsWith('@lid') || chatId.split('@')[0] === digits);
+            if (!matches) throw new BadRequestException('WhatsApp не подтвердил, что номер аккаунта принадлежит этому диалогу');
+        }
         stage = 'send';
         const result = await channelRequest('/api/sendText', {
             session: 'default',

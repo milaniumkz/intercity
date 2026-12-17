@@ -49,6 +49,7 @@ test('test and recovery codes use the WhatsApp recipient ID, including LID conta
         whatsappCode: {
             count: async () => 0,
             create: async ({ data }) => { challenge = { ...data, used: false, attempts: 0 }; },
+            findFirst: async () => challenge?.initiatedByAdmin && !challenge.used ? challenge : null,
             findUnique: async () => challenge,
             updateMany: async () => {},
             update: async ({ data }) => Object.assign(challenge, data),
@@ -80,6 +81,17 @@ test('test and recovery codes use the WhatsApp recipient ID, including LID conta
     assert.equal(challenge.used, true);
     assert.equal(alerts[0].category, 'whatsapp-send');
     assert.doesNotMatch(JSON.stringify(alerts), new RegExp(phone));
+
+    sendStatus = 200;
+    const beforeAssistedSend = messages.length;
+    const issued = await auth.requestWhatsappCode(phone, chatId);
+    const reopened = await auth.requestWhatsappCode('+' + phone);
+    assert.equal(reopened.challenge, issued.challenge);
+    assert.equal(messages.length, beforeAssistedSend + 1);
+    const assistedCode = messages.at(-1).match(/^Код восстановления InterCity: (\d{6})\./)[1];
+    assert.match((await auth.verifyWhatsappCode(reopened.challenge, assistedCode)).grant, /^[a-f0-9]{64}$/);
+    await assert.rejects(auth.requestWhatsappCode(phone, '99999@lid'), { status: 400 });
+    assert.equal(messages.length, beforeAssistedSend + 1);
 });
 
 test('retries failed sessions after cooldown and leaves pairing and intentional logout alone', async t => {
