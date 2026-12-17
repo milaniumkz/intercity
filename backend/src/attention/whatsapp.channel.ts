@@ -112,6 +112,7 @@ export async function monitorWhatsapp(db: PrismaService) {
             logger.warn('Could not restart the failed WhatsApp session');
         }
     }
+    return state;
 }
 
 export async function sendRecoveryCode(db: PrismaService, digits: string, code: string, attemptId: string, test = false) {

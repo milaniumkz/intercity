@@ -6,9 +6,12 @@ import 'admin_dashboard_page.dart';
 import 'whatsapp_reply_templates.dart';
 
 class WhatsappDialogsPage extends StatefulWidget {
-  const WhatsappDialogsPage({super.key, this.initialChat, this.initialName});
+  const WhatsappDialogsPage({
+    super.key, this.initialChat, this.initialName, this.initialAlertId,
+  });
   final String? initialChat;
   final String? initialName;
+  final String? initialAlertId;
   @override
   State<WhatsappDialogsPage> createState() => _DialogsState();
 }
@@ -35,8 +38,7 @@ class _DialogsState extends State<WhatsappDialogsPage> {
     if (currentChat == null || sending) return;
     final selected = await chooseWhatsappReply(
       context,
-      customerName: widget.initialName == null || currentChat != widget.initialChat
-          ? title : widget.initialName!,
+      customerName: title == _unknownContact ? '' : title,
       operatorName: _operatorName,
     );
     if (!mounted || selected == null || chat != currentChat || sending) return;
@@ -62,6 +64,9 @@ class _DialogsState extends State<WhatsappDialogsPage> {
   Timer? timer;
   String? chat;
   String title = 'Диалоги WhatsApp';
+  static const _unknownContact = 'Диалог WhatsApp';
+  bool openingAlert = false;
+  bool alertFailed = false;
   String error = '';
   List rows = [];
   int request = 0;
@@ -81,10 +86,33 @@ class _DialogsState extends State<WhatsappDialogsPage> {
     chat = widget.initialChat;
     title = widget.initialName ?? title;
     unawaited(_loadOperatorName());
-    refresh();
+    if (widget.initialAlertId == null) {
+      refresh();
+    } else {
+      unawaited(_openAlert());
+    }
     timer = Timer.periodic(const Duration(seconds: 8), (_) {
-      if (!refreshing) refresh();
+      if (!refreshing && !openingAlert && !alertFailed) refresh();
     });
+  }
+
+  Future<void> _openAlert() async {
+    final id = Uri.encodeComponent(widget.initialAlertId!);
+    setState(() { openingAlert = true; alertFailed = false; error = ''; });
+    try {
+      final result = await AdminApiClient.instance.get('/admin/whatsapp/alerts/$id');
+      if (!mounted) return;
+      final data = result.data as Map;
+      open(data['chat'] as String, data['name'] as String? ?? _unknownContact);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        alertFailed = true;
+        error = 'Не удалось открыть диалог из уведомления.';
+      });
+    } finally {
+      if (mounted) setState(() => openingAlert = false);
+    }
   }
 
   Future<void> refresh() async {
@@ -143,6 +171,14 @@ class _DialogsState extends State<WhatsappDialogsPage> {
   Widget build(BuildContext context) => AdminShell(title:title,subtitle:'Личная переписка служебного номера',child:Column(children:[
     if(chat!=null) TextButton(onPressed:sending?null:()=>open(null,'Диалоги WhatsApp'),child:const Text('К списку диалогов')),
     if(error.isNotEmpty) Text(error),
+    if(openingAlert) const LinearProgressIndicator(),
+    if(alertFailed) Wrap(children: [
+      TextButton(onPressed: _openAlert, child: const Text('Повторить')),
+      TextButton(onPressed: () {
+        setState(() => alertFailed = false);
+        open(null, 'Диалоги WhatsApp');
+      }, child: const Text('К списку диалогов')),
+    ]),
     if (needsChannel)
       TextButton(
         onPressed: () => Navigator.pushNamed(context, '/whatsapp'),
