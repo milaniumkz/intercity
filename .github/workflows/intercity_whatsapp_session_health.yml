@@ -1,0 +1,52 @@
+name: Check WhatsApp session failure categories
+on:
+  push:
+    branches: [vps-intercity-space-audit]
+    paths: [.github/workflows/intercity_whatsapp_session_health.yml]
+permissions:
+  contents: read
+jobs:
+  health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    environment: production
+    steps:
+      - name: Inspect WhatsApp without exposing session or message data
+        env:
+          VPS_SSH_PRIVATE_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+          eval "$(ssh-agent -s)"
+          ssh-add - <<< "$VPS_SSH_PRIVATE_KEY"
+          ssh -o StrictHostKeyChecking=yes "$VPS_USER@$VPS_HOST" bash -s <<'REMOTE'
+          set -euo pipefail
+          container=$(docker ps -aq --filter label=com.docker.compose.service=whatsapp | head -1)
+          test -n "$container"
+          docker inspect --format 'WA_CONTAINER status={{.State.Status}} oom={{.State.OOMKilled}} restarting={{.RestartCount}} started={{.State.StartedAt}}' "$container"
+          docker inspect --format '{{range .Mounts}}{{if eq .Destination "/app/.sessions"}}WA_SESSION_MOUNT type={{.Type}} writable={{.RW}}{{end}}{{end}}' "$container"
+          docker logs --since 72h --tail 3000 "$container" 2>&1 | awk '
+            BEGIN { IGNORECASE=1 }
+            { line=tolower($0) }
+            line ~ /logged.out|logout|unpaired|revoked|unauthorized/ { revoked++ }
+            line ~ /target closed|session closed|browser.*disconnect|page crash|protocol error/ { browser++ }
+            line ~ /econnreset|etimedout|enotfound|net::|navigation timeout/ { network++ }
+            line ~ /scan_qr_code/ { qr++ }
+            line ~ /session.*failed|"status":"failed"/ { failed++ }
+            END { printf "WA_LOG_CATEGORIES revocation=%d browser=%d network=%d qr=%d failed=%d\n",revoked,browser,network,qr,failed }'
+          docker exec -i intercity-backend node <<'JS'
+          const key=process.env.WHATSAPP_CHANNEL_KEY;
+          (async()=>{
+            const r=await fetch('http://whatsapp:3000/api/sessions?all=true',{headers:{'X-Api-Key':key},signal:AbortSignal.timeout(8000)});
+            const xs=await r.json();
+            const raw=Array.isArray(xs)&&xs.find(x=>x.name==='default')?.status;
+            const state=['WORKING','FAILED','STOPPED','STARTING','SCAN_QR_CODE'].includes(raw)?raw:'UNKNOWN';
+            console.log('WA_STATUS',r.status,state);
+          })().catch(()=>{console.log('WA_STATUS unavailable');process.exitCode=1;});
+          JS
+          REMOTE
