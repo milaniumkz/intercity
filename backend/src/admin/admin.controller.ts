@@ -1,6 +1,7 @@
 import {randomInt,randomUUID} from 'crypto';
 import {PrismaService} from '../prisma.service';
 import {channelRequest, channelState, requireWorkingWhatsapp, sendRecoveryCode} from '../attention/whatsapp.channel';
+import {isDirectWhatsappChat, whatsappInboxCategory} from '../attention/whatsapp.inbox';
 import {AccountDeletionService} from '../auth/account-deletion.service';
 import { Controller, Get, Post, Body, Param, Patch, Delete, UseGuards, Request, ForbiddenException, Query, BadRequestException, Header, ServiceUnavailableException } from '@nestjs/common';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
@@ -18,7 +19,7 @@ export class AdminController {
     constructor(private adminService: AdminService, private taxService: TaxService, private accountDeletion:AccountDeletionService, private db:PrismaService) { }
 
     private directChat(id:string) {
-        if(typeof id!=='string'||!/^\d{5,20}@(c\.us|lid)$/.test(id)) throw new BadRequestException('Выберите личный диалог');
+        if(!isDirectWhatsappChat(id)) throw new BadRequestException('Выберите личный диалог');
         return encodeURIComponent(id);
     }
 
@@ -32,6 +33,21 @@ export class AdminController {
             throw new ServiceUnavailableException('WhatsApp не вернул список диалогов. Повторите загрузку.');
         }
         return chats.filter(c=>typeof c.id==='string' && /^\d+@(c\.us|lid)$/.test(c.id)).map(c=>({id:c.id,name:c.name||c.id.split('@')[0]}));
+    }
+
+    @Get('whatsapp/alerts/:id')
+    @Header('Cache-Control','no-store')
+    async whatsappAlert(@Request() req, @Param('id') id: string) {
+        await this.ensurePermission(req, 'settings.manage');
+        const alert = await this.db.adminAttention.findUnique({ where: { id } });
+        if (alert?.category !== whatsappInboxCategory || !isDirectWhatsappChat(alert.sourceId)) {
+            throw new ForbiddenException('Диалог недоступен');
+        }
+        const chat = alert.sourceId;
+        const user = chat.endsWith('@c.us') ? await this.db.user.findUnique({
+            where: { phone: '+' + chat.split('@')[0] }, select: { name: true },
+        }) : null;
+        return { chat, name: user?.name ?? null };
     }
 
     @Get('whatsapp/dialogs/:chat/messages')

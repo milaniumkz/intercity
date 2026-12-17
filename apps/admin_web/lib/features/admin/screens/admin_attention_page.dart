@@ -6,6 +6,7 @@ import 'admin_dashboard_page.dart';
 import 'admin_people_page.dart';
 
 const attentionCategories = {
+  'whatsapp-message': 'Сообщения WhatsApp',
   'whatsapp-channel': 'Подключение WhatsApp',
   'whatsapp-send': 'Отправка кодов WhatsApp',
   'identity': 'Видеопроверки',
