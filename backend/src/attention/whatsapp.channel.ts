@@ -1,4 +1,4 @@
-import { BadRequestException, Logger, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { PrismaService } from '../prisma.service';
 
@@ -41,6 +41,21 @@ export async function channelState() {
     return sessions.find(s => s.name === 'default')?.status || 'STOPPED';
 }
 
+export async function requireWorkingWhatsapp() {
+    const state = await channelState();
+    if (state === 'WORKING') return;
+    if (state === 'STARTING') {
+        throw new ConflictException('WhatsApp восстанавливает соединение. Повторите через несколько секунд.');
+    }
+    if (state === 'FAILED') {
+        throw new ConflictException('Соединение WhatsApp потеряно. Откройте «Канал WhatsApp» и нажмите «Восстановить соединение».');
+    }
+    if (state === 'SCAN_QR_CODE' || state === 'STOPPED') {
+        throw new ConflictException('WhatsApp требует подключения. Откройте «Канал WhatsApp».');
+    }
+    throw new ServiceUnavailableException('Не удалось подтвердить состояние канала WhatsApp. Попробуйте немного позже.');
+}
+
 export async function monitorWhatsapp(db: PrismaService) {
     if (!process.env.WHATSAPP_CHANNEL_KEY) return;
     const state = await channelState().catch(() => 'UNREACHABLE');
@@ -50,23 +65,24 @@ export async function monitorWhatsapp(db: PrismaService) {
         const wasOnline = previous?.value === 'WORKING';
         const recoveryKey = 'whatsapp.channel.recovery-armed';
         const marker = await tx.appSettings.findUnique({ where: { key: recoveryKey } });
-        const wasPaired = marker ? marker.value === 'true' : wasOnline;
+        const restartKey = 'whatsapp.channel.restart-at';
+        const lastRestart = state === 'FAILED'
+            ? await tx.appSettings.findUnique({ where: { key: restartKey } })
+            : null;
+        const wasPaired = marker ? marker.value === 'true' : wasOnline || !!lastRestart;
         let armed = wasPaired;
         let restartFailedSession = false;
         if (state === 'WORKING') armed = true;
         if (state === 'STOPPED' || state === 'SCAN_QR_CODE') armed = false;
         if (state === 'FAILED' && armed) {
-            const key = 'whatsapp.channel.restart-at';
-            const lastRestart = await tx.appSettings.findUnique({where:{key}});
             const now = Date.now();
-            if (now - (Number(lastRestart?.value) || 0) >= 30 * 60 * 1000) {
+            if (now - (Number(lastRestart?.value) || 0) >= 5 * 60 * 1000) {
                 const value = String(now);
-                await tx.appSettings.upsert({where:{key},create:{key,value},update:{value}});
+                await tx.appSettings.upsert({where:{key:restartKey},create:{key:restartKey,value},update:{value}});
                 restartFailedSession = true;
-                armed = false;
             }
         }
-        if (String(armed) !== (marker?.value ?? 'false')) {
+        if (!marker || String(armed) !== marker.value) {
             const value = String(armed);
             await tx.appSettings.upsert({
                 where: { key: recoveryKey },

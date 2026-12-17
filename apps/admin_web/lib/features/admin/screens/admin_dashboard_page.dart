@@ -2416,13 +2416,13 @@ class AdminShell extends StatelessWidget {
   static const _items = [
     ('/dashboard', 'Панель', Icons.grid_view_rounded),
     ('/drivers/review', 'Водители на проверке', Icons.fact_check_outlined),
+    ('/whatsapp', 'Канал WhatsApp', Icons.chat_outlined),
     ('/users', 'Пользователи', Icons.people_alt_outlined),
     ('/drivers', 'Водители', Icons.verified_user_outlined),
     ('/trip-register', 'Заказы и поездки', Icons.route_outlined),
     ('/cities', 'Города', Icons.location_city_outlined),
     ('/tariffs', 'Тарифы', Icons.sell_outlined),
     ('/whatsapp-dialogs', 'Диалоги WhatsApp', Icons.forum_outlined),
-    ('/whatsapp', 'Канал WhatsApp', Icons.chat_outlined),
     ('/settings', 'Настройки', Icons.tune_rounded),
     ('/topups', 'Пополнения', Icons.account_balance_wallet_outlined),
     ('/kaspi-payouts', 'Kaspi выводы', Icons.account_balance_wallet_outlined),
@@ -2476,6 +2476,13 @@ class AdminShell extends StatelessWidget {
                     ? null
                     : () => Navigator.pushNamed(context, '/drivers/review'),
                 icon: const Icon(Icons.fact_check_outlined),
+              ),
+              IconButton(
+                tooltip: 'Канал WhatsApp',
+                onPressed: route == '/whatsapp'
+                    ? null
+                    : () => Navigator.pushNamed(context, '/whatsapp'),
+                icon: const Icon(Icons.chat_outlined),
               ),
               const AdminAttentionBell(),
               const AdminRatingReviewBell(),

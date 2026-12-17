@@ -82,7 +82,7 @@ test('test and recovery codes use the WhatsApp recipient ID, including LID conta
     assert.doesNotMatch(JSON.stringify(alerts), new RegExp(phone));
 });
 
-test('recovers a failed session once and leaves pairing and intentional logout alone', async t => {
+test('retries failed sessions after cooldown and leaves pairing and intentional logout alone', async t => {
     const originalKey = process.env.WHATSAPP_CHANNEL_KEY;
     const originalFetch = global.fetch;
     process.env.WHATSAPP_CHANNEL_KEY = 'isolated-whatsapp-key';
@@ -125,13 +125,16 @@ test('recovers a failed session once and leaves pairing and intentional logout a
     assert.equal(restarts, 1);
     await monitorWhatsapp(db);
     assert.equal(restarts, 1);
+    settings.set('whatsapp.channel.restart-at', String(Date.now() - 6 * 60 * 1000));
+    await monitorWhatsapp(db);
+    assert.equal(restarts, 2);
 
     state = 'SCAN_QR_CODE';
     await monitorWhatsapp(db);
     assert.equal(alerts.at(-1).title, 'WhatsApp требует подключения');
     state = 'FAILED';
     await monitorWhatsapp(db);
-    assert.equal(restarts, 1);
+    assert.equal(restarts, 2);
 
     state = 'WORKING';
     await monitorWhatsapp(db);
@@ -140,14 +143,14 @@ test('recovers a failed session once and leaves pairing and intentional logout a
     settings.delete('whatsapp.channel.restart-at');
     state = 'FAILED';
     await monitorWhatsapp(db);
-    assert.equal(restarts, 1);
+    assert.equal(restarts, 2);
     settings.set('whatsapp.channel.restart-at', String(Date.now()));
 
     state = 'WORKING';
     await monitorWhatsapp(db);
     state = 'FAILED';
     await monitorWhatsapp(db);
-    assert.equal(restarts, 1);
+    assert.equal(restarts, 2);
 });
 
 test('admin WhatsApp dialogs report that pairing is required without calling chat overview', async t => {
