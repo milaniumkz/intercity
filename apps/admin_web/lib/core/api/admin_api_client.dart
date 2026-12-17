@@ -171,6 +171,8 @@ class AdminApiClient implements AdminApi {
       ..headers['Authorization'] = 'Bearer $token'
       ..extra[_retriedRequestKey] = true
       ..extra[_tokenSnapshotKey] = token;
+    final data = requestOptions.data;
+    if (data is FormData) requestOptions.data = data.clone();
     return _dio.fetch<dynamic>(requestOptions);
   }
 

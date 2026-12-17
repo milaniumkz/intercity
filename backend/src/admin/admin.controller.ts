@@ -1,10 +1,12 @@
+import { FileInterceptor } from '@nestjs/platform-express';
+import { isWhatsappPhoto, photoFormat, whatsappPhoto, whatsappUploadLimit } from '../attention/whatsapp.photos';
 import {randomInt,randomUUID} from 'crypto';
 import {PrismaService} from '../prisma.service';
 import {channelRequest, channelState, requireWorkingWhatsapp, sendRecoveryCode} from '../attention/whatsapp.channel';
 import {isDirectWhatsappChat, whatsappInboxCategory} from '../attention/whatsapp.inbox';
 import {AuthService} from '../auth/auth.service';
 import {AccountDeletionService} from '../auth/account-deletion.service';
-import { Controller, Get, Post, Body, Param, Patch, Delete, UseGuards, Request, ForbiddenException, Query, BadRequestException, Header, ServiceUnavailableException } from '@nestjs/common';
+import { Controller, Get, Post, Body, Param, Patch, Delete, UseGuards, Request, ForbiddenException, Query, BadRequestException, Header, ServiceUnavailableException, StreamableFile, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { AdminService } from './admin.service';
@@ -47,7 +49,7 @@ export class AdminController {
                 id: chat.id,
                 name: (phone && names.get(phone)) || chat.name || phone || chat.id.split('@')[0],
                 phone,
-                text: message ? this.whatsappPreview(message.body) : null,
+                text: message ? this.whatsappPreview(message.body, isWhatsappPhoto(message)) : null,
                 mine: message?.fromMe === true,
                 time: message?.timestamp ?? chat._chat?.timestamp ?? null,
                 unread: typeof count === 'number' && Number.isInteger(count) ? Math.max(0, count) : 0,
@@ -71,8 +73,8 @@ export class AdminController {
         return { chat, name: user?.name ?? null };
     }
 
-    private whatsappPreview(body: unknown) {
-        if (typeof body !== 'string' || !body.trim()) return 'Вложение';
+    private whatsappPreview(body: unknown, photo = false) {
+        if (typeof body !== 'string' || !body.trim()) return photo ? 'Фото' : 'Вложение';
         return /^(Тестовый код InterCity|Код восстановления InterCity):/.test(body.trimStart())
             ? 'Код подтверждения скрыт' : body;
     }
@@ -109,10 +111,45 @@ export class AdminController {
         await this.ensurePermission(req,'settings.manage');
         const rows=await channelRequest('/api/default/chats/'+this.directChat(chat)+'/messages?limit=50&downloadMedia=false');
         return rows.map(m => ({
-            id: m.id, mine: m.fromMe === true, time: m.timestamp, text: this.whatsappPreview(m.body),
+            id: m.id, mine: m.fromMe === true, time: m.timestamp, text: this.whatsappPreview(m.body, isWhatsappPhoto(m)),
+            photo: isWhatsappPhoto(m),
             quote: m.replyTo ? this.whatsappPreview(m.replyTo.body) : null,
             ack: typeof m.ack === 'number' ? m.ack : null,
         })).sort((a,b) => a.time-b.time);
+    }
+
+    @Get('whatsapp/dialogs/:chat/messages/:id/photo')
+    @Header('Cache-Control','private, no-store')
+    @Header('X-Content-Type-Options','nosniff')
+    async readWhatsappPhoto(@Request() req, @Param('chat') chat: string, @Param('id') id: string) {
+        await this.ensurePermission(req, 'settings.manage');
+        this.directChat(chat);
+        const { bytes, format } = await whatsappPhoto(chat, id);
+        return new StreamableFile(bytes, { type: format.mimetype, length: bytes.length });
+    }
+
+    @Post('whatsapp/dialogs/:chat/photos')
+    @UseGuards(ThrottlerGuard)
+    @Throttle({ default: { limit: 15, ttl: 60000 } })
+    @UseInterceptors(FileInterceptor('file', { limits: { fileSize: whatsappUploadLimit, files: 1, fields: 1, fieldSize: 4096 } }))
+    async sendWhatsappPhoto(@Request() req, @Param('chat') chat: string,
+        @UploadedFile() file: { buffer: Buffer } | undefined, @Body('caption') caption?: string) {
+        await this.ensurePermission(req, 'settings.manage');
+        this.directChat(chat);
+        const format = file?.buffer && photoFormat(file.buffer);
+        if (!file || !format) throw new BadRequestException('Выберите фото JPG, PNG или WebP размером до 5 МБ');
+        if (caption !== undefined && (typeof caption !== 'string' || caption.length > 1024)) {
+            throw new BadRequestException('Подпись к фото должна содержать не более 1024 символов');
+        }
+        const response = await channelRequest('/api/sendImage', {
+            session: 'default', chatId: chat,
+            file: { ...format, data: file.buffer.toString('base64') },
+            caption: caption?.trim() || '',
+        }, 20000);
+        if (!response?.id || response.ack === -1) {
+            throw new ServiceUnavailableException('WhatsApp не подтвердил отправку фото');
+        }
+        return { accepted: true };
     }
 
     @Post('whatsapp/dialogs/:chat/messages')
