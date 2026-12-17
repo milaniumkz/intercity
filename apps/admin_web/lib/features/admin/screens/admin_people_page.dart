@@ -164,6 +164,24 @@ class _AdminPeoplePageState extends State<AdminPeoplePage> {
   bool _loading = true, _initialized = false;
   String? _error;
   int _skip = 0, _total = 0, _request = 0;
+  List<Map<String, dynamic>> _locations = [];
+
+  Future<void> _loadLocations() async {
+    try {
+      final response = await AdminApiClient.instance.get(
+          '/admin/people/locations',
+          query: {if (widget.drivers) 'kind': 'driver'});
+      if (mounted) {
+        setState(() => _locations = (response.data as List?)
+                ?.map((row) => Map<String, dynamic>.from(row as Map))
+                .toList() ??
+            []);
+      }
+    } catch (_) {
+      // The directory remains usable while the location list is unavailable.
+    }
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -173,12 +191,14 @@ class _AdminPeoplePageState extends State<AdminPeoplePage> {
         ...((ModalRoute.of(context)?.settings.arguments as Map?)
                 ?.cast<String, dynamic>() ??
             {}),
+        if (!widget.reviewOnly) 'sort': 'city',
         if (widget.drivers) 'kind': 'driver',
         if (widget.reviewOnly) 'driverStatus': 'PENDING',
       };
       if (widget.reviewOnly) _filter.remove('approved');
       _search.text = '${_filter.remove('search') ?? ''}';
       _load();
+      if (!widget.reviewOnly) _loadLocations();
     }
   }
 
@@ -240,7 +260,9 @@ class _AdminPeoplePageState extends State<AdminPeoplePage> {
         r = await fetch();
       } on DioException catch (error) {
         final status = error.response?.statusCode;
-        if (status != 502 && status != 503 && status != 504 &&
+        if (status != 502 &&
+            status != 503 &&
+            status != 504 &&
             error.type != DioExceptionType.connectionError) {
           rethrow;
         }
@@ -360,6 +382,26 @@ class _AdminPeoplePageState extends State<AdminPeoplePage> {
               }),
           const SizedBox(height: 14),
           Wrap(spacing: 12, runSpacing: 12, children: [
+            if (!widget.reviewOnly)
+              ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 290),
+                  child: DropdownButton<String>(
+                    isExpanded: true,
+                    value: _filter['cityId'] ?? '',
+                    items: [
+                      const DropdownMenuItem(
+                          value: '', child: Text('Все города')),
+                      const DropdownMenuItem(
+                          value: 'UNKNOWN', child: Text('Город не определён')),
+                      for (final city in _locations)
+                        DropdownMenuItem(
+                            value: city['id'] as String,
+                            child: Text(
+                                '${city['name']}${city['region'] == null ? '' : ' · ${city['region']}'}',
+                                overflow: TextOverflow.ellipsis)),
+                    ],
+                    onChanged: (value) => _change('cityId', value),
+                  )),
             if (!widget.drivers)
               DropdownButton<String>(
                   value: _filter['kind'] ?? '',

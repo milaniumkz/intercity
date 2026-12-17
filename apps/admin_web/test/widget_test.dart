@@ -212,16 +212,24 @@ void main() {
     await tester.tap(find.widgetWithText(OutlinedButton, 'Отклонить').first);
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Уведомления').last);
+    await tester.tap(find.text('Push-рассылки').last);
     await tester.pumpAndSettle();
     await tester.enterText(
         find.widgetWithText(TextField, 'Заголовок'), 'Promo');
     await tester.enterText(find.widgetWithText(TextField, 'Текст'), 'Body');
     await tester.tap(_buttonFinder('Создать кампанию'));
     await tester.pumpAndSettle();
-    await tester.tap(_buttonFinder('В очередь').first);
+    final send = _buttonFinder('В очередь').last;
+    await tester.ensureVisible(send);
+    await tester.tap(send);
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(OutlinedButton, 'Повторить').first);
+    await tester.tap(find.text('Отправить'));
+    await tester.pumpAndSettle();
+    final retry = find.widgetWithText(OutlinedButton, 'Повторить').first;
+    await tester.ensureVisible(retry);
+    await tester.tap(retry);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Отправить'));
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('Финансовый аудит').last);
@@ -259,7 +267,7 @@ void main() {
     expect(api.calls, contains('POST /admin/tariffs/city'));
     expect(api.calls, contains('POST /admin/topups/topup-1/approve'));
     expect(api.calls, contains('POST /admin/payouts/payout-1/approve'));
-    expect(api.calls, contains('POST /admin/notifications/campaign-1/send'));
+    expect(api.calls, contains('POST /admin/notifications/campaign-2/send'));
     expect(api.calls, contains('POST /admin/notifications/jobs/job-1/requeue'));
     expect(api.calls, contains('PATCH /admin/orders/order-1'));
   });
@@ -431,7 +439,9 @@ class _FakeAdminApi implements AdminApi {
     }
     if (path == '/admin/notifications') {
       return _response(path, [
-        {'id': 'campaign-1', 'title': 'Sale', 'body': 'Today', 'isSent': false}
+        {'id': 'campaign-1', 'title': 'Sale', 'body': 'Today', 'isSent': false, 'audience': 'ALL'},
+        {'id': 'campaign-2', 'title': 'New', 'body': 'Today', 'isSent': false, 'audience': 'ALL'},
+
       ]);
     }
     if (path == '/admin/notifications/jobs') {
@@ -506,6 +516,7 @@ class _FakeAdminApi implements AdminApi {
   Future<Response<dynamic>> post(String path, {data}) async {
     calls.add('POST $path');
     if (path == '/admin/settings') lastSavedSetting = data;
+    if (path == '/admin/notifications/preview') return _response(path, {'users': 5, 'devices': 4});
     return _response(path, {'ok': true});
   }
 
