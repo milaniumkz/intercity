@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
 import 'admin_attention_page.dart';
 import '../widgets/finance_dashboard.dart';
@@ -2402,7 +2403,11 @@ class _AdminNotificationsPageState extends State<AdminNotificationsPage> {
       await task();
     } catch (e) {
       if (!mounted) return;
-      setState(() => _message = 'Не удалось выполнить действие «$action»: $e');
+      final reason = e is DioException ? e.response?.data : null;
+      final message = reason is Map ? reason['message'] : null;
+      setState(() => _message = message is String
+          ? message
+          : 'Не удалось выполнить действие «$action».');
     } finally {
       if (mounted) {
         setState(() => _busyAction = null);
@@ -2465,6 +2470,7 @@ class _AdminNotificationsPageState extends State<AdminNotificationsPage> {
           'body': _bodyCtrl.text.trim(),
           ..._filters(),
         });
+        if (!mounted) return;
         _titleCtrl.clear();
         _bodyCtrl.clear();
         await _load();

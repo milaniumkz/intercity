@@ -66,7 +66,7 @@ export function campaignRecipients(target: ReturnType<typeof campaignTargeting>,
     if (target.audience === 'DRIVER') conditions.push(Prisma.sql`driver.id IS NOT NULL`);
     if (target.driverStatus !== 'ANY') {
         const online = Prisma.sql`COALESCE(online."isOnline" AND
-            COALESCE(online."lastLocationAt", online."updatedAt") >= ${new Date(now.getTime() - 300000)}, false)`;
+            GREATEST(online."lastLocationAt", online."updatedAt") >= ${new Date(now.getTime() - 300000)}, false)`;
         conditions.push(Prisma.sql`driver.status IN ('ACTIVE','APPROVED') AND ${target.driverStatus === 'ONLINE' ? online : Prisma.sql`NOT (${online})`}`);
     }
     if (target.orderActivity !== 'ANY') {

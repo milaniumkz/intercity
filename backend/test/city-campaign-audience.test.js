@@ -44,6 +44,7 @@ test('campaign filters combine locations, dispatchable drivers and both order st
         drivers.push(driver.id);
         await db.driverOnline.create({ data: {
             driverId: driver.id, isOnline: online, lastLocationAt: new Date(Date.now() - age),
+            updatedAt: new Date(Date.now() - age),
         } });
     };
     await makeDriver(city, true, 0);
