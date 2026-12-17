@@ -4,8 +4,10 @@ import '../../../core/api/admin_api_client.dart';
 import '../../../core/services/identity_push.dart';
 import 'admin_dashboard_page.dart';
 import 'admin_people_page.dart';
+import 'admin_attention_details.dart';
 
 const attentionCategories = {
+  'whatsapp-message': 'Сообщения WhatsApp',
   'whatsapp-channel': 'Подключение WhatsApp',
   'whatsapp-send': 'Отправка кодов WhatsApp',
   'identity': 'Видеопроверки',
@@ -76,8 +78,10 @@ class _AdminAttentionBellState extends State<AdminAttentionBell> {
 }
 
 class AdminAttentionPage extends StatefulWidget {
-  const AdminAttentionPage({super.key, this.initialCategory});
+  const AdminAttentionPage(
+      {super.key, this.initialCategory, this.initialAlertId});
   final String? initialCategory;
+  final String? initialAlertId;
   @override
   State<AdminAttentionPage> createState() => _AdminAttentionPageState();
 }
@@ -97,7 +101,23 @@ class _AdminAttentionPageState extends State<AdminAttentionPage> {
       _category = widget.initialCategory!;
     }
     _load();
+    final alert = widget.initialAlertId;
+    if (alert != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _openDetails(alert);
+      });
+    }
     _timer = Timer.periodic(const Duration(seconds: 5), (_) => _load());
+  }
+
+  Future<void> _openDetails(String id) async {
+    final action = await showDialog<Object>(
+      context: context,
+      builder: (_) => AdminAttentionDetails(id: id),
+    );
+    if (!mounted) return;
+    if (action is String) await Navigator.pushNamed(context, action);
+    if (mounted && action != null) _load();
   }
 
   @override
@@ -232,55 +252,7 @@ class _AdminAttentionPageState extends State<AdminAttentionPage> {
                 '${recordTime(row['createdAt'])} · ${attentionCategories[row['category']] ?? row['category']} · ${row['resolvedAt'] == null ? 'Ожидает действий' : 'Обработано'}'),
             Wrap(spacing: 12, children: [
               FilledButton(
-                  onPressed: () async {
-                    final target = '${row['adminRoute']}';
-                    if (target == '/attention') {
-                      try {
-                        final response = await AdminApiClient.instance
-                            .get('/admin/attention/${row['id']}/details');
-                        if (!context.mounted) return;
-                        final details = response.data;
-                        await showDialog<void>(
-                            context: context,
-                            builder: (d) => AlertDialog(
-                                    title: Text('${details['title']}'),
-                                    content: SingleChildScrollView(
-                                        child: Column(
-                                            mainAxisSize: MainAxisSize.min,
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
-                                            children: [
-                                          Text('${details['description']}'),
-                                          const SizedBox(height: 12),
-                                          SelectableText(
-                                              '${details['technicalUrl']}')
-                                        ])),
-                                    actions: [
-                                      if (details['userId'] != null)
-                                        TextButton(
-                                            onPressed: () {
-                                              Navigator.pop(d);
-                                              Navigator.pushNamed(
-                                                  context, '/person',
-                                                  arguments: {
-                                                    'id': details['userId']
-                                                  });
-                                            },
-                                            child: const Text('Пользователь')),
-                                      TextButton(
-                                          onPressed: () => Navigator.pop(d),
-                                          child: const Text('Закрыть'))
-                                    ]));
-                      } catch (e) {
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(content: Text(recordError(e))));
-                        }
-                      }
-                    } else {
-                      Navigator.pushNamed(context, target);
-                    }
-                  },
+                  onPressed: () => _openDetails('${row['id']}'),
                   child: const Text('Открыть')),
               OutlinedButton(
                   onPressed: row['read'] == true

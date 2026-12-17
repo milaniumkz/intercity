@@ -1,3 +1,4 @@
+import { campaignTargeting, countCampaignRecipients, storedCampaignTarget, userCities } from './campaign-audience';
 import { driverReviewDocuments } from '../common/driver-review-documents';
 import { APP_UI_KEY, parseAppUiSettings } from '../common/app-ui-settings';
 import { DRIVER_ACTIVITY_ENABLED_KEY } from '../common/driver-performance';
@@ -548,17 +549,29 @@ export class AdminService {
         }
     }
 
+    async getCampaignLocations() {
+        return userCities(this.prisma);
+    }
+
+    async previewNotificationCampaign(input: Record<string, unknown>) {
+        const target = campaignTargeting(input);
+        return countCampaignRecipients(this.prisma, target);
+    }
+
     async createNotificationCampaign(data: Record<string, unknown>, adminId?: string) {
+        const title = typeof data.title === 'string' ? data.title.trim() : '';
+        const body = typeof data.body === 'string' ? data.body.trim() : '';
+        if (!title || title.length > 100 || !body || body.length > 500) {
+            throw new BadRequestException('Заголовок должен содержать от 1 до 100 символов, текст — от 1 до 500');
+        }
+        const { audience, ...targeting } = campaignTargeting({
+            ...data, ...(data.cityId ? { cityIds: [data.cityId] } : {}),
+        });
         let created: any;
         try {
             created = await (this.prisma as any).notificationCampaign.create({
                 data: {
-                    title: (data['title'] ?? '').toString(),
-                    body: (data['body'] ?? '').toString(),
-                    audience: (data['audience'] ?? 'ALL').toString().toUpperCase(),
-                    cityId: data['cityId']?.toString() || null,
-                    isSent: data['isSent'] === true,
-                    sentAt: data['isSent'] === true ? new Date() : null,
+                    title, body, audience, targeting,
                     createdById: adminId ?? null,
                 },
             });
@@ -581,17 +594,21 @@ export class AdminService {
     }
 
     async updateNotificationCampaign(id: string, data: Record<string, unknown>) {
-        const payload: Record<string, unknown> = {};
-        if (data['title'] != null) payload['title'] = data['title']?.toString();
-        if (data['body'] != null) payload['body'] = data['body']?.toString();
-        if (data['audience'] != null) payload['audience'] = data['audience']?.toString().toUpperCase();
-        if (data['cityId'] != null) payload['cityId'] = data['cityId']?.toString() || null;
-        if (data['isSent'] != null) {
-            payload['isSent'] = data['isSent'] === true;
-            if (data['isSent'] === true) {
-                payload['sentAt'] = new Date();
-            }
+        const campaign = await this.prisma.notificationCampaign.findUnique({ where: { id } });
+        if (!campaign) throw new NotFoundException('Рассылка не найдена');
+        if (await this.prisma.notificationDispatchJob.count({ where: { campaignId: id } })) {
+            throw new BadRequestException('Рассылку, поставленную в очередь, нельзя менять');
         }
+        const previous = storedCampaignTarget(campaign);
+        const { audience, ...targeting } = campaignTargeting({
+            ...previous, ...data, ...(data.cityId != null ? { cityIds: data.cityId ? [data.cityId] : [] } : {}),
+        });
+        const title = data.title == null ? campaign.title : String(data.title).trim();
+        const body = data.body == null ? campaign.body : String(data.body).trim();
+        if (!title || title.length > 100 || !body || body.length > 500) {
+            throw new BadRequestException('Проверьте заголовок и текст рассылки');
+        }
+        const payload = { title, body, audience, targeting, cityId: null };
         let updated: any;
         try {
             updated = await (this.prisma as any).notificationCampaign.update({
@@ -670,8 +687,8 @@ export class AdminService {
     async requeueNotificationDispatchJob(jobId: string) {
         const job = await this.notificationDispatchService.getJob(jobId);
         if (!job) throw new NotFoundException('Dispatch job not found');
-        if (job.status !== 'FAILED') {
-            throw new BadRequestException('Only FAILED jobs can be requeued');
+        if (job.status !== 'FAILED' || job.successCount > 0) {
+            throw new BadRequestException('Повтор доступен только если push-сервис не принял ни одного сообщения');
         }
         const queued = await this.notificationDispatchService.enqueue(job.campaignId, {
             retryCount: (job.retryCount ?? 0) + 1,

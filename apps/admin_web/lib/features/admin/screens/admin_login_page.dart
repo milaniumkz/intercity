@@ -10,6 +10,7 @@ String? adminPanelDestination(String path) {
   if (uri == null || uri.hasAuthority || uri.hasScheme) return null;
   const sections = {
     '/attention',
+    '/notifications',
     '/drivers',
     '/drivers/review',
     '/finance-audit',

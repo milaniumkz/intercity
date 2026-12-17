@@ -13,6 +13,6 @@ test('registration ignores invalid and erased invitations and preserves valid at
   const tx={user:{create:async({data})=>{created=data;return{id:'fixture',...data,mustChangePassword:false}}},wallet:{create:async()=>{wallet=true}}};
   service.prisma={user:{findUnique:async({where})=>where.phone?null:where.refCode==='LIVE42'?{refCode:'LIVE42',phone:'+77000000000',cityId:'city'}:where.refCode==='ERASED'?{refCode:'ERASED',phone:'erased:fixture'}:null},$transaction:fn=>fn(tx)};
   const result=await service.register({phone:'+77000000001',password:'123456',name:'Fixture',referralCode:code});
-  assert.equal(created.referredBy,expected);assert(wallet);assert.equal(result.user.refCode,'OWN123');assert.equal(created.cityId,expected?'city':null);
+  assert.equal(created.referredBy,expected);assert(wallet);assert.equal(result.user.refCode,'OWN123');assert.equal(created.cityId,null);
  }
 });

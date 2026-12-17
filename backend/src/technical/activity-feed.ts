@@ -3,7 +3,7 @@ import {recordPage,recordDates} from '../admin/customer-records';
 export function humanAction(action:string){
  const value=String(action||'');
  const rules:Array<[RegExp,string]>=[
- [/auth\/register/,'Регистрация аккаунта'],[/auth\/login/,'Вход в аккаунт'],[/auth\/(reset-password|identity\/reset-password)/,'Восстановление пароля'],
+ [/auth\/register/,'Регистрация аккаунта'],[/auth\/(?:admin\/)?login/,'Вход в аккаунт'],[/auth\/recovery\/whatsapp/,'Восстановление доступа через WhatsApp'],[/auth\/(reset-password|identity\/reset-password)/,'Восстановление пароля'],
  [/auth\/identity\/.*\/video/,'Отправка видеозаписи'],[/auth\/identity\/enroll/,'Начало первичной видеопроверки'],[/auth\/identity\/recovery/,'Начало восстановления по лицу'],[/auth\/identity\/driver-consent/,'Согласие на сверку документов'],
  [/driver\/docs\/upload/,'Загрузка документа водителя'],[/driver\/docs\/(complete|compare)/,'Отправка документов на проверку'],[/driver\/.*service-modes/,'Выбор типов заказов'],[/driver\/profile/,'Заполнение анкеты водителя'],[/driver\/online/,'Выход на линию или завершение работы'],
  [/intercity\/requests.*offers/,'Предложение цены пассажиру'],[/intercity\/requests.*accept/,'Выбор водителя'],[/intercity\/requests.*cancel/,'Отмена междугородней заявки'],[/intercity\/requests.*status/,'Изменение этапа поездки'],[/intercity\/requests/,'Междугородняя заявка'],

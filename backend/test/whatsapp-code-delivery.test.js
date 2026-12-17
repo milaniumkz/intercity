@@ -49,6 +49,7 @@ test('test and recovery codes use the WhatsApp recipient ID, including LID conta
         whatsappCode: {
             count: async () => 0,
             create: async ({ data }) => { challenge = { ...data, used: false, attempts: 0 }; },
+            findFirst: async () => challenge?.initiatedByAdmin && !challenge.used ? challenge : null,
             findUnique: async () => challenge,
             updateMany: async () => {},
             update: async ({ data }) => Object.assign(challenge, data),
@@ -80,9 +81,20 @@ test('test and recovery codes use the WhatsApp recipient ID, including LID conta
     assert.equal(challenge.used, true);
     assert.equal(alerts[0].category, 'whatsapp-send');
     assert.doesNotMatch(JSON.stringify(alerts), new RegExp(phone));
+
+    sendStatus = 200;
+    const beforeAssistedSend = messages.length;
+    const issued = await auth.requestWhatsappCode(phone, chatId);
+    const reopened = await auth.requestWhatsappCode('+' + phone);
+    assert.equal(reopened.challenge, issued.challenge);
+    assert.equal(messages.length, beforeAssistedSend + 1);
+    const assistedCode = messages.at(-1).match(/^Код восстановления InterCity: (\d{6})\./)[1];
+    assert.match((await auth.verifyWhatsappCode(reopened.challenge, assistedCode)).grant, /^[a-f0-9]{64}$/);
+    await assert.rejects(auth.requestWhatsappCode(phone, '99999@lid'), { status: 400 });
+    assert.equal(messages.length, beforeAssistedSend + 1);
 });
 
-test('recovers a failed session once and leaves pairing and intentional logout alone', async t => {
+test('retries failed sessions after cooldown and leaves pairing and intentional logout alone', async t => {
     const originalKey = process.env.WHATSAPP_CHANNEL_KEY;
     const originalFetch = global.fetch;
     process.env.WHATSAPP_CHANNEL_KEY = 'isolated-whatsapp-key';
@@ -97,11 +109,15 @@ test('recovers a failed session once and leaves pairing and intentional logout a
     const alerts = [];
     let state = 'STARTING';
     let restarts = 0;
+    let browserHealthy = true;
     global.fetch = async (url, request) => {
         if (request.method === 'POST') {
             assert.match(url, /\/api\/sessions\/default\/restart$/);
             restarts++;
             return Response.json({});
+        }
+        if (url.includes('/chats/overview')) {
+            return Response.json(browserHealthy ? [] : {}, { status: browserHealthy ? 200 : 503 });
         }
         return Response.json([{ name: 'default', status: state }]);
     };
@@ -125,13 +141,16 @@ test('recovers a failed session once and leaves pairing and intentional logout a
     assert.equal(restarts, 1);
     await monitorWhatsapp(db);
     assert.equal(restarts, 1);
+    settings.set('whatsapp.channel.restart-at', String(Date.now() - 6 * 60 * 1000));
+    await monitorWhatsapp(db);
+    assert.equal(restarts, 2);
 
     state = 'SCAN_QR_CODE';
     await monitorWhatsapp(db);
     assert.equal(alerts.at(-1).title, 'WhatsApp требует подключения');
     state = 'FAILED';
     await monitorWhatsapp(db);
-    assert.equal(restarts, 1);
+    assert.equal(restarts, 2);
 
     state = 'WORKING';
     await monitorWhatsapp(db);
@@ -140,14 +159,28 @@ test('recovers a failed session once and leaves pairing and intentional logout a
     settings.delete('whatsapp.channel.restart-at');
     state = 'FAILED';
     await monitorWhatsapp(db);
-    assert.equal(restarts, 1);
+    assert.equal(restarts, 2);
     settings.set('whatsapp.channel.restart-at', String(Date.now()));
 
     state = 'WORKING';
     await monitorWhatsapp(db);
     state = 'FAILED';
     await monitorWhatsapp(db);
-    assert.equal(restarts, 1);
+    assert.equal(restarts, 2);
+
+    state = 'WORKING';
+    browserHealthy = false;
+    settings.set('whatsapp.channel.restart-at', String(Date.now() - 6 * 60 * 1000));
+    await monitorWhatsapp(db);
+    assert.equal(restarts, 2);
+    settings.set('whatsapp.channel.stalled-since', String(Date.now() - 91000));
+    assert.equal(await monitorWhatsapp(db), 'DEGRADED');
+    assert.equal(restarts, 3);
+    await monitorWhatsapp(db);
+    assert.equal(restarts, 3);
+    browserHealthy = true;
+    assert.equal(await monitorWhatsapp(db), 'WORKING');
+    assert.equal(settings.get('whatsapp.channel.stalled-since'), '0');
 });
 
 test('admin WhatsApp dialogs report that pairing is required without calling chat overview', async t => {

@@ -1,8 +1,12 @@
+import { FileInterceptor } from '@nestjs/platform-express';
+import { isWhatsappPhoto, photoFormat, whatsappPhoto, whatsappUploadLimit } from '../attention/whatsapp.photos';
 import {randomInt,randomUUID} from 'crypto';
 import {PrismaService} from '../prisma.service';
-import {channelRequest, channelState, sendRecoveryCode} from '../attention/whatsapp.channel';
+import {channelRequest, channelState, requireWorkingWhatsapp, sendRecoveryCode} from '../attention/whatsapp.channel';
+import {isDirectWhatsappChat, whatsappInboxCategory} from '../attention/whatsapp.inbox';
+import {AuthService} from '../auth/auth.service';
 import {AccountDeletionService} from '../auth/account-deletion.service';
-import { Controller, Get, Post, Body, Param, Patch, Delete, UseGuards, Request, ForbiddenException, Query, BadRequestException, ConflictException, Header, ServiceUnavailableException } from '@nestjs/common';
+import { Controller, Get, Post, Body, Param, Patch, Delete, UseGuards, Request, ForbiddenException, Query, BadRequestException, Header, ServiceUnavailableException, StreamableFile, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { AdminService } from './admin.service';
@@ -15,10 +19,10 @@ import { MonthlyBasisDto, RemittanceDto, TaxSettingsDto, VerifyTaxProfileDto } f
 @UseGuards(JwtAuthGuard)
 @ApiBearerAuth()
 export class AdminController {
-    constructor(private adminService: AdminService, private taxService: TaxService, private accountDeletion:AccountDeletionService, private db:PrismaService) { }
+    constructor(private adminService: AdminService, private taxService: TaxService, private accountDeletion:AccountDeletionService, private db:PrismaService, private auth:AuthService) { }
 
     private directChat(id:string) {
-        if(typeof id!=='string'||!/^\d{5,20}@(c\.us|lid)$/.test(id)) throw new BadRequestException('Выберите личный диалог');
+        if(!isDirectWhatsappChat(id)) throw new BadRequestException('Выберите личный диалог');
         return encodeURIComponent(id);
     }
 
@@ -26,17 +30,79 @@ export class AdminController {
     @Header('Cache-Control','no-store')
     async whatsappDialogs(@Request() req) {
         await this.ensurePermission(req,'settings.manage');
-        const state = await channelState();
-        if (state !== 'WORKING') {
-            throw new ConflictException(state === 'STARTING'
-                ? 'WhatsApp подключается. Повторите загрузку диалогов немного позже.'
-                : 'WhatsApp не подключён. Откройте «Канал WhatsApp» и восстановите привязку.');
-        }
+        await requireWorkingWhatsapp();
         const chats = await channelRequest('/api/default/chats/overview?limit=100', undefined, 15000);
         if (!Array.isArray(chats)) {
             throw new ServiceUnavailableException('WhatsApp не вернул список диалогов. Повторите загрузку.');
         }
-        return chats.filter(c=>typeof c.id==='string' && /^\d+@(c\.us|lid)$/.test(c.id)).map(c=>({id:c.id,name:c.name||c.id.split('@')[0]}));
+        const direct = chats.filter(c => isDirectWhatsappChat(c?.id));
+        const phones = direct.filter(c => c.id.endsWith('@c.us')).map(c => '+' + c.id.split('@')[0]);
+        const users = phones.length ? await this.db.user.findMany({
+            where: { phone: { in: phones } }, select: { phone: true, name: true },
+        }) : [];
+        const names = new Map(users.map(user => [user.phone, user.name]));
+        return direct.map(chat => {
+            const message = chat.lastMessage;
+            const phone = chat.id.endsWith('@c.us') ? '+' + chat.id.split('@')[0] : null;
+            const count = chat.unreadCount ?? chat._chat?.unreadCount;
+            return {
+                id: chat.id,
+                name: (phone && names.get(phone)) || chat.name || phone || chat.id.split('@')[0],
+                phone,
+                text: message ? this.whatsappPreview(message.body, isWhatsappPhoto(message)) : null,
+                mine: message?.fromMe === true,
+                time: message?.timestamp ?? chat._chat?.timestamp ?? null,
+                unread: typeof count === 'number' && Number.isInteger(count) ? Math.max(0, count) : 0,
+            };
+        }).sort((a, b) => (b.time ?? 0) - (a.time ?? 0));
+
+    }
+
+    @Get('whatsapp/alerts/:id')
+    @Header('Cache-Control','no-store')
+    async whatsappAlert(@Request() req, @Param('id') id: string) {
+        await this.ensurePermission(req, 'settings.manage');
+        const alert = await this.db.adminAttention.findUnique({ where: { id } });
+        if (alert?.category !== whatsappInboxCategory || !isDirectWhatsappChat(alert.sourceId)) {
+            throw new ForbiddenException('Диалог недоступен');
+        }
+        const chat = alert.sourceId;
+        const user = chat.endsWith('@c.us') ? await this.db.user.findUnique({
+            where: { phone: '+' + chat.split('@')[0] }, select: { name: true },
+        }) : null;
+        return { chat, name: user?.name ?? null };
+    }
+
+    private whatsappPreview(body: unknown, photo = false) {
+        if (typeof body !== 'string' || !body.trim()) return photo ? 'Фото' : 'Вложение';
+        return /^(Тестовый код InterCity|Код восстановления InterCity):/.test(body.trimStart())
+            ? 'Код подтверждения скрыт' : body;
+    }
+
+    @Post('whatsapp/dialogs/:chat/recovery-code')
+    @UseGuards(ThrottlerGuard)
+    @Throttle({ default: { limit: 8, ttl: 60000 } })
+    async sendWhatsappRecovery(@Request() req, @Param('chat') chat: string) {
+        await this.ensurePermission(req, 'settings.manage');
+        await this.ensurePermission(req, 'users.manage');
+        const address = this.directChat(chat);
+        await requireWorkingWhatsapp();
+        const phoneAddress = chat.endsWith('@lid')
+            ? (await channelRequest('/api/default/lids/' + address))?.pn
+            : chat;
+        if (typeof phoneAddress !== 'string' || !/^7\d{10}@(c\.us|s\.whatsapp\.net)$/.test(phoneAddress)) {
+            throw new BadRequestException('WhatsApp не подтвердил номер телефона этого диалога');
+        }
+        await this.runTracked(req, 'user.recovery.whatsapp', undefined, undefined, () =>
+            this.auth.requestWhatsappCode(phoneAddress.split('@')[0], chat));
+        return { success: true };
+    }
+
+    @Post('whatsapp/dialogs/:chat/read')
+    async markWhatsappRead(@Request() req, @Param('chat') chat: string) {
+        await this.ensurePermission(req, 'settings.manage');
+        await channelRequest('/api/default/chats/' + this.directChat(chat) + '/messages/read', {});
+        return { success: true };
     }
 
     @Get('whatsapp/dialogs/:chat/messages')
@@ -44,14 +110,46 @@ export class AdminController {
     async whatsappMessages(@Request() req,@Param('chat') chat:string) {
         await this.ensurePermission(req,'settings.manage');
         const rows=await channelRequest('/api/default/chats/'+this.directChat(chat)+'/messages?limit=50&downloadMedia=false');
-        const preview = (body: unknown) => typeof body === 'string' && body
-            ? (/^(Тестовый код InterCity|Код восстановления InterCity):/.test(body) ? 'Код подтверждения скрыт' : body)
-            : 'Вложение';
         return rows.map(m => ({
-            id: m.id, mine: m.fromMe === true, time: m.timestamp, text: preview(m.body),
-            quote: m.replyTo ? preview(m.replyTo.body) : null,
+            id: m.id, mine: m.fromMe === true, time: m.timestamp, text: this.whatsappPreview(m.body, isWhatsappPhoto(m)),
+            photo: isWhatsappPhoto(m),
+            quote: m.replyTo ? this.whatsappPreview(m.replyTo.body) : null,
             ack: typeof m.ack === 'number' ? m.ack : null,
         })).sort((a,b) => a.time-b.time);
+    }
+
+    @Get('whatsapp/dialogs/:chat/messages/:id/photo')
+    @Header('Cache-Control','private, no-store')
+    @Header('X-Content-Type-Options','nosniff')
+    async readWhatsappPhoto(@Request() req, @Param('chat') chat: string, @Param('id') id: string) {
+        await this.ensurePermission(req, 'settings.manage');
+        this.directChat(chat);
+        const { bytes, format } = await whatsappPhoto(chat, id);
+        return new StreamableFile(bytes, { type: format.mimetype, length: bytes.length });
+    }
+
+    @Post('whatsapp/dialogs/:chat/photos')
+    @UseGuards(ThrottlerGuard)
+    @Throttle({ default: { limit: 15, ttl: 60000 } })
+    @UseInterceptors(FileInterceptor('file', { limits: { fileSize: whatsappUploadLimit, files: 1, fields: 1, fieldSize: 4096 } }))
+    async sendWhatsappPhoto(@Request() req, @Param('chat') chat: string,
+        @UploadedFile() file: { buffer: Buffer } | undefined, @Body('caption') caption?: string) {
+        await this.ensurePermission(req, 'settings.manage');
+        this.directChat(chat);
+        const format = file?.buffer && photoFormat(file.buffer);
+        if (!file || !format) throw new BadRequestException('Выберите фото JPG, PNG или WebP размером до 5 МБ');
+        if (caption !== undefined && (typeof caption !== 'string' || caption.length > 1024)) {
+            throw new BadRequestException('Подпись к фото должна содержать не более 1024 символов');
+        }
+        const response = await channelRequest('/api/sendImage', {
+            session: 'default', chatId: chat,
+            file: { ...format, data: file.buffer.toString('base64') },
+            caption: caption?.trim() || '',
+        }, 20000);
+        if (!response?.id || response.ack === -1) {
+            throw new ServiceUnavailableException('WhatsApp не подтвердил отправку фото');
+        }
+        return { accepted: true };
     }
 
     @Post('whatsapp/dialogs/:chat/messages')
@@ -72,8 +170,12 @@ export class AdminController {
     @Header('Cache-Control','no-store')
     async whatsapp(@Request() req) {
         await this.ensurePermission(req,'settings.manage');
-        const status = await channelState();
-        const qr = status === 'SCAN_QR_CODE' ? await channelRequest('/api/default/auth/qr') : null;
+        const reported = await channelState();
+        const monitored = reported === 'WORKING'
+            ? await this.db.appSettings.findUnique({ where: { key: 'whatsapp.channel.state' } })
+            : null;
+        const status = monitored?.value === 'DEGRADED' ? 'DEGRADED' : reported;
+        const qr = status === 'SCAN_QR_CODE' ? await channelRequest('/api/default/auth/qr').catch(() => null) : null;
         return {status, image:qr?.data || null};
     }
 
@@ -125,6 +227,11 @@ export class AdminController {
     async logoutWhatsapp(@Request() req) {
         await this.ensurePermission(req,'settings.manage');
         await channelRequest('/api/sessions/default/logout',{});
+        await this.db.appSettings.upsert({
+            where: { key: 'whatsapp.channel.recovery-armed' },
+            create: { key: 'whatsapp.channel.recovery-armed', value: 'false' },
+            update: { value: 'false' },
+        });
         return {loggedOut:true};
     }
 
@@ -134,7 +241,8 @@ export class AdminController {
         const sessions = await channelRequest('/api/sessions?all=true');
         const existing = sessions.find(s => s.name === 'default');
         if (!existing) await channelRequest('/api/sessions',{name:'default',start:true});
-        else if (['STOPPED','FAILED'].includes(existing.status)) await channelRequest('/api/sessions/default/start',{});
+        else if (existing.status === 'FAILED') await channelRequest('/api/sessions/default/restart',{},25000);
+        else if (existing.status === 'STOPPED') await channelRequest('/api/sessions/default/start',{});
         return {started:true};
     }
 
@@ -271,9 +379,7 @@ export class AdminController {
         if (!digits || !/^\d{7,15}$/.test(digits)) {
             throw new BadRequestException('У водителя нет номера для WhatsApp');
         }
-        if (await channelState() !== 'WORKING') {
-            throw new ConflictException('WhatsApp не подключён. Проверьте канал WhatsApp в админке.');
-        }
+        await requireWorkingWhatsapp();
         const recipient = await channelRequest('/api/contacts/check-exists?session=default&phone=' + digits);
         if (recipient?.numberExists !== true || typeof recipient.chatId !== 'string' ||
             !/^\d{5,20}@(c\.us|lid|s\.whatsapp\.net)$/.test(recipient.chatId)) {
@@ -640,6 +746,18 @@ export class AdminController {
             { reason },
             () => this.adminService.sendNotificationCampaign(id),
         );
+    }
+
+    @Get('notifications/locations')
+    async notificationLocations(@Request() req) {
+        await this.ensurePermission(req, 'notifications.view');
+        return this.adminService.getCampaignLocations();
+    }
+
+    @Post('notifications/preview')
+    async notificationPreview(@Request() req, @Body() body: Record<string, unknown>) {
+        await this.ensurePermission(req, 'notifications.view');
+        return this.adminService.previewNotificationCampaign(body ?? {});
     }
 
     @Get('notifications/jobs/:jobId')

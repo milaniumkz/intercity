@@ -1,4 +1,5 @@
 import { NotificationsModule } from '../notifications/notifications.module';
+import {AuthModule} from '../auth/auth.module';
 import {AccountDeletionModule} from '../auth/account-deletion.module';
 import {OrdersModule} from '../orders/orders.module';
 import {AdminPeopleController} from './admin-people.controller';
@@ -12,7 +13,7 @@ import { RealtimeModule } from '../realtime/realtime.module';
 import { NotificationDispatchService } from './notification-dispatch.service';
 
 @Module({
-    imports: [RealtimeModule, IdentityModule, IntercityModule, OrdersModule, AccountDeletionModule, NotificationsModule],
+    imports: [RealtimeModule, IdentityModule, IntercityModule, OrdersModule, AccountDeletionModule, NotificationsModule, AuthModule],
     controllers: [AdminController, AdminIdentityController, AdminPeopleController],
     providers: [AdminService, NotificationDispatchService],
 })

@@ -655,6 +655,7 @@ model NotificationCampaign {
   title        String
   body         String
   audience     String   @default("ALL")
+  targeting    Json?
   cityId       String?
   city         City?    @relation(fields: [cityId], references: [id])
   sentAt       DateTime?
@@ -1401,5 +1402,6 @@ model WhatsappCode {
   expiresAt DateTime
   attempts Int @default(0)
   used Boolean @default(false)
+  initiatedByAdmin Boolean @default(false)
   @@index([userId,createdAt])
 }

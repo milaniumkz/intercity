@@ -66,19 +66,20 @@ jobs:
           PANEL_SIGNING_KEY="$RUNNER_TEMP/panel-signing/panel.key" \
             PANEL_CERTIFICATE="$RUNNER_TEMP/panel-signing/panel.crt" \
             bash scripts/build_panel_apks.sh "$RUNNER_TEMP/panel-apks" "${{ inputs.panel }}"
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         if: inputs.panel == 'admin'
         with:
-          name: intercity-panel-apks
-          run-id: 49988515313
+          name: InterCity-Admin-2.4.apk
+          run-id: 49991319140
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/prior-panel-apks
+          skip-decompress: true
       - name: Verify update compatibility with the previous admin APK
         if: inputs.panel == 'admin'
         run: |
           set -euo pipefail
           tools="$ANDROID_SDK_ROOT/build-tools/35.0.0"
-          prior="$RUNNER_TEMP/prior-panel-apks/intercity-admin.apk"
+          prior="$RUNNER_TEMP/prior-panel-apks/InterCity-Admin-2.4.apk"
           current="$RUNNER_TEMP/panel-apks/intercity-admin.apk"
           fingerprint() {
             "$tools/apksigner" verify --print-certs "$1" | awk '/certificate SHA-256 digest:/ {print $NF}'
@@ -110,15 +111,15 @@ jobs:
           target: google_apis
           disable-animations: true
           script: |
-            if [[ "${{ inputs.panel }}" == admin ]]; then adb install "$RUNNER_TEMP/prior-panel-apks/intercity-admin.apk"; fi
+            if [[ "${{ inputs.panel }}" == admin ]]; then adb install "$RUNNER_TEMP/prior-panel-apks/InterCity-Admin-2.4.apk"; fi
             bash scripts/smoke_native_panels.sh "$RUNNER_TEMP/panel-apks" "${{ inputs.panel }}"
       - name: Name the APK for direct download
         if: inputs.panel == 'admin'
-        run: mv "$RUNNER_TEMP/panel-apks/intercity-admin.apk" "$RUNNER_TEMP/panel-apks/InterCity-Admin-2.4.apk"
+        run: mv "$RUNNER_TEMP/panel-apks/intercity-admin.apk" "$RUNNER_TEMP/panel-apks/InterCity-Admin-2.5.apk"
       - uses: actions/upload-artifact@v7
         if: inputs.panel == 'admin'
         with:
-          path: ${{ runner.temp }}/panel-apks/InterCity-Admin-2.4.apk
+          path: ${{ runner.temp }}/panel-apks/InterCity-Admin-2.5.apk
           archive: false
           if-no-files-found: error
       - uses: actions/upload-artifact@v4

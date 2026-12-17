@@ -12,6 +12,7 @@ export function recordDates(q:any){
 export async function listCustomers(db:any,q:any){
  const page=recordPage(q),search=String(q.search||'').trim().slice(0,120),digits=search.replace(/\D/g,'');
  const where:any={role:{not:'ADMIN'},NOT:{phone:{startsWith:'erased:'}}};
+ if(q.cityId) where.cityId=q.cityId==='UNKNOWN'?null:String(q.cityId);
  if(q.invitedBy)where.referredBy=String(q.invitedBy);
  if(q.kind==='driver')where.OR=[{role:'DRIVER'},{driverProfile:{isNot:null}}];
  if(q.kind==='passenger')Object.assign(where,{role:'PASSENGER',driverProfile:{is:null}});
@@ -22,7 +23,7 @@ export async function listCustomers(db:any,q:any){
  if(q.driverStatus){where.driverProfile={is:{status:q.driverStatus}};}
  if(q.online==='true')where.driverProfile={is:{...(where.driverProfile?.is||{}),online:{is:{isOnline:true}}}};
  if(search)where.AND=[{OR:[{name:{contains:search,mode:'insensitive'}},{phone:{contains:digits.length>=4?digits.slice(-10):search}},{driverProfile:{is:{OR:[{carNumber:{contains:search,mode:'insensitive'}},{carModel:{contains:search,mode:'insensitive'}}]}}}]}];
- const [items,total]=await Promise.all([db.user.findMany({where,select:customerSelect,orderBy:[{createdAt:'desc'},{id:'desc'}],...page}),db.user.count({where})]);
+ const [items,total]=await Promise.all([db.user.findMany({where,select:customerSelect,orderBy:[...(q.sort==='city'?[{city:{name:'asc'}}]:[]),{createdAt:'desc'},{id:'desc'}],...page}),db.user.count({where})]);
  return {items,total,...page};
 }
 export async function customerOverview(db:any,id:string,finance=false){

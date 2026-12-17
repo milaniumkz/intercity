@@ -88,7 +88,6 @@ export class AuthService {
             // attribution only while its owner still exists.
             if (referrer && !referrer.phone.startsWith('erased:')) {
                 referredBy = referrer.refCode;
-                cityId = referrer.cityId;
             }
         }
 
@@ -245,29 +244,64 @@ export class AuthService {
         throw new UnauthorizedException('Invalid refresh token');
     }
 
-    async requestWhatsappCode(input:string) {
-        if (typeof input !== 'string' || !/^\+?7\d{10}$/.test(input)) throw new BadRequestException('Введите номер полностью');
-        const digits=input.replace(/^\+/,'');
-        const nonce=randomBytes(32).toString('hex');
-        const code=randomInt(100000,1000000).toString();
-        const digest=createHmac('sha256',this.getRequiredSecret('JWT_SECRET')).update(nonce+code).digest('hex');
-        const send=await this.prisma.$transaction(async tx=>{
-            const user=await tx.user.findFirst({where:{phone:{in:[digits,'+'+digits]},blockedAt:null,role:{not:'ADMIN'}}});
-            if(!user)return false;
-            await tx.$executeRaw`SELECT id FROM "User" WHERE id=${user.id} FOR UPDATE`;
-            if(await tx.recoveryIdentity.count({where:{userId:user.id}}))return false;
-            const now=Date.now();
-            const recent=await tx.whatsappCode.count({where:{userId:user.id,createdAt:{gt:new Date(now-3600000)}}});
-            if(recent>=5 || await tx.whatsappCode.count({where:{userId:user.id,createdAt:{gt:new Date(now-60000)}}}))return false;
-            await tx.whatsappCode.updateMany({where:{userId:user.id},data:{used:true}});
-            await tx.whatsappCode.create({data:{id:nonce,userId:user.id,digest,authVersion:user.authVersion,expiresAt:new Date(now+300000)}});
-            return true;
-        });
-        if(send) {
-            try { await sendRecoveryCode(this.prisma,digits,code,nonce); }
-            catch(e) {await this.prisma.whatsappCode.update({where:{id:nonce},data:{used:true}});throw e;}
+    async requestWhatsappCode(input: string, expectedChat?: string) {
+        if (typeof input !== 'string' || !/^\+?7\d{10}$/.test(input)) {
+            throw new BadRequestException('Введите номер полностью');
         }
-        return {challenge:nonce};
+        const digits = input.replace(/^\+/, '');
+        const nonce = randomBytes(32).toString('hex');
+        const code = randomInt(100000, 1000000).toString();
+        const digest = createHmac('sha256', this.getRequiredSecret('JWT_SECRET')).update(nonce + code).digest('hex');
+        const challenge = await this.prisma.$transaction(async tx => {
+            const user = await tx.user.findFirst({
+                where: { phone: { in: [digits, '+' + digits] }, blockedAt: null, role: { not: 'ADMIN' } },
+                select: { id: true, authVersion: true },
+            });
+            if (!user) {
+                if (expectedChat) throw new BadRequestException('Для этого номера нет доступной учётной записи InterCity');
+                return null;
+            }
+            await tx.$executeRaw`SELECT id FROM "User" WHERE id=${user.id} FOR UPDATE`;
+            if (await tx.recoveryIdentity.count({ where: { userId: user.id } })) {
+                if (expectedChat) throw new ConflictException('Для этого аккаунта нужно восстановление через привязанный способ входа');
+                return null;
+            }
+
+            const now = Date.now();
+            if (!expectedChat) {
+                const existing = await tx.whatsappCode.findFirst({
+                    where: { userId: user.id, authVersion: user.authVersion, initiatedByAdmin: true,
+                        used: false, expiresAt: { gt: new Date(now) }, attempts: { lt: 5 } },
+                    orderBy: { createdAt: 'desc' },
+                    select: { id: true },
+                });
+                if (existing) return existing.id;
+            }
+            const recent = await tx.whatsappCode.count({
+                where: { userId: user.id, createdAt: { gt: new Date(now - 3600000) } },
+            });
+            if (recent >= 5 || await tx.whatsappCode.count({
+                where: { userId: user.id, createdAt: { gt: new Date(now - 60000) } },
+            })) {
+                if (expectedChat) throw new ConflictException('Код запрашивали недавно. Соблюдайте паузу в минуту и лимит в пять кодов за час.');
+                return null;
+            }
+            await tx.whatsappCode.updateMany({ where: { userId: user.id, used: false }, data: { used: true } });
+            await tx.whatsappCode.create({
+                data: { id: nonce, userId: user.id, digest, authVersion: user.authVersion,
+                    expiresAt: new Date(now + 300000), initiatedByAdmin: Boolean(expectedChat) },
+            });
+            return nonce;
+        });
+        if (challenge === nonce) {
+            try {
+                await sendRecoveryCode(this.prisma, digits, code, nonce, false, expectedChat);
+            } catch (error) {
+                await this.prisma.whatsappCode.update({ where: { id: nonce }, data: { used: true } });
+                throw error;
+            }
+        }
+        return { challenge: challenge ?? nonce };
     }
 
     async verifyWhatsappCode(id:string,code:string) {

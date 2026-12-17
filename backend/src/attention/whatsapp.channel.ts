@@ -1,4 +1,4 @@
-import { BadRequestException, Logger, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { PrismaService } from '../prisma.service';
 
@@ -41,32 +41,67 @@ export async function channelState() {
     return sessions.find(s => s.name === 'default')?.status || 'STOPPED';
 }
 
+export async function requireWorkingWhatsapp() {
+    const state = await channelState();
+    if (state === 'WORKING') return;
+    if (state === 'STARTING') {
+        throw new ConflictException('WhatsApp восстанавливает соединение. Повторите через несколько секунд.');
+    }
+    if (state === 'FAILED') {
+        throw new ConflictException('Соединение WhatsApp потеряно. Откройте «Канал WhatsApp» и нажмите «Восстановить соединение».');
+    }
+    if (state === 'SCAN_QR_CODE' || state === 'STOPPED') {
+        throw new ConflictException('WhatsApp требует подключения. Откройте «Канал WhatsApp».');
+    }
+    throw new ServiceUnavailableException('Не удалось подтвердить состояние канала WhatsApp. Попробуйте немного позже.');
+}
+
+async function whatsappBrowserResponds() {
+    try {
+        const chats = await channelRequest('/api/default/chats/overview?limit=1', undefined, 8000);
+        return Array.isArray(chats);
+    } catch {
+        return false;
+    }
+}
+
 export async function monitorWhatsapp(db: PrismaService) {
     if (!process.env.WHATSAPP_CHANNEL_KEY) return;
-    const state = await channelState().catch(() => 'UNREACHABLE');
-    const restart = await db.$transaction(async tx => {
+    const reportedState = await channelState().catch(() => 'UNREACHABLE');
+    const stalled = reportedState === 'WORKING' && !await whatsappBrowserResponds();
+    const { restart, state } = await db.$transaction(async tx => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(17031687)`;
+        const now = Date.now();
+        const stallKey = 'whatsapp.channel.stalled-since';
+        const stall = await tx.appSettings.findUnique({ where: { key: stallKey } });
+        const since = Number(stall?.value) || 0;
+        if ((stalled && !since) || (!stalled && since)) {
+            const value = stalled ? String(now) : '0';
+            await tx.appSettings.upsert({ where: { key: stallKey }, create: { key: stallKey, value }, update: { value } });
+        }
+        const state = stalled && since > 0 && now - since >= 90000 ? 'DEGRADED' : reportedState;
         const previous = await tx.appSettings.findUnique({where:{key:'whatsapp.channel.state'}});
         const wasOnline = previous?.value === 'WORKING';
         const recoveryKey = 'whatsapp.channel.recovery-armed';
         const marker = await tx.appSettings.findUnique({ where: { key: recoveryKey } });
-        const wasPaired = marker ? marker.value === 'true' : wasOnline;
+        const restartKey = 'whatsapp.channel.restart-at';
+        const needsRestart = state === 'FAILED' || state === 'DEGRADED';
+        const lastRestart = needsRestart
+            ? await tx.appSettings.findUnique({ where: { key: restartKey } })
+            : null;
+        const wasPaired = marker ? marker.value === 'true' : wasOnline || !!lastRestart;
         let armed = wasPaired;
         let restartFailedSession = false;
-        if (state === 'WORKING') armed = true;
+        if (state === 'WORKING' && !stalled) armed = true;
         if (state === 'STOPPED' || state === 'SCAN_QR_CODE') armed = false;
-        if (state === 'FAILED' && armed) {
-            const key = 'whatsapp.channel.restart-at';
-            const lastRestart = await tx.appSettings.findUnique({where:{key}});
-            const now = Date.now();
-            if (now - (Number(lastRestart?.value) || 0) >= 30 * 60 * 1000) {
+        if (needsRestart && armed) {
+            if (now - (Number(lastRestart?.value) || 0) >= 5 * 60 * 1000) {
                 const value = String(now);
-                await tx.appSettings.upsert({where:{key},create:{key,value},update:{value}});
+                await tx.appSettings.upsert({where:{key:restartKey},create:{key:restartKey,value},update:{value}});
                 restartFailedSession = true;
-                armed = false;
             }
         }
-        if (String(armed) !== (marker?.value ?? 'false')) {
+        if (!marker || String(armed) !== marker.value) {
             const value = String(armed);
             await tx.appSettings.upsert({
                 where: { key: recoveryKey },
@@ -74,9 +109,9 @@ export async function monitorWhatsapp(db: PrismaService) {
                 update: { value },
             });
         }
-        if (state === 'WORKING') {
+        if (state === 'WORKING' && !stalled) {
             await tx.adminAttention.updateMany({where:{category:'whatsapp-channel',resolvedAt:null},data:{resolvedAt:new Date()}});
-        } else if (wasOnline || (state === 'SCAN_QR_CODE' && previous?.value !== state) ||
+        } else if ((wasOnline && state !== 'WORKING') || (state === 'SCAN_QR_CODE' && previous?.value !== state) ||
             (state === 'FAILED' && previous?.value === 'UNREACHABLE')) {
             const needsQr = state === 'SCAN_QR_CODE' || state === 'STOPPED';
             await tx.adminAttention.create({data:{eventKey:'whatsapp:'+randomUUID(),category:'whatsapp-channel',severity:'WARNING',
@@ -85,20 +120,22 @@ export async function monitorWhatsapp(db: PrismaService) {
                 permission:'settings.manage',adminRoute:'/whatsapp',technicalRoute:'attention?category=whatsapp-channel',sourceId:'default'}});
         }
         if (previous?.value !== state) await tx.appSettings.upsert({where:{key:'whatsapp.channel.state'},create:{key:'whatsapp.channel.state',value:state},update:{value:state}});
-        return restartFailedSession;
+        return { restart: restartFailedSession, state };
     });
     if (restart) {
         try {
-            if (await channelState() === 'FAILED') {
+            const current = await channelState();
+            if (current === 'FAILED' || (state === 'DEGRADED' && current === 'WORKING' && !await whatsappBrowserResponds())) {
                 await channelRequest('/api/sessions/default/restart', {}, 25000);
             }
         } catch {
             logger.warn('Could not restart the failed WhatsApp session');
         }
     }
+    return state;
 }
 
-export async function sendRecoveryCode(db: PrismaService, digits: string, code: string, attemptId: string, test = false) {
+export async function sendRecoveryCode(db: PrismaService, digits: string, code: string, attemptId: string, test = false, expectedChat?: string) {
     let stage = 'contact';
     try {
         const recipient = await channelRequest('/api/contacts/check-exists?session=default&phone=' + encodeURIComponent(digits));
@@ -122,6 +159,13 @@ export async function sendRecoveryCode(db: PrismaService, digits: string, code: 
             }
         }
 
+        if (expectedChat) {
+            const matches = expectedChat.endsWith('@lid')
+                ? chatId === expectedChat
+                : expectedChat === digits + '@c.us' &&
+                    (chatId.endsWith('@lid') || chatId.split('@')[0] === digits);
+            if (!matches) throw new BadRequestException('WhatsApp не подтвердил, что номер аккаунта принадлежит этому диалогу');
+        }
         stage = 'send';
         const result = await channelRequest('/api/sendText', {
             session: 'default',
