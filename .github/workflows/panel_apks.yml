@@ -70,7 +70,7 @@ jobs:
         if: inputs.panel == 'admin'
         with:
           name: intercity-panel-apks
-          run-id: 48844800778
+          run-id: 48295149473
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/prior-panel-apks
       - name: Verify update compatibility with the previous admin APK
