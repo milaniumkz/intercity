@@ -38,7 +38,9 @@ rg_footer='PostgreSQL database dump complete'
 grep -q "$rg_footer" "$BACKUP_DIR/postgres.sql"
 tar -C "$SHARED_DIR" -czf "$BACKUP_DIR/uploads.tar.gz" uploads
 if [[ -d "$SHARED_DIR/technical-data" ]]; then
-  tar -C "$SHARED_DIR" -czf "$BACKUP_DIR/technical-data.tar.gz" --exclude=technical-data/owner-access.json technical-data
+  # Map tiles are a regenerable cache and can change during normal traffic.
+  tar -C "$SHARED_DIR" -czf "$BACKUP_DIR/technical-data.tar.gz" \
+    --exclude=technical-data/owner-access.json --exclude=technical-data/map-tiles technical-data
   tar -tzf "$BACKUP_DIR/technical-data.tar.gz" >/dev/null
 fi
 tar -tzf "$BACKUP_DIR/uploads.tar.gz" >/dev/null
