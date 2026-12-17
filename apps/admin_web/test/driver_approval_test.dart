@@ -9,6 +9,7 @@ class _ApprovalApi implements AdminApi {
   bool approved = false;
   bool manageDrivers = true;
   int approvals = 0;
+  final driverQueries = <Map<String, dynamic>>[];
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -16,6 +17,7 @@ class _ApprovalApi implements AdminApi {
   @override
   Future<Response<dynamic>> get(String path,
       {Map<String, dynamic>? query}) async {
+    if (path == '/admin/people') driverQueries.add({...?query});
     if (path == '/admin/people' && query?['driverStatus'] == 'PENDING') {
       return Response(requestOptions: RequestOptions(path: path), data: {
         'items': [
@@ -127,6 +129,33 @@ void main() {
             .value
             .getMaxScaleOnAxis(),
         1);
+  });
+
+  testWidgets('driver review filters default to waiting and query each status',
+      (tester) async {
+    final api = _ApprovalApi();
+    AdminApiClient.debugOverride(api);
+    addTearDown(() => AdminApiClient.debugOverride(null));
+    await tester.pumpWidget(const MaterialApp(
+      home: AdminPeoplePage(drivers: true, reviewOnly: true),
+    ));
+    await tester.pumpAndSettle();
+    expect(api.driverQueries.last['driverStatus'], 'PENDING');
+    expect(
+        tester
+            .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Ожидающие'))
+            .selected,
+        isTrue);
+
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Одобренные'));
+    await tester.pumpAndSettle();
+    expect(api.driverQueries.last['approved'], 'true');
+    expect(api.driverQueries.last.containsKey('driverStatus'), isFalse);
+
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Отклонённые'));
+    await tester.pumpAndSettle();
+    expect(api.driverQueries.last['driverStatus'], 'REJECTED');
+    expect(api.driverQueries.last.containsKey('approved'), isFalse);
   });
 
   testWidgets('view-only admins have no approval button', (tester) async {
