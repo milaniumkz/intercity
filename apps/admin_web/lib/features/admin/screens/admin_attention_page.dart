@@ -92,6 +92,7 @@ class _AdminAttentionPageState extends State<AdminAttentionPage> {
   String _category = '', _severity = '', _state = 'OPEN';
   bool _unread = false, _busy = false;
   String? _error;
+  bool _markingAll = false;
   int _skip = 0, _total = 0, _request = 0;
   DateTimeRange? _period;
   @override
@@ -126,8 +127,8 @@ class _AdminAttentionPageState extends State<AdminAttentionPage> {
     super.dispose();
   }
 
-  Future<void> _load() async {
-    if (_busy) return;
+  Future<void> _load({bool replace = false}) async {
+    if (_busy && !replace) return;
     _busy = true;
     final id = ++_request;
     try {
@@ -156,7 +157,33 @@ class _AdminAttentionPageState extends State<AdminAttentionPage> {
     } catch (e) {
       if (mounted && id == _request) setState(() => _error = recordError(e));
     } finally {
-      _busy = false;
+      if (id == _request) _busy = false;
+    }
+  }
+
+  Future<void> _markAllRead() async {
+    if (_markingAll) return;
+    setState(() => _markingAll = true);
+    try {
+      final response = await AdminApiClient.instance
+          .post('/admin/attention/read-all', data: {});
+      if (!mounted) return;
+      setState(() => _skip = 0);
+      await _load(replace: true);
+      if (!mounted) return;
+      final marked = response.data['marked'] as num? ?? 0;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(marked == 0
+            ? 'Непрочитанных уведомлений нет'
+            : 'Отмечено прочитанным · $marked'),
+      ));
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(recordError(error))));
+      }
+    } finally {
+      if (mounted) setState(() => _markingAll = false);
     }
   }
 
@@ -227,6 +254,11 @@ class _AdminAttentionPageState extends State<AdminAttentionPage> {
                   _load();
                 },
                 child: const Text('Убрать даты')),
+            OutlinedButton.icon(
+                onPressed: _markingAll ? null : _markAllRead,
+                icon: const Icon(Icons.done_all),
+                label: Text(
+                    _markingAll ? 'Отмечаю…' : 'Отметить всё прочитанным')),
             const Text(
                 'Push-уведомления подключаются автоматически после разрешения в браузере.')
           ]),

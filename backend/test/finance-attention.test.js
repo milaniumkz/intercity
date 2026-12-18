@@ -31,6 +31,26 @@ test('financial dashboard and attention queues use actual isolated PostgreSQL',{
   await service.scan();
   assert((await tx.adminAttention.findUnique({where:{eventKey:'topup:'+topup.id}})).resolvedAt);
  });
+ await t.test('mark all reads available alerts across pages for one administrator', async () => {
+  const service = new AttentionService(db, {});
+  const actor = randomUUID();
+  service.allowed = async (id, key) => id === actor && key === 'finance.view';
+  const create = (permission, resolvedAt = null) => tx.adminAttention.create({ data: {
+   eventKey: randomUUID(), category: 'test', severity: 'INFO', title: 'Test', body: 'Test',
+   permission, adminRoute: '/', technicalRoute: '/', sourceId: randomUUID(), resolvedAt,
+  } });
+  const [open, closed, restricted] = await Promise.all([
+   create('finance.view'), create('finance.view', new Date()), create('system.view'),
+  ]);
+  assert.ok((await service.acknowledgeAll(actor)).marked >= 2);
+  const receipts = await tx.adminAttentionReceipt.findMany({
+   where: { actorId: actor, alertId: { in: [open.id, closed.id, restricted.id] } },
+  });
+  assert.deepEqual(receipts.map(item => item.alertId).sort(), [open.id, closed.id].sort());
+  assert.ok(receipts.every(item => item.acknowledgedAt && item.audience === 'ADMIN'));
+  assert.equal((await tx.adminAttention.findUnique({ where: { id: open.id } })).resolvedAt, null);
+  assert.deepEqual(await service.acknowledgeAll(actor), { marked: 0 });
+ });
  await t.test('rejection keeps valid documents and resubmission generates a new alert',async()=>{
   const sent=[];
   const admin=new AdminService(db,{}, {}, {

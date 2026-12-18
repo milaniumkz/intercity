@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'crypto';
+import { Prisma } from '@prisma/client';
 import {scanWhatsappInbox,whatsappInboxCategory} from './whatsapp.inbox';
 import {monitorWhatsapp} from './whatsapp.channel';
 import {humanAction} from '../technical/activity-feed';
@@ -238,5 +239,24 @@ export class AttentionService implements OnApplicationBootstrap,OnModuleDestroy 
    return { status };
   });
  }
+ async acknowledgeAll(actorId: string) {
+  const permissions = (await Promise.all(attentionPermissions.map(async key =>
+   await this.allowed(actorId, key) ? key : null))).filter((key): key is string => key !== null);
+  if (!permissions.length) return { marked: 0 };
+  const marked = await this.db.$executeRaw`
+   INSERT INTO "AdminAttentionReceipt" ("id", "alertId", "audience", "actorId", "deviceId", "acknowledgedAt")
+   SELECT gen_random_uuid()::text, alert.id, 'ADMIN', ${actorId}, ${'read:' + actorId}, CURRENT_TIMESTAMP
+   FROM "AdminAttention" alert
+   WHERE alert.permission IN (${Prisma.join(permissions)})
+     AND NOT EXISTS (
+      SELECT 1 FROM "AdminAttentionReceipt" receipt
+      WHERE receipt."alertId" = alert.id AND receipt.audience = 'ADMIN'
+        AND receipt."actorId" = ${actorId} AND receipt."acknowledgedAt" IS NOT NULL
+     )
+   ON CONFLICT ("alertId", "audience", "deviceId") DO NOTHING
+  `;
+  return { marked };
+ }
+
  async acknowledge(audience:string,actorId:string,id:string){const row=await this.db.adminAttention.findUnique({where:{id}});if(!row||(audience!=='ADMIN'&&row.category===whatsappInboxCategory)||audience==='ADMIN'&&!await this.allowed(actorId,row.permission))throw new ForbiddenException('Нет доступа к уведомлению');return this.db.adminAttentionReceipt.upsert({where:{alertId_audience_deviceId:{alertId:id,audience,deviceId:'read:'+actorId}},create:{alertId:id,audience,actorId,deviceId:'read:'+actorId,acknowledgedAt:new Date()},update:{acknowledgedAt:new Date()}});}
 }
