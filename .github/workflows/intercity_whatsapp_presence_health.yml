@@ -1,0 +1,54 @@
+name: Verify WhatsApp presence heartbeat
+on:
+  push:
+    branches: [vps-intercity-space-audit]
+    paths: [.github/workflows/intercity_whatsapp_presence_health.yml]
+permissions:
+  contents: read
+jobs:
+  health:
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 40
+    steps:
+      - name: Wait for the minute heartbeat release
+        run: |
+          for attempt in {1..65}; do
+            if curl -fsS --max-time 8 https://admin.intercity.89-207-255-27.sslip.io/version.json | jq -e '.commit == "f84810e1e30f4753f60b2a524864a66db8aebe1f"' >/dev/null; then exit 0; fi
+            sleep 30
+          done
+          exit 1
+      - name: Check gateway version and two persisted connection confirmations
+        env:
+          VPS_SSH_PRIVATE_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+          eval "$(ssh-agent -s)"
+          ssh-add - <<< "$VPS_SSH_PRIVATE_KEY"
+          ssh -o StrictHostKeyChecking=yes "$VPS_USER@$VPS_HOST" bash -s <<'REMOTE'
+          docker exec -i intercity-backend node <<'JS'
+          const {PrismaClient}=require('@prisma/client');
+          const db=new PrismaClient({log:[]});
+          (async()=>{
+            let first=null, last=null;
+            for(let i=0;i<12;i++){
+              const row=await db.appSettings.findUnique({where:{key:'whatsapp.channel.heartbeat'},select:{value:true}});
+              last=row ? JSON.parse(row.value) : null;
+              if(last?.success===true && last.confirmedAt){
+                if(first && first!==last.confirmedAt)break;
+                first=last.confirmedAt;
+              }
+              await new Promise(resolve=>setTimeout(resolve,10000));
+            }
+            const consecutive=!!first && last?.success===true && last.confirmedAt!==first;
+            console.log('WA_HEARTBEAT',JSON.stringify({confirmedAt:last?.confirmedAt ?? null,success:last?.success===true,
+              version:/^\d[\d.]{1,24}$/.test(last?.version ?? '') ? last.version : null,consecutive}));
+          })().catch(()=>{console.error('WA_HEARTBEAT_CHECK_FAILED');process.exitCode=1;}).finally(()=>db.$disconnect());
+          JS
+          REMOTE
