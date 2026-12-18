@@ -1,0 +1,81 @@
+name: InterCity isolated disk categories
+on:
+  workflow_dispatch:
+  push:
+    branches: ['ops/intercity-disk-readonly-20261218']
+    paths: ['.github/workflows/intercity-disk-categories-readonly.yml']
+permissions:
+  contents: read
+concurrency:
+  group: intercity-disk-categories-readonly
+  cancel-in-progress: false
+jobs:
+  read:
+    environment: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Read only numeric disk aggregates
+        env:
+          VPS_SSH_PRIVATE_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          set -euo pipefail
+          umask 077
+          known_hosts=$(mktemp)
+          trap 'rm -f "$known_hosts"; if [[ -n "${SSH_AGENT_PID:-}" ]]; then ssh-agent -k >/dev/null 2>&1; fi' EXIT
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$known_hosts"
+          eval "$(ssh-agent -s)" >/dev/null
+          ssh-add - <<< "$VPS_SSH_PRIVATE_KEY" >/dev/null 2>&1
+          report=$(mktemp)
+          ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 \
+            -o UserKnownHostsFile="$known_hosts" -o GlobalKnownHostsFile=/dev/null -o LogLevel=ERROR \
+            -- "$VPS_USER@$VPS_HOST" 'timeout 135s nice -n 15 python3 -' >"$report" 2>/dev/null <<'PY'
+          import os, subprocess, datetime
+          stamp=datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+          device=os.stat("/opt/intercity").st_dev
+          fs=os.statvfs("/opt/intercity")
+          def emit(label,value): print(f"{stamp}\t{label}\t{value}")
+          def shell(args): return subprocess.check_output(args,stderr=subprocess.DEVNULL,text=True,timeout=8).strip()
+          def measure(label, paths):
+              dirs=[]
+              for item in sorted(set(os.path.realpath(p) for p in paths if p.startswith("/")),key=lambda p:(p.count("/"),p)):
+                  try:
+                      if item=="/" or not os.path.exists(item) or os.stat(item).st_dev!=device or any(item==p or item.startswith(p+"/") for p in dirs): continue
+                      dirs.append(item)
+                  except OSError: continue
+              if not dirs: emit(label,"unavailable"); return
+              try:
+                  raw=subprocess.check_output(["du","-s","-x","-B1","-c","--",*dirs],stderr=subprocess.DEVNULL,text=True,timeout=18)
+                  emit(label,int(raw.splitlines()[-1].split()[0]))
+              except (OSError,subprocess.SubprocessError,ValueError,IndexError): emit(label,"unavailable")
+          def mounts(name):
+              try: return shell(["docker","inspect","--format","{{range .Mounts}}{{println .Source}}{{end}}",name]).splitlines()
+              except (OSError,subprocess.SubprocessError): return []
+          emit("free",fs.f_bavail*fs.f_frsize)
+          emit("total",fs.f_blocks*fs.f_frsize)
+          measure("postgres_mounts",mounts("intercity-postgres"))
+          measure("routing_mounts",mounts("intercity-routing"))
+          measure("app_backups",["/opt/intercity/backups","/opt/intercity/backup","/var/backups/intercity"])
+          measure("app_files",["/opt/intercity/uploads","/opt/intercity/storage","/opt/intercity/releases"])
+          try: docker=shell(["docker","info","--format","{{.DockerRootDir}}"])
+          except (OSError,subprocess.SubprocessError): docker=""
+          if docker.startswith("/") and docker!="/":
+              measure("docker_layers_cache",[docker+"/overlay2",docker+"/buildkit","/var/lib/containerd"])
+              measure("docker_container_files",[docker+"/containers"])
+          else:
+              emit("docker_layers_cache","unavailable")
+              emit("docker_container_files","unavailable")
+          PY
+          python3 - "$report" <<'PY'
+          import pathlib,re,sys
+          rows=pathlib.Path(sys.argv[1]).read_text().splitlines()
+          labels={"free","total","postgres_mounts","routing_mounts","app_backups","app_files","docker_layers_cache","docker_container_files"}
+          pat=r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\t([a-z_]+)\t(\d+|unavailable)"
+          results=[re.fullmatch(pat,row) for row in rows]
+          if len(rows)!=len(labels) or any(m is None for m in results) or {m[1] for m in results}!=labels or any(m[1] in {"free","total"} and not m[2].isdigit() for m in results):
+              sys.exit("disk aggregate rejected")
+          for row in rows: print("DISK_AGGREGATE",row)
+          PY
