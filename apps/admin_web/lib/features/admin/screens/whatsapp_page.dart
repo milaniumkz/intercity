@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import '../../../core/api/admin_api_client.dart';
 import 'admin_dashboard_page.dart';
+import 'admin_people_page.dart' show recordTime;
 
 class WhatsappPage extends StatefulWidget {
   const WhatsappPage({super.key});
@@ -99,6 +100,7 @@ class _WhatsappState extends State<WhatsappPage> {
   }
 
   String? status;
+  Map? heartbeat;
   String? imageSource;
   Uint8List? image;
 
@@ -187,6 +189,7 @@ class _WhatsappState extends State<WhatsappPage> {
             : null;
         setState(() {
           status = nextStatus;
+          heartbeat = result.data['heartbeat'] as Map?;
           refreshError = null;
           if (nextStatus != 'SCAN_QR_CODE') {
             image = null;
@@ -233,6 +236,15 @@ class _WhatsappState extends State<WhatsappPage> {
                   'Соединение потеряно. Можно попробовать восстановить его без повторной привязки.'
             }[status] ??
             (refreshError == null ? 'Загрузка' : 'Канал недоступен')),
+        if (heartbeat?['version'] != null)
+          Text('Версия шлюза WhatsApp · ${heartbeat!['version']}'),
+        if (heartbeat?['confirmedAt'] != null)
+          Text(
+              'Последний успешный выход в сеть · ${recordTime(heartbeat!['confirmedAt'])}'),
+        if (status == 'WORKING')
+          Text(heartbeat?['fresh'] == true
+              ? 'Связь подтверждена. Проверка каждую минуту.'
+              : 'Ждём подтверждение выхода в сеть.'),
         if (refreshError != null) Text(refreshError!),
         if (status == 'WORKING')
           OutlinedButton.icon(

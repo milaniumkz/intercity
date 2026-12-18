@@ -2,7 +2,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { isWhatsappPhoto, photoFormat, whatsappPhoto, whatsappUploadLimit } from '../attention/whatsapp.photos';
 import {randomInt,randomUUID} from 'crypto';
 import {PrismaService} from '../prisma.service';
-import {channelRequest, channelState, requireWorkingWhatsapp, sendRecoveryCode} from '../attention/whatsapp.channel';
+import {channelRequest, channelState, requireWorkingWhatsapp, sendRecoveryCode, whatsappHeartbeatKey} from '../attention/whatsapp.channel';
 import {isDirectWhatsappChat, whatsappInboxCategory} from '../attention/whatsapp.inbox';
 import {AuthService} from '../auth/auth.service';
 import {AccountDeletionService} from '../auth/account-deletion.service';
@@ -176,7 +176,15 @@ export class AdminController {
             : null;
         const status = monitored?.value === 'DEGRADED' ? 'DEGRADED' : reported;
         const qr = status === 'SCAN_QR_CODE' ? await channelRequest('/api/default/auth/qr').catch(() => null) : null;
-        return {status, image:qr?.data || null};
+        const now = Date.now();
+        const record = await this.db.appSettings.findUnique({ where: { key: whatsappHeartbeatKey } });
+        let heartbeat = null;
+        try {
+            const parsed = JSON.parse(record?.value ?? 'null');
+            if (parsed) heartbeat = { ...parsed, fresh: status === 'WORKING' &&
+                parsed.success === true && now - Date.parse(parsed.confirmedAt) < 120000 };
+        } catch { /* Ignore any legacy or malformed status record. */ }
+        return {status, image:qr?.data || null, heartbeat};
     }
 
     @Post('whatsapp/pairing-code')
