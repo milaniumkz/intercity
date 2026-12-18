@@ -1,4 +1,4 @@
-name: Set temporary access for one InterCity administrator
+name: Extend one temporary InterCity administrator password
 on:
   workflow_dispatch:
     inputs:
@@ -19,7 +19,7 @@ jobs:
     environment: production
     timeout-minutes: 5
     steps:
-      - name: Set first-login password change for the selected administrator
+      - name: Extend the existing temporary access without resetting the password
         env:
           VPS_SSH_PRIVATE_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
           VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
@@ -39,47 +39,29 @@ jobs:
           set -euo pipefail
           key="/opt/intercity/panel-access-keys/$1.pem"
           test -n "$(find "$key" -type f -mmin -60 -print)"
-          read -r phone hash < <(printf '%s' "$2" | tr '_-' '/+' | openssl base64 -d -A | openssl pkeyutl -decrypt -inkey "$key" -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256)
-          [[ "$phone" =~ ^\+7[0-9]{10}$ && "$hash" =~ ^[A-Za-z0-9_-]{80}$ ]]
-          docker exec -i -e PANEL_PHONE="$phone" -e PASSWORD_HASH_B64="$hash" intercity-backend node <<'JS'
+          read -r phone < <(printf '%s' "$2" | tr '_-' '/+' | openssl base64 -d -A | openssl pkeyutl -decrypt -inkey "$key" -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256)
+          [[ "$phone" =~ ^\+7[0-9]{10}$ ]]
+          docker exec -i -e PANEL_PHONE="$phone" intercity-backend node <<'JS'
           const { PrismaClient } = require('@prisma/client');
-          const { randomUUID } = require('node:crypto');
           const db = new PrismaClient();
           async function run() {
             const phone = process.env.PANEL_PHONE;
-            const password = Buffer.from(process.env.PASSWORD_HASH_B64, 'base64url').toString('utf8');
-            if (!/^\$2[aby]\$12\$[./A-Za-z0-9]{53}$/.test(password)) throw Error('INVALID_HASH');
-            const deadline = new Date(Date.now() + 30 * 60 * 1000);
+            const deadline = new Date(Date.now() + 24 * 60 * 60 * 1000);
             const result = await db.$transaction(async tx => {
-              await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${phone}))`;
-              const alias = await tx.user.findUnique({ where: { adminLoginPhone: phone } });
-              const direct = await tx.user.findUnique({ where: { phone } });
-              const existing = alias ?? (direct?.role === 'ADMIN' ? direct : null);
-              if (existing && (existing.role !== 'ADMIN' || existing.blockedAt)) throw Error('ACCOUNT_CONFLICT');
-              const [role, roleCount] = await Promise.all([
-                tx.adminRole.findUnique({ where: { code: 'SUPER_ADMIN' } }), tx.adminRole.count(),
-              ]);
-              if (roleCount && !role) throw Error('ADMIN_ROLE_UNAVAILABLE');
-              const settings = { adminLoginPhone: phone, password, mustChangePassword: true, temporaryPasswordExpiresAt: deadline };
-              const before = await tx.user.count({ where: { role: 'ADMIN' } });
-              const target = existing
-                ? await tx.user.update({ where: { id: existing.id }, data: { ...settings, authVersion: { increment: 1 } } })
-                : await tx.user.create({ data: {
-                    ...settings, phone: 'admin:' + randomUUID(), role: 'ADMIN', name: 'Администратор InterCity',
-                    refCode: randomUUID(), refLink: '', wallet: { create: {} },
-                  } });
-              if (role) await tx.adminUserRole.upsert({
-                where: { userId_roleId: { userId: target.id, roleId: role.id } },
-                create: { userId: target.id, roleId: role.id }, update: {},
+              const target = await tx.user.findUnique({ where: { adminLoginPhone: phone } });
+              if (!target || target.role !== 'ADMIN' || target.blockedAt) throw Error('ACCOUNT_NOT_AVAILABLE');
+              if (!target.mustChangePassword) return { alreadyChanged: true };
+              const changed = await tx.user.updateMany({
+                where: { id: target.id, role: 'ADMIN', blockedAt: null, mustChangePassword: true,
+                  temporaryPasswordExpiresAt: target.temporaryPasswordExpiresAt },
+                data: { temporaryPasswordExpiresAt: deadline },
               });
-              if (existing) await tx.refreshToken.deleteMany({ where: { userId: target.id } });
+              if (changed.count !== 1) throw Error('ACCOUNT_CHANGED');
               await tx.adminAuditLog.create({ data: {
-                adminId: target.id, action: 'account.temporary-password.issued',
+                adminId: target.id, action: 'account.temporary-password.extended',
                 targetId: target.id, targetType: 'User', details: { source: 'server-operator' },
               } });
-              const after = await tx.user.count({ where: { role: 'ADMIN' } });
-              if (after !== before + (existing ? 0 : 1) || !target.mustChangePassword) throw Error('VERIFICATION_FAILED');
-              return { otherAdminsPreserved: true, mustChangePassword: true, expiresAt: deadline };
+              return { mustChangePassword: true, expiresAt: deadline };
             });
             console.log('ADMIN_ACCESS_READY', JSON.stringify(result));
           }
