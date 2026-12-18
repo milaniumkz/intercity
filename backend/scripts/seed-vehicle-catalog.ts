@@ -1,7 +1,6 @@
 import { PrismaClient } from '@prisma/client';
 
 const prisma = new PrismaClient();
-const db = prisma as any;
 
 const catalog: Record<string, string[]> = {
     'Acura': ['ILX', 'Integra', 'MDX', 'RDX', 'TLX'],
@@ -69,25 +68,28 @@ const catalog: Record<string, string[]> = {
 };
 
 async function main() {
-    await db.carModel.deleteMany({});
-    await db.carMake.deleteMany({});
-
-    let makeId = 1;
-    let modelId = 1;
-    for (const [make, models] of Object.entries(catalog).sort(([a], [b]) => a.localeCompare(b))) {
-        await db.carMake.create({
-            data: { id: makeId, name: make },
-        });
-        for (const model of [...new Set(models)].sort((a, b) => a.localeCompare(b))) {
-            await db.carModel.create({
-                data: { id: modelId, makeId, name: model },
-            });
-            modelId += 1;
+    await prisma.$transaction(async tx => {
+        await tx.$executeRaw`LOCK TABLE "CarMake", "CarModel" IN SHARE ROW EXCLUSIVE MODE`;
+        let makeId = (await tx.carMake.aggregate({ _max: { id: true } }))._max.id ?? 0;
+        let modelId = (await tx.carModel.aggregate({ _max: { id: true } }))._max.id ?? 0;
+        for (const [name, models] of Object.entries(catalog)) {
+            const make = await tx.carMake.findFirst({
+                where: { name: { equals: name, mode: 'insensitive' } }, orderBy: { id: 'asc' },
+            }) ?? await tx.carMake.create({ data: { id: ++makeId, name } });
+            const stored = await tx.carModel.findMany({ where: { makeId: make.id }, select: { name: true } });
+            const known = new Set(stored.map(model => model.name.toLowerCase()));
+            const additions = [];
+            for (const model of models) {
+                const canonicalName = model.toLowerCase();
+                if (known.has(canonicalName)) continue;
+                known.add(canonicalName);
+                additions.push({ id: ++modelId, makeId: make.id, name: model });
+            }
+            if (additions.length) await tx.carModel.createMany({ data: additions });
         }
-        makeId += 1;
-    }
+    }, { timeout: 30000 });
+    console.log('Vehicle catalogue seed complete');
 
-    console.log(`Seeded clean car catalog: ${makeId - 1} makes, ${modelId - 1} models`);
 }
 
 main()
