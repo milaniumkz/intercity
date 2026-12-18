@@ -65,6 +65,50 @@ async function whatsappBrowserResponds() {
     }
 }
 
+export const whatsappHeartbeatKey = 'whatsapp.channel.heartbeat';
+const heartbeatAttemptKey = 'whatsapp.channel.heartbeat-attempt';
+
+export async function heartbeatWhatsapp(db: PrismaService, now = Date.now()) {
+    if (!process.env.WHATSAPP_CHANNEL_KEY || await channelState().catch(() => null) !== 'WORKING') return;
+
+    const claimed = await db.$transaction(async tx => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(17031688)`;
+        const last = await tx.appSettings.findUnique({ where: { key: heartbeatAttemptKey } });
+        if (last && now - Number(last.value) < 55000) return false;
+        const value = String(now);
+        await tx.appSettings.upsert({ where: { key: heartbeatAttemptKey },
+            create: { key: heartbeatAttemptKey, value }, update: { value } });
+        return true;
+    });
+    if (!claimed) return;
+
+    const previous = await db.appSettings.findUnique({ where: { key: whatsappHeartbeatKey } });
+    let confirmedAt: string | null = null;
+    let version: string | null = null;
+    try {
+        const previousStatus = JSON.parse(previous?.value ?? '{}');
+        confirmedAt = previousStatus.confirmedAt ?? null;
+        version = previousStatus.version ?? null;
+    } catch { /* Readable status is restored on the next check. */ }
+    let success = false;
+    try {
+        await channelRequest('/api/default/presence', { presence: 'online' }, 6000);
+        // Brief presence avoids keeping the paired phone permanently marked as active.
+        await channelRequest('/api/default/presence', { presence: 'offline' }, 6000);
+        confirmedAt = new Date().toISOString();
+        success = true;
+        const info = await channelRequest('/api/version', undefined, 4000).catch(() => null);
+        if (typeof info?.version === 'string' && /^\d+(?:\.\d+){1,3}$/.test(info.version)) {
+            version = info.version;
+        }
+    } catch {
+        logger.warn('WhatsApp presence heartbeat did not complete');
+    }
+    const value = JSON.stringify({ checkedAt: new Date(now).toISOString(), confirmedAt, success, version });
+    await db.appSettings.upsert({ where: { key: whatsappHeartbeatKey },
+        create: { key: whatsappHeartbeatKey, value }, update: { value } });
+}
+
 export async function monitorWhatsapp(db: PrismaService) {
     if (!process.env.WHATSAPP_CHANNEL_KEY) return;
     const reportedState = await channelState().catch(() => 'UNREACHABLE');

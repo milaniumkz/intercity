@@ -205,3 +205,47 @@ test('admin WhatsApp dialogs report that pairing is required without calling cha
     );
     assert.deepEqual(requests, ['http://whatsapp:3000/api/sessions?all=true']);
 });
+
+test('the minute heartbeat checks actual presence and skips unpaired sessions', async t => {
+    const { heartbeatWhatsapp, whatsappHeartbeatKey } = require('../dist/src/attention/whatsapp.channel');
+    const previousFetch = global.fetch;
+    const previousKey = process.env.WHATSAPP_CHANNEL_KEY;
+    process.env.WHATSAPP_CHANNEL_KEY = 'isolated-heartbeat';
+    t.after(() => {
+        global.fetch = previousFetch;
+        if (previousKey === undefined) delete process.env.WHATSAPP_CHANNEL_KEY;
+        else process.env.WHATSAPP_CHANNEL_KEY = previousKey;
+    });
+    const settings = new Map(), presence = [];
+    const db = {
+        $transaction: callback => callback(db),
+        $executeRaw: async () => {},
+        appSettings: {
+            findUnique: async ({ where }) => settings.has(where.key) ? { value: settings.get(where.key) } : null,
+            upsert: async ({ create }) => settings.set(create.key, create.value),
+        },
+    };
+    let state = 'SCAN_QR_CODE', failPresence = false;
+    global.fetch = async (url, request) => {
+        if (url.endsWith('/presence')) {
+            presence.push(JSON.parse(request.body).presence);
+            return new Response(null, { status: failPresence ? 503 : 204 });
+        }
+        if (url.endsWith('/api/version')) return Response.json({ version: '2026.11.1' });
+        return Response.json([{ name: 'default', status: state }]);
+    };
+    await heartbeatWhatsapp(db, 1000000);
+    assert.deepEqual(presence, []);
+    state = 'WORKING';
+    await heartbeatWhatsapp(db, 1000000);
+    await heartbeatWhatsapp(db, 1030000);
+    assert.deepEqual(presence, ['online', 'offline']);
+    const good = JSON.parse(settings.get(whatsappHeartbeatKey));
+    assert.equal(good.version, '2026.11.1');
+    assert.equal(good.success, true);
+    failPresence = true;
+    await heartbeatWhatsapp(db, 1060000);
+    const failed = JSON.parse(settings.get(whatsappHeartbeatKey));
+    assert.equal(failed.success, false);
+    assert.equal(failed.confirmedAt, good.confirmedAt);
+});

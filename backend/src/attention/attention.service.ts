@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'crypto';
 import { Prisma } from '@prisma/client';
 import {scanWhatsappInbox,whatsappInboxCategory} from './whatsapp.inbox';
-import {monitorWhatsapp} from './whatsapp.channel';
+import {heartbeatWhatsapp,monitorWhatsapp} from './whatsapp.channel';
 import {humanAction} from '../technical/activity-feed';
 import {explainFailure,issueExplanation} from '../technical/issue-explanation';
 import {Injectable,OnApplicationBootstrap,OnModuleDestroy,BadRequestException,ConflictException,ForbiddenException} from '@nestjs/common';
@@ -15,6 +15,7 @@ const attentionPermissions = ['identity.review','drivers.view','finance.view','s
 @Injectable()
 export class AttentionService implements OnApplicationBootstrap,OnModuleDestroy {
  private timer:any;private running=false;private pending:any;
+ private whatsappHeartbeatTimer?: ReturnType<typeof setInterval>;
  private whatsappTimer?: ReturnType<typeof setInterval>;
  private whatsappChecking = false;
  private whatsappState: string | undefined;
@@ -26,6 +27,10 @@ export class AttentionService implements OnApplicationBootstrap,OnModuleDestroy 
   this.whatsappTimer=setInterval(()=>void this.checkWhatsapp(),30000);
   this.whatsappTimer.unref();
   void this.checkWhatsapp();
+  const heartbeat = () => void heartbeatWhatsapp(this.db).catch(() => {});
+  this.whatsappHeartbeatTimer = setInterval(heartbeat, 60000);
+  this.whatsappHeartbeatTimer.unref();
+  heartbeat();
   this.schedule();
  }
  private async checkWhatsapp(){
@@ -35,7 +40,7 @@ export class AttentionService implements OnApplicationBootstrap,OnModuleDestroy 
   catch{this.whatsappState=undefined;}
   finally{this.whatsappChecking=false;}
  }
- onModuleDestroy(){clearInterval(this.timer);clearInterval(this.whatsappTimer);clearTimeout(this.pending);}
+ onModuleDestroy(){clearInterval(this.timer);clearInterval(this.whatsappTimer);clearInterval(this.whatsappHeartbeatTimer);clearTimeout(this.pending);}
  schedule(){if(this.pending||process.env.NODE_ENV==='test')return;this.pending=setTimeout(()=>{this.pending=null;void this.scan().catch(()=>{});},250);this.pending.unref();}
  async allowed(userId:string,permission:string){const u=await this.db.user.findUnique({where:{id:userId},select:{role:true,blockedAt:true}});if(u?.role!=='ADMIN'||u.blockedAt)return false;if(!await this.db.adminRole.count())return true;return !!await this.db.adminUserRole.findFirst({where:{userId,role:{OR:[{code:'SUPER_ADMIN'},{permissions:{some:{permission:{key:permission}}}}]}}});}
  async scan(){if(this.running)return;this.running=true;try{
