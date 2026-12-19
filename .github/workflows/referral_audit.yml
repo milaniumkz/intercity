@@ -1,4 +1,4 @@
-name: Referral integrity audit
+name: Intercity route visibility diagnostic
 
 on:
   workflow_dispatch:
@@ -25,26 +25,41 @@ jobs:
           ssh-add - <<< "$VPS_SSH_PRIVATE_KEY"
           echo "SSH_AUTH_SOCK=$SSH_AUTH_SOCK" >> "$GITHUB_ENV"
           echo "SSH_AGENT_PID=$SSH_AGENT_PID" >> "$GITHUB_ENV"
-      - name: Read aggregate referral integrity without personal data
+      - name: Check route filters without exposing accounts or addresses
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
         run: |
           ssh "$VPS_USER@$VPS_HOST" 'bash -s' <<'REMOTE'
           set -euo pipefail
-          cat /opt/intercity/current_commit
           docker exec -i intercity-postgres sh -c 'exec psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
           BEGIN TRANSACTION READ ONLY;
           SET LOCAL statement_timeout = '10s';
-          SELECT json_build_object(
-            'invitedAccounts', (SELECT count(*) FROM "User" WHERE "referredBy" IS NOT NULL),
-            'selfInvitations', (SELECT count(*) FROM "User" WHERE "referredBy" = "refCode"),
-            'missingInviters', (SELECT count(*) FROM "User" child LEFT JOIN "User" parent ON parent."refCode" = child."referredBy" WHERE child."referredBy" IS NOT NULL AND parent.id IS NULL),
-            'erasedInviters', (SELECT count(*) FROM "User" child JOIN "User" parent ON parent."refCode" = child."referredBy" WHERE parent.phone LIKE 'erased:%'),
-            'referralCredits', (SELECT count(*) FROM "WalletTransaction" WHERE type IN ('REFERRAL_ORDER_BONUS', 'REFERRAL_INCOME') AND direction = 'CREDIT'),
-            'duplicateReferralKeys', (SELECT count(*) FROM (SELECT "idempotencyKey" FROM "WalletTransaction" WHERE "idempotencyKey" LIKE 'referral:%' GROUP BY "idempotencyKey" HAVING count(*) > 1) duplicates),
-            'invalidReferralCredits', (SELECT count(*) FROM "WalletTransaction" WHERE type IN ('REFERRAL_ORDER_BONUS', 'REFERRAL_INCOME') AND direction = 'CREDIT' AND (amount <= 0 OR currency NOT IN ('KZT', 'RUB')))
-          );
-          ROLLBACK;
+          WITH routes AS (
+            SELECT r.*, d."userId", d.status driver_status, d."acceptIntercity", u."blockedAt" IS NOT NULL blocked
+            FROM "DriverIntercityRoute" r JOIN "DriverProfile" d ON d.id=r."driverId" JOIN "User" u ON u.id=d."userId"
+            WHERE r."departureAt" BETWEEN '2026-12-19 00:00' AND '2026-12-21 12:00'
+              AND (r."fromCity" ~* 'каменогорск|оскемен|скемен|oskemen|kamenogorsk' OR r."toCity" ~* 'алтай|altay|altai|зыряновск|zyryanovsk' OR r."departureAt"='2026-12-20 03:00')
+          ), requests AS (
+            SELECT p.* FROM "IntercityRequest" p
+            WHERE p.date BETWEEN '2026-12-19 00:00' AND '2026-12-21 12:00'
+              AND (p."fromCity" ~* 'каменогорск|оскемен|скемен|oskemen|kamenogorsk' OR p."toCity" ~* 'алтай|altay|altai|зыряновск|zyryanovsk' OR p.date='2026-12-20 03:00')
+          )
+          SELECT jsonb_build_object('routes',(SELECT count(*) FROM routes),'requests',(SELECT count(*) FROM requests),'pairs',coalesce(jsonb_agg(jsonb_build_object(
+            'routeTime',r."departureAt",'requestTime',p.date,'routeOffset',r."departureOffsetMinutes",'requestOffset',p."departureOffsetMinutes",
+            'sameUser',r."userId"=p."passengerId",'routeActive',r."isActive",'driverStatus',r.driver_status,'acceptsIntercity',r."acceptIntercity",'blocked',r.blocked,
+            'freeSeats',r."seatsAvailable",'requestedSeats',p.seats,'requestStatus',p.status,'requestType',p."requestType",
+            'sameFrom',lower(trim(split_part(r."fromCity",',',1)))=lower(trim(split_part(p."fromCity",',',1))),
+            'sameTo',lower(trim(split_part(r."toCity",',',1)))=lower(trim(split_part(p."toCity",',',1))),
+            'fromKnownAliases',ARRAY[r."fromCity" ~* 'каменогорск',p."fromCity" ~* 'каменогорск',r."fromCity" ~* 'скемен|oskemen',p."fromCity" ~* 'скемен|oskemen'],
+            'toKnownAliases',ARRAY[r."toCity" ~* 'алтай|altay|altai',p."toCity" ~* 'алтай|altay|altai',r."toCity" ~* 'зыряновск|zyryanovsk',p."toCity" ~* 'зыряновск|zyryanovsk'],
+            'fromKm',round((12742*asin(sqrt(least(1.0,sin(radians(r."fromLat"-p."fromLat")/2)^2+cos(radians(r."fromLat"))*cos(radians(p."fromLat"))*sin(radians(r."fromLng"-p."fromLng")/2)^2))))::numeric,1),
+            'toKm',round((12742*asin(sqrt(least(1.0,sin(radians(r."toLat"-p."toLat")/2)^2+cos(radians(r."toLat"))*cos(radians(p."toLat"))*sin(radians(r."toLng"-p."toLng")/2)^2))))::numeric,1),
+            'fromCoordsPresent',r."fromLat" IS NOT NULL AND r."fromLng" IS NOT NULL AND p."fromLat" IS NOT NULL AND p."fromLng" IS NOT NULL,
+            'toCoordsPresent',r."toLat" IS NOT NULL AND r."toLng" IS NOT NULL AND p."toLat" IS NOT NULL AND p."toLng" IS NOT NULL,
+            'offers',(SELECT jsonb_agg(o.status) FROM "IntercityOffer" o WHERE o."requestId"=p.id AND o."driverId"=r."userId")
+          )), '[]'::jsonb)) FROM (SELECT * FROM routes ORDER BY abs(extract(epoch FROM "departureAt"-TIMESTAMP '2026-12-20 03:00')) LIMIT 8) r
+          CROSS JOIN (SELECT * FROM requests ORDER BY abs(extract(epoch FROM date-TIMESTAMP '2026-12-20 03:00')) LIMIT 8) p;
+          COMMIT;
           SQL
           REMOTE
