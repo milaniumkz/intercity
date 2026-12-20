@@ -732,6 +732,8 @@ model TariffDelivery {
 }
 
 model IntercityRequest {
+  originExpandedAt DateTime?
+  originAlerts IntercityOriginAlert[]
   noBargain Boolean @default(false)
   departureOffsetMinutes Int?
   driverRating Int?
@@ -782,11 +784,27 @@ model IntercityRequest {
   updatedAt   DateTime         @updatedAt
 
   @@index([requestType, status, date])
+  @@index([requestType, status, originExpandedAt, createdAt], map: "IntercityRequest_origin_expansion_idx")
   @@index([passengerId, requestType, createdAt])
   @@index([passengerId, date])
 }
 
+model IntercityOriginAlert {
+  requestId String
+  request IntercityRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  driverUserId String
+  attemptedAt DateTime?
+  attempts Int @default(0)
+  sentAt DateTime?
+  dismissedAt DateTime?
+
+  @@id([requestId, driverUserId])
+  @@index([sentAt, attemptedAt])
+  @@index([driverUserId, dismissedAt])
+}
+
 model IntercityOffer {
+  originOnly Boolean @default(false)
   isDirect Boolean @default(false)
   id        String           @id @default(uuid())
   requestId String

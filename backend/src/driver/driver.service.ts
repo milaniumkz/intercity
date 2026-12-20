@@ -12,6 +12,7 @@ import { CardPaymentsService } from '../payments/card-payments.service';
 import {requireNoDuplicateDeparture} from '../common/intercity-departure-duplicate';
 import { driverTaxChecksEnabled } from '../tax/driver-tax-mode';
 import {routeRequestTimeRange, routeMatchesRequestSchedule} from '../common/driver-route-schedule';
+import { matchesIntercityOrigin, recentIntercityPosition } from '../common/intercity-origin-expansion';
 import { Optional } from '@nestjs/common';
 import { TechnicalService } from '../technical/technical.service';
 import { ROUTE_TOP_POLICY_KEY, DEFAULT_ROUTE_TOP_POLICY, parseRouteTopPolicy, routeTopPrice, ensureRouteTopWindow, canSeePriorityRequest } from '../common/driver-route-top';
@@ -691,8 +692,8 @@ export class DriverService {
     }
 
     async getMatchingIntercityRequests(driverUserId: string) {
-        const profile = await this.prisma.driverProfile.findUnique({ where: { userId: driverUserId },include:{serviceStats:true,online:{include:{city:true}}} });
-        if (!profile || !['ACTIVE','APPROVED'].includes(profile.status) || driverPerformance(profile).activity.blocked) return [];
+        const profile = await this.prisma.driverProfile.findUnique({ where: { userId: driverUserId },include:{serviceStats:true,online:{include:{city:true}},user:{select:{blockedAt:true}}} });
+        if (!profile || profile.user.blockedAt || !['ACTIVE','APPROVED'].includes(profile.status) || driverPerformance(profile).activity.blocked) return [];
         const routes = await this.prisma.driverIntercityRoute.findMany({
             where: { driverId: profile.id, isActive: true, seatsAvailable: { gt: 0 } },
         });
@@ -719,26 +720,46 @@ export class DriverService {
                 fromLng: { not: null },
             });
         }
+        const now = new Date();
+        const position = recentIntercityPosition(online, now);
+        if (profile.acceptIntercity) {
+            const origins = routes.filter(route => routeRequestTimeRange(route, now))
+                .flatMap(route => intercityRouteEndpointFilters(route, 'from'));
+            if (position) origins.push(...intercityRouteEndpointFilters(position, 'from'));
+            filters.push({
+                requestType: 'INTERCITY', originExpandedAt: { not: null }, date: { gt: now },
+                passengerId: { not: driverUserId },
+                OR: [...origins, { originAlerts: { some: { driverUserId, dismissedAt: null } } }],
+            });
+        }
         if (!filters.length) return [];
         const requests = await this.prisma.intercityRequest.findMany({
             where: { status: 'OPEN', OR: filters },
-            include: { offers: { where: { driverId: driverUserId, OR: [{status:{in:['INVITED','INVITE_DECLINED']}}, {status:'PENDING',isDirect:true}, {status:'PENDING',updatedAt:{gt:new Date(Date.now()-30000)}}] },
+            include: { originAlerts: { where: { driverUserId }, select: { dismissedAt: true } }, offers: { where: { driverId: driverUserId, OR: [{status:{in:['INVITED','INVITE_DECLINED']}}, {status:'PENDING',isDirect:true}, {status:'PENDING',updatedAt:{gt:new Date(Date.now()-30000)}}] },
                 select: { id: true, price: true, seats: true, status: true } } },
             orderBy: [{ date: 'asc' }, { createdAt: 'desc' }],
         });
         const visible=[];
-        for(const {offers,...request} of requests) {
+        for(const {offers,originAlerts,...request} of requests) {
             const distanceKm = driverLat != null && driverLng != null && request.fromLat != null && request.fromLng != null
                 ? this.haversine(driverLat, driverLng, request.fromLat, request.fromLng)
                 : null;
             if (localTypes.includes(request.requestType) &&
                 (distanceKm == null || distanceKm > DRIVER_ORDER_FEED_RADIUS_KM)) continue;
-            if (routeTypes.includes(request.requestType) && !routes.some(route =>
-                route.seatsAvailable >= request.seats && routeMatchesRequestSchedule(route, request) &&
-                intercityRouteEndpointsMatch(route, request))) continue;
-            const invited = offers.some(offer => offer.status === 'INVITED');
+            const expanded = request.requestType === 'INTERCITY' && request.originExpandedAt != null &&
+                request.date > now && request.passengerId !== driverUserId &&
+                (originAlerts.some(alert => !alert.dismissedAt) ||
+                    matchesIntercityOrigin(request, routes, online, now));
+            if (routeTypes.includes(request.requestType)) {
+                const exactRoutes = routes.filter(route => routeMatchesRequestSchedule(route, request) &&
+                    intercityRouteEndpointsMatch(route, request));
+                if ((!expanded || exactRoutes.length > 0) &&
+                    !exactRoutes.some(route => route.seatsAvailable >= request.seats)) continue;
+            }
+            const invited = offers.some(offer => offer.status === 'INVITED') ||
+                (expanded && originAlerts.some(alert => !alert.dismissedAt));
             const wasInvited = invited || offers.some(offer => offer.status === 'INVITE_DECLINED');
-            const window = wasInvited ? null : await this.prisma.$transaction(tx => ensureRouteTopWindow(tx, request));
+            const window = wasInvited || expanded ? null : await this.prisma.$transaction(tx => ensureRouteTopWindow(tx, request));
             if (wasInvited || canSeePriorityRequest(window, profile.id)) {
                 visible.push({...request, ...(request.requestType === 'INTERCITY' ? { comment: null, recipientContact: null } : {}), ...(distanceKm == null ? {} : {distanceKm}), invited, myOffer:offers.find(offer => offer.status === 'PENDING') ?? null,
                     priorityAccessUntil:window?.activeDriverIds?.includes(profile.id) && window.expiresAt>new Date()?window.expiresAt:null});

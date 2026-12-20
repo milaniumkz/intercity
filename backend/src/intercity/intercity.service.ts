@@ -9,6 +9,7 @@ import {notifyDeliveryDrivers} from '../common/delivery-notification';
 import {notifyTripChat} from '../common/trip-chat-notification';
 import {reviseDriverRating,ratingReviewHint} from '../common/driver-rating-review';
 import {routeMatchesRequestSchedule} from '../common/driver-route-schedule';
+import { matchesIntercityOrigin } from '../common/intercity-origin-expansion';
 import { bonusPart, lockPassengerBonusWallet, settleBonusRidePayment } from '../common/bonus-ride-payment';
 import { driverPerformance } from '../common/driver-performance';
 import { ensureRouteTopWindow, canSeePriorityRequest } from '../common/driver-route-top';
@@ -455,10 +456,6 @@ export class IntercityService {
         : 1;
     const comment = this.coerceNonEmptyString(data.comment);
     await this.ensureDriverCanHandleRequest(driverId, request);
-    if (requestType === "INTERCITY") {
-      await this.ensureDriverRouteHasSeats(driverId, request, normalizedSeats);
-    }
-
     const profile = await this.prisma.driverProfile.findUnique({where:{userId:driverId},include:{serviceStats:true}});
     if(!profile || !['ACTIVE','APPROVED'].includes(profile.status) || (requestType==='INTERCITY' && !profile.acceptIntercity) || (requestType.startsWith('DELIVERY') && !profile.acceptDelivery) || (requestType==='CITY_AUCTION' && !profile.acceptCityAuction) || driverPerformance(profile).activity.blocked) throw new BadRequestException('Водителю нужен активный одобренный профиль и включённый режим этого заказа');
 
@@ -473,24 +470,26 @@ export class IntercityService {
       }
       const departureAt = data.departureAt != null ? new Date(data.departureAt) : null;
       if (departureAt) this.validateDepartureOffer(fresh, departureAt);
-      if (requestType === 'INTERCITY') {
-        await this.ensureDriverRouteHasSeats(driverId, { ...fresh, date: departureAt ?? fresh.date }, normalizedSeats, tx);
-      }
+      if (fresh.passengerId === driverId) throw new BadRequestException('Нельзя откликнуться на свой заказ');
+      const originOnly = requestType === 'INTERCITY' && await this.ensureDriverRouteHasSeats(
+        driverId, { ...fresh, date: departureAt ?? fresh.date }, normalizedSeats, tx,
+        fresh.originExpandedAt != null && fresh.date > new Date(),
+      );
       const previousOffers = await tx.intercityOffer.findMany({
         where: { requestId, driverId, status: { in: ['PENDING', 'INVITED', 'INVITE_DECLINED'] } },
       });
       const existing = previousOffers.find(offer => offer.status !== 'INVITE_DECLINED');
       const wasInvited = existing?.isDirect || previousOffers.some(offer => offer.status === 'INVITE_DECLINED');
       if (fresh.noBargain && price !== fresh.price) throw new BadRequestException('Без торга: укажите цену пассажира');
-      if (!wasInvited) {
+      if (!wasInvited && !originOnly && !fresh.originExpandedAt) {
         const window = await ensureRouteTopWindow(tx, fresh);
         if (!canSeePriorityRequest(window, profile.id)) throw new BadRequestException('Заказ сначала предложен водителю в топе. Повторите после окончания первого доступа');
       }
-      const payload = { price, seats: normalizedSeats, comment, departureAt, status: 'PENDING', isDirect: existing?.isDirect ?? false };
+      const payload = { price, seats: normalizedSeats, comment, departureAt, status: 'PENDING', isDirect: existing?.isDirect ?? false, originOnly };
       if (notifyPassenger && existing?.status === 'PENDING' &&
           (existing.isDirect || requestType !== 'INTERCITY' ||
            existing.updatedAt.getTime() + INTERCITY_OFFER_WINDOW_MS > Date.now()) &&
-          existing.price === price && existing.seats === normalizedSeats && existing.comment === comment &&
+          existing.originOnly === originOnly && existing.price === price && existing.seats === normalizedSeats && existing.comment === comment &&
           existing.departureAt?.getTime() === departureAt?.getTime()) {
         return { offer: existing, changed: false };
       }
@@ -600,6 +599,10 @@ export class IntercityService {
       await tx.intercityOffer.updateMany({
         where: { requestId, driverId, status: 'INVITED', request: { status: 'OPEN' } },
         data: { status: 'INVITE_DECLINED' },
+      });
+      await tx.intercityOriginAlert.updateMany({
+        where: { requestId, driverUserId: driverId, dismissedAt: null, request: { status: 'OPEN' } },
+        data: { dismissedAt: new Date() },
       });
     });
     this.realtime?.publish?.({type:'intercity.requests.changed',entity:'system',at:new Date().toISOString()});
@@ -769,12 +772,16 @@ export class IntercityService {
       freshOffer.request,
       freshOffer.price,
     );
-    await this.reserveDriverRouteSeatsForAcceptedOffer(
-      tx,
-      freshOffer.driverId,
-      { ...freshOffer.request, date: freshOffer.departureAt ?? freshOffer.request.date },
-      freshOffer.seats,
-    );
+    if (!freshOffer.originOnly) {
+      await this.reserveDriverRouteSeatsForAcceptedOffer(
+        tx,
+        freshOffer.driverId,
+        { ...freshOffer.request, date: freshOffer.departureAt ?? freshOffer.request.date },
+        freshOffer.seats,
+      );
+    } else if (freshOffer.request.date <= new Date()) {
+      throw new BadRequestException('Время отправления уже прошло');
+    }
 
     await tx.intercityOffer.update({
       where: { id: offerId },
@@ -1084,11 +1091,12 @@ export class IntercityService {
     driverUserId: string,
     request: IntercityRequest,
     seats: number,
-    db: any = this.prisma,
+    db: Prisma.TransactionClient,
+    allowOriginOnly = false,
   ) {
     const profile = await db.driverProfile.findUnique({
       where: { userId: driverUserId },
-      select: { id: true },
+      select: { id: true, online: true, user: { select: { blockedAt: true } } },
     });
     if (!profile) throw new NotFoundException("Driver profile not found");
     const routes = await db.driverIntercityRoute.findMany({
@@ -1099,14 +1107,26 @@ export class IntercityService {
       select: { fromCity: true, toCity: true, fromLat: true, fromLng: true, toLat: true, toLng: true,
         seatsAvailable: true, departureAt: true, departureOffsetMinutes: true },
     });
-    const route = routes.find(
-      (item: any) =>
-        intercityRouteEndpointsMatch(item, request) && routeMatchesRequestSchedule(item, request),
+    if (profile.user.blockedAt) throw new BadRequestException('Профиль водителя заблокирован');
+    const routesForTrip = routes.filter(item =>
+      intercityRouteEndpointsMatch(item, request) && routeMatchesRequestSchedule(item, request),
     );
-    if (!route) throw new BadRequestException("Нет подходящего маршрута на выбранную дату отправления");
-    if (route.seatsAvailable < seats) {
-      throw new BadRequestException("Недостаточно свободных мест на этом маршруте");
+    if (routesForTrip.length) {
+      if (!routesForTrip.some(route => route.seatsAvailable >= seats)) {
+        throw new BadRequestException("Недостаточно свободных мест на этом маршруте");
+      }
+      return false;
     }
+    if (allowOriginOnly) {
+      const alert = await db.intercityOriginAlert.findUnique({
+        where: { requestId_driverUserId: { requestId: request.id, driverUserId } },
+      });
+      if ((alert && !alert.dismissedAt) ||
+          matchesIntercityOrigin(request, routes.filter(route => route.seatsAvailable > 0), profile.online, new Date())) {
+        return true;
+      }
+    }
+    throw new BadRequestException("Нет подходящего маршрута на выбранную дату отправления");
   }
 
   private async reserveDriverRouteSeatsForAcceptedOffer(
@@ -1129,17 +1149,13 @@ export class IntercityService {
       },
       orderBy: { updatedAt: "desc" },
     });
-    const route = routes.find(
-      (item: any) =>
-        intercityRouteEndpointsMatch(item, request) && routeMatchesRequestSchedule(item, request),
+    const seatsToReserve = Math.max(1, Math.trunc(Number(request.seats || seats || 1)));
+    const route = routes.find((item: any) => item.seatsAvailable >= seatsToReserve &&
+      intercityRouteEndpointsMatch(item, request) && routeMatchesRequestSchedule(item, request),
     );
-    if (!route) throw new BadRequestException('Нет подходящего маршрута на выбранную дату отправления');
+    if (!route) throw new BadRequestException('Нет подходящего маршрута со свободными местами');
     await tx.$executeRaw`SELECT id FROM "DriverIntercityRoute" WHERE id=${route.id} FOR UPDATE`;
     const freshRoute = await tx.driverIntercityRoute.findUnique({where:{id:route.id}});
-    const seatsToReserve = Math.max(
-      1,
-      Math.trunc(Number(request["seats"] || seats || 1)),
-    );
     if (!freshRoute || !freshRoute.isActive || !routeMatchesRequestSchedule(freshRoute,request) || freshRoute.seatsAvailable < seatsToReserve) {
       throw new BadRequestException("Недостаточно свободных мест на этом маршруте");
     }
