@@ -37,7 +37,7 @@ jobs:
           BEGIN TRANSACTION READ ONLY;
           SET LOCAL statement_timeout = '10s';
           WITH requests AS (
-            SELECT id, "originExpandedAt", status, date,
+            SELECT id, "originExpandedAt", "nearbyNotifiedAt", "createdAt", "passengerId", "fromLat", "fromLng", status, date,
               "fromCity" ~* 'белоусовк|belousov' AND "toCity" ~* 'аяг[оө]з|а[ий]гос|ayagoz' AS target
             FROM "IntercityRequest" WHERE "requestType"='INTERCITY'
           )
@@ -45,6 +45,20 @@ jobs:
               'expandedOpen', count(*) FILTER (WHERE "originExpandedAt" IS NOT NULL AND status='OPEN' AND date>now()),
               'targetUpcoming', count(*) FILTER (WHERE target AND status='OPEN' AND date>now()),
               'targetExpandedUpcoming', count(*) FILTER (WHERE target AND status='OPEN' AND date>now() AND "originExpandedAt" IS NOT NULL),
+              'targetProcessedNearby', count(*) FILTER (WHERE target AND status='OPEN' AND date>now() AND "nearbyNotifiedAt" IS NOT NULL),
+              'targetWithResponses', count(*) FILTER (WHERE target AND status='OPEN' AND date>now() AND EXISTS (
+                  SELECT 1 FROM "IntercityOffer" o WHERE o."requestId"=requests.id AND o.status NOT IN ('INVITED','INVITE_DECLINED')
+              )),
+              'targetOldEnough', count(*) FILTER (WHERE target AND status='OPEN' AND date>now() AND "createdAt" <= now() - interval '5 hours'),
+              'targetEligibleGpsWithPush', (
+                  SELECT count(DISTINCT d.id) FROM requests r CROSS JOIN "DriverProfile" d
+                  JOIN "DriverOnline" l ON l."driverId"=d.id JOIN "User" u ON u.id=d."userId"
+                  WHERE r.target AND r.status='OPEN' AND r.date>now() AND d."userId"<>r."passengerId"
+                    AND d.status IN ('ACTIVE','APPROVED') AND d."acceptIntercity" AND u."blockedAt" IS NULL AND u."pushToken" IS NOT NULL
+                    AND l."lastLocationAt">=now()-interval '15 minutes'
+                    AND 12742*asin(sqrt(least(1.0,sin(radians(l."lastLat"-r."fromLat")/2)^2+
+                        cos(radians(l."lastLat"))*cos(radians(r."fromLat"))*sin(radians(l."lastLng"-r."fromLng")/2)^2)))<=50
+              ),
               'targetSent', (SELECT count(*) FROM "IntercityOriginAlert" a JOIN requests r ON r.id=a."requestId" WHERE a."sentAt" IS NOT NULL AND r.target),
               'totalSent', (SELECT count(*) FROM "IntercityOriginAlert" WHERE "sentAt" IS NOT NULL)
           ) FROM requests;
