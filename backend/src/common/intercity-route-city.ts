@@ -48,28 +48,37 @@ function endpointPoint(route: Route, side: Endpoint) {
         Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null;
 }
 
+export function intercityRouteEndpointMatches(route: Route, request: Route, side: Endpoint) {
+    const name = intercityRouteCityKey(route[`${side}City`]);
+    const sameName = !!name && name === intercityRouteCityKey(request[`${side}City`]);
+    const routePoint = endpointPoint(route, side);
+    const requestPoint = endpointPoint(request, side);
+    if (!routePoint || !requestPoint) return sameName;
+    const limit = sameName ? namedCityEndpointKm : nearbyEndpointKm;
+    return distanceMeters(routePoint, requestPoint) <= limit * 1000;
+}
+
 export function intercityRouteEndpointsMatch(route: Route, request: Route) {
-    return (['from', 'to'] as const).every(side => {
-        const sameName = intercityRouteCityKey(route[`${side}City`]) === intercityRouteCityKey(request[`${side}City`]);
-        const routePoint = endpointPoint(route, side);
-        const requestPoint = endpointPoint(request, side);
-        if (!routePoint || !requestPoint) return sameName;
-        const limit = sameName ? namedCityEndpointKm : nearbyEndpointKm;
-        return distanceMeters(routePoint, requestPoint) <= limit * 1000;
-    });
+    return intercityRouteEndpointMatches(route, request, 'from') &&
+        intercityRouteEndpointMatches(route, request, 'to');
+}
+
+export function intercityEndpointBounds(route: Route, side: Endpoint) {
+    const point = endpointPoint(route, side);
+    if (!point) return null;
+
+    // The rectangle selects candidates. The distance check excludes corners.
+    const latitudeRange = nearbyEndpointKm / 110;
+    const longitudeRange = latitudeRange / Math.max(0.001, Math.cos(point.lat * Math.PI / 180));
+    return {
+        lat: { gte: point.lat - latitudeRange, lte: point.lat + latitudeRange },
+        lng: { gte: point.lng - longitudeRange, lte: point.lng + longitudeRange },
+    };
 }
 
 export function intercityRouteEndpointFilters(route: Route, side: Endpoint) {
     const cityField = `${side}City` as const;
     const names = intercityRouteCityFilters(route[cityField]).map(city => ({ [cityField]: city }));
-    const point = endpointPoint(route, side);
-    if (!point) return names;
-
-    // This rectangle selects candidates. A distance check excludes the corners.
-    const latitudeRange = nearbyEndpointKm / 110;
-    const longitudeRange = latitudeRange / Math.max(0.001, Math.cos(point.lat * Math.PI / 180));
-    return [...names, {
-        [`${side}Lat`]: { gte: point.lat - latitudeRange, lte: point.lat + latitudeRange },
-        [`${side}Lng`]: { gte: point.lng - longitudeRange, lte: point.lng + longitudeRange },
-    }];
+    const bounds = intercityEndpointBounds(route, side);
+    return bounds ? [...names, { [`${side}Lat`]: bounds.lat, [`${side}Lng`]: bounds.lng }] : names;
 }

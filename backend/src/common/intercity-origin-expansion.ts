@@ -1,0 +1,29 @@
+import type { DriverIntercityRoute, DriverOnline, IntercityRequest } from '@prisma/client';
+import { routeRequestTimeRange } from './driver-route-schedule';
+import { intercityRouteEndpointMatches } from './intercity-route-city';
+
+export const intercityExpansionDelayMs = 5 * 60 * 60 * 1000;
+export const intercityPositionMaxAgeMs = 15 * 60 * 1000;
+
+type OriginRoute = Pick<DriverIntercityRoute,
+    'fromCity' | 'toCity' | 'fromLat' | 'fromLng' | 'departureAt' | 'departureOffsetMinutes'>;
+type DriverPosition = Pick<DriverOnline, 'lastLat' | 'lastLng' | 'lastLocationAt'>;
+type RequestOrigin = Pick<IntercityRequest, 'fromCity' | 'toCity' | 'fromLat' | 'fromLng'>;
+
+export function recentIntercityPosition(position: DriverPosition | null, now: Date) {
+    if (position?.lastLat == null || position.lastLng == null || !position.lastLocationAt ||
+        position.lastLocationAt.getTime() < now.getTime() - intercityPositionMaxAgeMs) return null;
+    return { fromCity: '', toCity: '', fromLat: position.lastLat, fromLng: position.lastLng };
+}
+
+export function matchesIntercityOrigin(
+    request: RequestOrigin,
+    routes: OriginRoute[],
+    position: DriverPosition | null,
+    now: Date,
+) {
+    const point = recentIntercityPosition(position, now);
+    return (point != null && intercityRouteEndpointMatches(point, request, 'from')) ||
+        routes.some(route => routeRequestTimeRange(route, now) &&
+            intercityRouteEndpointMatches(route, request, 'from'));
+}
