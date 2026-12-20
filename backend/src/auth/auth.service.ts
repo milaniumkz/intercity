@@ -24,6 +24,10 @@ import { v4 as uuidv4 } from 'uuid';
 import { Prisma, RefreshToken } from '@prisma/client';
 
 type SessionAccount = { id: string; phone: string; role: string; authVersion: number };
+function refreshSessionDays(role: string) {
+    return role === 'ADMIN' ? 90 : 7;
+}
+
 const REFRESH_RETRY_GRACE_MS = 30_000;
 
 @Injectable()
@@ -215,7 +219,7 @@ export class AuthService {
                 const tokens = this.sessionTokens(user);
                 await tx.refreshToken.create({ data: {
                     id: replacementId, userId: user.id, token: tokens.refreshToken,
-                    expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+                    expiresAt: new Date(Date.now() + refreshSessionDays(user.role) * 86_400_000),
                 } });
                 await tx.refreshToken.deleteMany({ where: { userId: user.id, expiresAt: { lte: now } } });
                 return tokens;
@@ -608,7 +612,7 @@ export class AuthService {
         );
         const refreshToken = existingRefreshToken ?? this.jwtService.sign(
             { sub: account.id, type: 'refresh', jti: uuidv4(), ver: account.authVersion },
-            { secret: this.getRequiredSecret('JWT_REFRESH_SECRET'), expiresIn: '7d' }
+            { secret: this.getRequiredSecret('JWT_REFRESH_SECRET'), expiresIn: `${refreshSessionDays(account.role)}d` }
         );
         return { accessToken, refreshToken };
     }
@@ -621,7 +625,7 @@ export class AuthService {
             this.prisma.refreshToken.deleteMany({ where: { userId, expiresAt: { lte: new Date() } } }),
             this.prisma.refreshToken.create({ data: {
                 userId, token: tokens.refreshToken,
-                expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+                expiresAt: new Date(Date.now() + refreshSessionDays(role) * 86_400_000),
             } }),
         ]);
         return tokens;

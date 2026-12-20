@@ -37,7 +37,7 @@ class AdminApiClient implements AdminApi {
     _configureDio(_refreshDio, baseUrl: resolvedBaseUrl);
     _dio.interceptors.insert(
       0,
-      QueuedInterceptorsWrapper(
+      InterceptorsWrapper(
         onRequest: _onRequest,
         onError: _onError,
       ),
@@ -120,13 +120,14 @@ class AdminApiClient implements AdminApi {
       handler.reject(
         _buildManagedAuthError(error.requestOptions, sessionError),
       );
-    } catch (_) {
-      handler.reject(
-        _buildManagedAuthError(
-          error.requestOptions,
-          const AuthSessionExpiredException(),
-        ),
-      );
+    } on DioException catch (requestError) {
+      handler.reject(requestError);
+    } catch (failure, stackTrace) {
+      handler.reject(DioException(
+        requestOptions: error.requestOptions,
+        error: failure,
+        stackTrace: stackTrace,
+      ));
     }
   }
 
@@ -196,11 +197,21 @@ class AdminApiClient implements AdminApi {
           options: Options(extra: <String, dynamic>{_skipRefreshKey: true}),
         );
         final tokens = _extractTokens(response.data);
+        if (await _storage.read(_refreshTokenKey) != refreshToken) {
+          completer.complete();
+          return;
+        }
         await _persistTokens(tokens.$1, tokens.$2);
         completer.complete();
       } catch (error, stackTrace) {
-        await logout();
-        completer.completeError(_toSessionExpired(error), stackTrace);
+        final denied =
+            error is DioException && error.response?.statusCode == 401;
+        if (denied || error is AuthSessionExpiredException) {
+          await logout();
+          completer.completeError(_toSessionExpired(error), stackTrace);
+        } else {
+          completer.completeError(error, stackTrace);
+        }
       } finally {
         _refreshFuture = null;
       }

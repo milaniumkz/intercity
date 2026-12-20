@@ -140,6 +140,32 @@ void main() {
       expect(store.values['admin_refresh_token'], isNull);
     });
 
+    test('keeps a saved session when refresh is temporarily unavailable',
+        () async {
+      final store = _MemoryAdminTokenStore()
+        ..values['admin_access_token'] = 'stale-access'
+        ..values['admin_refresh_token'] = 'valid-refresh';
+      final client = AdminApiClient(
+        dio: _buildMockDio((_) async => _jsonBody({}, statusCode: 401)),
+        refreshDio: _buildMockDio((_) async => _jsonBody({}, statusCode: 503)),
+        tokenStore: store,
+      );
+      final before = AdminApiClient.sessionExpired.value;
+
+      await expectLater(
+        client.get('/auth/me'),
+        throwsA(isA<DioException>().having(
+          (error) => error.response?.statusCode,
+          'status',
+          503,
+        )),
+      );
+
+      expect(store.values['admin_access_token'], 'stale-access');
+      expect(store.values['admin_refresh_token'], 'valid-refresh');
+      expect(AdminApiClient.sessionExpired.value, before);
+    });
+
     test('does not refresh the refresh endpoint itself', () async {
       final store = _MemoryAdminTokenStore()
         ..values['admin_access_token'] = 'stale-access'
