@@ -12,7 +12,7 @@ import { CardPaymentsService } from '../payments/card-payments.service';
 import {requireNoDuplicateDeparture} from '../common/intercity-departure-duplicate';
 import { driverTaxChecksEnabled } from '../tax/driver-tax-mode';
 import {routeRequestTimeRange, routeMatchesRequestSchedule} from '../common/driver-route-schedule';
-import { matchesIntercityOrigin, recentIntercityPosition } from '../common/intercity-origin-expansion';
+import { intercityOriginPositionBounds, matchesIntercityOrigin, recentIntercityPosition } from '../common/intercity-origin-expansion';
 import { Optional } from '@nestjs/common';
 import { TechnicalService } from '../technical/technical.service';
 import { ROUTE_TOP_POLICY_KEY, DEFAULT_ROUTE_TOP_POLICY, parseRouteTopPolicy, routeTopPrice, ensureRouteTopWindow, canSeePriorityRequest } from '../common/driver-route-top';
@@ -725,7 +725,8 @@ export class DriverService {
         if (profile.acceptIntercity) {
             const origins = routes.filter(route => routeRequestTimeRange(route, now))
                 .flatMap(route => intercityRouteEndpointFilters(route, 'from'));
-            if (position) origins.push(...intercityRouteEndpointFilters(position, 'from'));
+            const nearby = position && intercityOriginPositionBounds(position);
+            if (nearby) origins.push({ fromLat: nearby.lat, fromLng: nearby.lng });
             filters.push({
                 requestType: 'INTERCITY', originExpandedAt: { not: null }, date: { gt: now },
                 passengerId: { not: driverUserId },

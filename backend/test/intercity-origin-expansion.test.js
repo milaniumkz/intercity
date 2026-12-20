@@ -23,11 +23,12 @@ test('unanswered intercity request reaches its origin after five hours and can b
     };
     const worker = new IntercityOriginDispatchService(prisma, push, realtime);
     const otherWorker = new IntercityOriginDispatchService(prisma, push, realtime);
-    const driverApi = new DriverService(prisma);
+    const driverApi = new DriverService(prisma, { departureCurrency: async () => 'KZT' });
     const intercity = new IntercityService(prisma, {}, undefined, realtime, push);
     const origin = 'Белоусовка ' + randomUUID();
     const destination = 'Аягоз';
-    const date = new Date(Date.now() + 86_400_000);
+    const date = new Date(Date.now() + 172_800_000);
+    date.setUTCHours(10, 0, 0, 0);
     const point = { fromLat: 50.13, fromLng: 82.53 };
     async function createUser(driver) {
         const id = randomUUID();
@@ -57,14 +58,15 @@ test('unanswered intercity request reaches its origin after five hours and can b
         const planned = await createUser(true);
         const nearby = await createUser(true);
         const far = await createUser(true);
+        const stale = await createUser(true);
         const route = await prisma.driverIntercityRoute.create({ data: {
             driverId: planned.driverProfile.id, fromCity: origin, toCity: 'Усть-Каменогорск',
             ...point, departureAt: date, seatsTotal: 3, seatsAvailable: 3,
         } });
-        for (const [user, lat] of [[nearby, 50.132], [far, 53]]) {
+        for (const [user, lat, age] of [[nearby, 50.57, 0], [far, 50.59, 0], [stale, 50.132, 20]]) {
             await prisma.driverOnline.create({ data: {
                 driverId: user.driverProfile.id, isOnline: true,
-                lastLat: lat, lastLng: 82.53, lastLocationAt: new Date(),
+                lastLat: lat, lastLng: 82.53, lastLocationAt: new Date(Date.now() - age * 60_000),
             } });
         }
 
@@ -91,16 +93,36 @@ test('unanswered intercity request reaches its origin after five hours and can b
             assert.deepEqual(rows.map(row => [row.id, row.invited]), [[candidate.id, true]]);
         }
         assert.deepEqual(await driverApi.getMatchingIntercityRequests(far.id), []);
+        assert.deepEqual(await driverApi.getMatchingIntercityRequests(stale.id), []);
         await assert.rejects(intercity.createOffer(far.id, candidate.id, { price: 7_000, seats: 1 }), /подходящего маршрута/);
 
         await intercity.declineInvitation(nearby.id, candidate.id);
         assert.equal((await driverApi.getMatchingIntercityRequests(nearby.id))[0].invited, false);
+        const proposedDeparture = new Date(candidate.date.getTime() + 60_000);
+        const nearbyOffer = await intercity.createOffer(nearby.id, candidate.id, {
+            price: 7_200, seats: 1, departureAt: proposedDeparture.toISOString(),
+        });
+        const [nearbyRoute] = await driverApi.getIntercityRoutes(nearby.id);
+        assert.equal(nearbyRoute.toCity, destination);
+        assert.deepEqual(nearbyRoute.departureAt, proposedDeparture);
+        await intercity.withdrawOffer(nearby.id, nearbyOffer.id);
         const offer = await intercity.createOffer(planned.id, candidate.id, { price: 7_500, seats: 1 });
-        assert.equal(offer.originOnly, true);
+        const published = await prisma.driverIntercityRoute.findFirstOrThrow({
+            where: { driverId: planned.driverProfile.id, fromCity: origin, toCity: destination },
+        });
+        assert.equal(published.fromLat, candidate.fromLat);
+        assert.equal(published.toLng, candidate.toLng);
+        assert.deepEqual(published.departureAt, candidate.date);
+        assert.equal(published.seatsAvailable, 1);
+        assert.ok((await driverApi.getIntercityRoutes(planned.id)).some(row => row.id === published.id));
+        const repeated = await intercity.createOffer(planned.id, candidate.id, { price: 7_500, seats: 1 });
+        assert.equal(repeated.id, offer.id);
+        assert.equal(await prisma.driverIntercityRoute.count({ where: { driverId: planned.driverProfile.id } }), 2);
         await intercity.acceptOffer(passenger.id, offer.id);
         const booked = await prisma.intercityRequest.findUniqueOrThrow({ where: { id: candidate.id } });
         assert.equal(booked.selectedDriverId, planned.id);
-        assert.equal(booked.reservedRouteId, null);
+        assert.equal(booked.reservedRouteId, published.id);
+        assert.equal((await prisma.driverIntercityRoute.findUniqueOrThrow({ where: { id: published.id } })).seatsAvailable, 0);
         assert.equal((await prisma.driverIntercityRoute.findUniqueOrThrow({ where: { id: route.id } })).seatsAvailable, 3);
         assert.ok((await prisma.wallet.findUniqueOrThrow({ where: { userId: planned.id } })).money < 10_000);
     } finally {
