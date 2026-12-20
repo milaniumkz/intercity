@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../../../core/api/admin_api_client.dart';
 import '../../../core/services/admin_push_registration.dart';
@@ -57,14 +56,13 @@ class _AdminLoginPageState extends State<AdminLoginPage> {
   @override
   void initState() {
     super.initState();
-    if (!kIsWeb || _destination != '/dashboard') {
-      unawaited(_resumeDestination());
-    }
+    unawaited(_resumeDestination());
   }
 
   Future<void> _resumeDestination() async {
     final client = AdminApiClient.instance;
     if (client is! AdminApiClient) return;
+    _loading = true;
     try {
       if (!await client.hasSavedSession()) return;
       final user = await client.get('/auth/me');
@@ -75,7 +73,11 @@ class _AdminLoginPageState extends State<AdminLoginPage> {
         }
         Navigator.pushReplacementNamed(context, _destination);
       }
-    } catch (_) {/* Keep login available when the saved session expired. */}
+    } catch (_) {
+      // Leave sign-in available while the service is unreachable.
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
   }
 
   @override
