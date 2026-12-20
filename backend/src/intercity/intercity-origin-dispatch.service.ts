@@ -3,9 +3,9 @@ import type { Prisma } from '@prisma/client';
 import { driverPerformance } from '../common/driver-performance';
 import { routeMatchesRequestSchedule } from '../common/driver-route-schedule';
 import {
-    intercityExpansionDelayMs, intercityPositionMaxAgeMs, matchesIntercityOrigin,
+    intercityExpansionDelayMs, intercityOriginPositionBounds, intercityPositionMaxAgeMs, matchesIntercityOrigin,
 } from '../common/intercity-origin-expansion';
-import { intercityEndpointBounds, intercityRouteEndpointFilters, intercityRouteEndpointsMatch } from '../common/intercity-route-city';
+import { intercityRouteEndpointFilters, intercityRouteEndpointsMatch } from '../common/intercity-route-city';
 import { PushService } from '../notifications/push.service';
 import { PrismaService } from '../prisma.service';
 import { RealtimeService } from '../realtime/realtime.service';
@@ -71,7 +71,7 @@ export class IntercityOriginDispatchService implements OnModuleInit, OnModuleDes
                 isActive: true, seatsAvailable: { gt: 0 },
                 OR: intercityRouteEndpointFilters(request, 'from'),
             };
-            const nearby = intercityEndpointBounds(request, 'from');
+            const nearby = intercityOriginPositionBounds(request);
             const drivers = await tx.driverProfile.findMany({
                 where: {
                     status: { in: ['ACTIVE', 'APPROVED'] },

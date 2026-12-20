@@ -63,12 +63,12 @@ export function intercityRouteEndpointsMatch(route: Route, request: Route) {
         intercityRouteEndpointMatches(route, request, 'to');
 }
 
-export function intercityEndpointBounds(route: Route, side: Endpoint) {
+export function intercityEndpointBounds(route: Route, side: Endpoint, radiusKm = nearbyEndpointKm) {
     const point = endpointPoint(route, side);
     if (!point) return null;
 
     // The rectangle selects candidates. The distance check excludes corners.
-    const latitudeRange = nearbyEndpointKm / 110;
+    const latitudeRange = radiusKm / 110;
     const longitudeRange = latitudeRange / Math.max(0.001, Math.cos(point.lat * Math.PI / 180));
     return {
         lat: { gte: point.lat - latitudeRange, lte: point.lat + latitudeRange },
