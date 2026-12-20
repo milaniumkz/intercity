@@ -1,6 +1,7 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { driverPerformance } from '../common/driver-performance';
+import { marketSummary } from '../common/driver-market-push';
 import { routeMatchesRequestSchedule } from '../common/driver-route-schedule';
 import {
     intercityExpansionDelayMs, intercityOriginPositionBounds, intercityPositionMaxAgeMs, matchesIntercityOrigin,
@@ -37,21 +38,23 @@ export class IntercityOriginDispatchService implements OnModuleInit, OnModuleDes
         this.running = true;
         try {
             const now = new Date();
+            const open: Prisma.IntercityRequestWhereInput = {
+                requestType: 'INTERCITY', status: 'OPEN', date: { gt: now },
+            };
+            const nearby: Prisma.IntercityRequestWhereInput = {
+                ...open, nearbyNotifiedAt: null,
+                createdAt: { gt: new Date(now.getTime() - intercityExpansionDelayMs) },
+                offers: { none: { status: { notIn: ['INVITED', 'INVITE_DECLINED'] } } },
+                fromLat: { not: null }, fromLng: { not: null },
+                OR: [{ priorityWindow: null }, { priorityWindow: { expiresAt: { lte: now } } }],
+            };
             const due: Prisma.IntercityRequestWhereInput = {
-                requestType: 'INTERCITY',
-                status: 'OPEN',
-                originExpandedAt: null,
-                date: { gt: now },
+                ...open, originExpandedAt: null,
                 createdAt: { lte: new Date(now.getTime() - intercityExpansionDelayMs) },
                 offers: { none: { status: { notIn: ['INVITED', 'INVITE_DECLINED'] } } },
             };
-            const requests = await this.prisma.intercityRequest.findMany({
-                where: due, select: { id: true }, orderBy: { createdAt: 'asc' }, take: 30,
-            });
-            let changed = false;
-            for (const { id } of requests) {
-                changed = await this.expand(id, due, now) || changed;
-            }
+            let changed = await this.queueRequests(nearby, now, false);
+            changed = await this.queueRequests(due, now, true) || changed;
             if (changed) this.realtime.publish({ type: 'intercity.requests.changed', entity: 'system', at: now.toISOString() });
             await this.sendAlerts();
         } catch {
@@ -61,7 +64,20 @@ export class IntercityOriginDispatchService implements OnModuleInit, OnModuleDes
         }
     }
 
-    private expand(id: string, due: Prisma.IntercityRequestWhereInput, now: Date) {
+    private async queueRequests(
+        where: Prisma.IntercityRequestWhereInput,
+        now: Date,
+        broaden: boolean,
+    ) {
+        const requests = await this.prisma.intercityRequest.findMany({
+            where, select: { id: true }, orderBy: { createdAt: 'asc' }, take: 30,
+        });
+        let changed = false;
+        for (const { id } of requests) changed = await this.expand(id, where, now, broaden) || changed;
+        return changed;
+    }
+
+    private expand(id: string, due: Prisma.IntercityRequestWhereInput, now: Date, broaden: boolean) {
         return this.prisma.$transaction(async tx => {
             await tx.$executeRaw`SELECT id FROM "IntercityRequest" WHERE id=${id} FOR UPDATE`;
             const request = await tx.intercityRequest.findFirst({ where: { ...due, id } });
@@ -79,7 +95,7 @@ export class IntercityOriginDispatchService implements OnModuleInit, OnModuleDes
                     userId: { not: request.passengerId },
                     user: { blockedAt: null, pushToken: { not: null } },
                     OR: [
-                        { intercityRoutes: { some: routeFilter } },
+                        ...(broaden ? [{ intercityRoutes: { some: routeFilter } }] : []),
                         ...(nearby ? [{ online: {
                             lastLat: nearby.lat,
                             lastLng: nearby.lng,
@@ -91,13 +107,15 @@ export class IntercityOriginDispatchService implements OnModuleInit, OnModuleDes
             });
             const data = drivers.filter(driver => {
                 if (driverPerformance(driver, now).activity.blocked ||
-                    !matchesIntercityOrigin(request, driver.intercityRoutes, driver.online, now)) return false;
+                    !matchesIntercityOrigin(request, broaden ? driver.intercityRoutes : [], driver.online, now)) return false;
                 const exactRoutes = driver.intercityRoutes.filter(route => routeMatchesRequestSchedule(route, request, now) &&
                     intercityRouteEndpointsMatch(route, request));
                 return !exactRoutes.length || exactRoutes.some(route => route.seatsAvailable >= request.seats);
             }).map(driver => ({ requestId: id, driverUserId: driver.userId }));
-            if (data.length) await tx.intercityOriginAlert.createMany({ data });
-            await tx.intercityRequest.update({ where: { id }, data: { originExpandedAt: now } });
+            if (data.length) await tx.intercityOriginAlert.createMany({ data, skipDuplicates: true });
+            await tx.intercityRequest.update({
+                where: { id }, data: broaden ? { originExpandedAt: now } : { nearbyNotifiedAt: now },
+            });
             return true;
         });
     }
@@ -111,7 +129,7 @@ export class IntercityOriginDispatchService implements OnModuleInit, OnModuleDes
         };
         const alerts = await this.prisma.intercityOriginAlert.findMany({
             where: pending, take: 100, orderBy: [{ requestId: 'asc' }, { driverUserId: 'asc' }],
-            include: { request: { select: { fromCity: true, toCity: true } } },
+            include: { request: { select: { fromCity: true, toCity: true, price: true, currency: true, noBargain: true } } },
         });
         for (let index = 0; index < alerts.length; index += 10) {
             await Promise.all(alerts.slice(index, index + 10).map(async alert => {
@@ -123,7 +141,7 @@ export class IntercityOriginDispatchService implements OnModuleInit, OnModuleDes
                 if (!claim.count) return;
                 const sent = await this.push.sendToUser(driverUserId, {
                     title: 'Междугородний заказ рядом',
-                    body: `${request.fromCity} → ${request.toCity}. Откройте заявку, чтобы откликнуться.`,
+                    body: marketSummary(request.fromCity, request.toCity, request.price, request.currency, !request.noBargain),
                     data: { type: 'intercity_invitation', orderId: requestId, route: '/driver/home?feed=intercity' },
                 }).catch(() => false);
                 if (sent) await this.prisma.intercityOriginAlert.update({

@@ -1,37 +1,74 @@
-import {driverPerformance} from './driver-performance';
-import {routeMatchesRequestSchedule} from './driver-route-schedule';
-import {ensureRouteTopWindow, canSeePriorityRequest} from './driver-route-top';
-const city = (value: unknown) => String(value ?? '').trim().toLowerCase();
-export function deliveryDriverEligible(profile: any, request: any) {
-  if (!profile.acceptDelivery || !['ACTIVE','APPROVED'].includes(profile.status) || profile.userId === request.passengerId || driverPerformance(profile).activity.blocked) return false;
-  if (request.requestType === 'DELIVERY_CITY') {
-    const online = profile.online;
-    if (!online?.isOnline) return false;
-    if (request.fromLat != null && request.fromLng != null && online.lastLat != null && online.lastLng != null) {
-      return Math.abs(request.fromLat-online.lastLat)<=.1 && Math.abs(request.fromLng-online.lastLng)<=.15;
-    }
-    return !!city(online.city?.name) && city(request.fromCity).includes(city(online.city.name));
-  }
-  return (profile.intercityRoutes ?? []).some((route: any) => route.isActive && route.seatsAvailable > 0 &&
-    city(route.fromCity) === city(request.fromCity) && city(route.toCity) === city(request.toCity) && routeMatchesRequestSchedule(route,request));
+import type { IntercityRequest } from '@prisma/client';
+import { PrismaService } from '../prisma.service';
+import { PushService } from '../notifications/push.service';
+import { driverPerformance } from './driver-performance';
+import { routeMatchesRequestSchedule } from './driver-route-schedule';
+import { driverHomeCity, marketSummary, sendMarketPushes } from './driver-market-push';
+import { intercityRouteCityKey, intercityRouteEndpointFilters, intercityRouteEndpointsMatch } from './intercity-route-city';
+import { intercityOriginPositionBounds, intercityPositionMaxAgeMs, matchesIntercityOrigin } from './intercity-origin-expansion';
+
+type DeliveryDriver = {
+    userId: string;
+    acceptDelivery: boolean;
+    status: string;
+    user?: { city?: { name: string } | null };
+    online?: (Parameters<typeof matchesIntercityOrigin>[2] & { city?: { name: string } | null }) | null;
+    intercityRoutes?: Array<Parameters<typeof matchesIntercityOrigin>[1][number] & {
+        isActive: boolean; seatsAvailable: number;
+    }>;
+};
+
+export function deliveryDriverEligible(profile: DeliveryDriver, request: IntercityRequest, now = new Date()) {
+    if (!profile.acceptDelivery || !['ACTIVE', 'APPROVED'].includes(profile.status) ||
+        profile.userId === request.passengerId || driverPerformance(profile, now).activity.blocked) return false;
+    const city = intercityRouteCityKey(profile.online?.city?.name ?? profile.user?.city?.name);
+    return (!!city && city === intercityRouteCityKey(request.fromCity)) ||
+        matchesIntercityOrigin(request, [], profile.online ?? null, now) ||
+        (request.requestType !== 'DELIVERY_CITY' && (profile.intercityRoutes ?? []).some(route =>
+            route.isActive && route.seatsAvailable > 0 && intercityRouteEndpointsMatch(route, request) &&
+            routeMatchesRequestSchedule(route, request, now)));
 }
-export async function notifyDeliveryDrivers(prisma: any, push: any, request: any) {
-  if (!request.requestType?.startsWith('DELIVERY') || !push?.sendToUser) return;
-  const profiles = await prisma.driverProfile.findMany({
-    where: {acceptDelivery:true,status:{in:['ACTIVE','APPROVED']},userId:{not:request.passengerId},
-      ...(request.requestType==='DELIVERY_CITY' ? {online:{isOnline:true, OR:[
-        ...(request.fromLat!=null && request.fromLng!=null ? [{lastLat:{gte:request.fromLat-.1,lte:request.fromLat+.1},lastLng:{gte:request.fromLng-.15,lte:request.fromLng+.15}}] : []),
-        {city:{name:{equals:request.fromCity,mode:'insensitive'}}}
-      ]}} : {intercityRoutes:{some:{isActive:true,fromCity:{equals:request.fromCity,mode:'insensitive'},toCity:{equals:request.toCity,mode:'insensitive'}}}})},
-    include:{serviceStats:true,online:{include:{city:true}},intercityRoutes:{where:{isActive:true}}}
-  });
-  const window=await prisma.$transaction((tx: any)=>ensureRouteTopWindow(tx,request));
-  const recipients=profiles.filter((p: any)=>deliveryDriverEligible(p,request)&&canSeePriorityRequest(window,p.id));
-  // Bound concurrent Firebase calls, while keeping delivery creation independent.
-  for(let index=0;index<recipients.length;index+=4) {
-    await Promise.allSettled(recipients.slice(index,index+4).map((p: any)=>push.sendToUser(p.userId,{
-      title:'Новая заявка на доставку',body:`${request.fromAddressLabel || request.fromManualAddress || request.fromCity} → ${request.toAddressLabel || request.toManualAddress || request.toCity}. Дата и время указаны в заявке.`,
-      data:{type:'delivery_available',requestId:request.id,route:'/driver/trip-create'}
-    })));
-  }
+
+export async function notifyDeliveryDrivers(prisma: PrismaService, push: PushService, request: IntercityRequest) {
+    if (!request.requestType.startsWith('DELIVERY') || !push?.sendToUser) return;
+    const now = new Date();
+    const nearby = intercityOriginPositionBounds(request);
+    const intercity = request.requestType !== 'DELIVERY_CITY';
+    const routeFilter = {
+        isActive: true,
+        seatsAvailable: { gt: 0 },
+        AND: [
+            { OR: intercityRouteEndpointFilters(request, 'from') },
+            { OR: intercityRouteEndpointFilters(request, 'to') },
+        ],
+    };
+    const profiles = await prisma.driverProfile.findMany({
+        where: {
+            acceptDelivery: true, status: { in: ['ACTIVE', 'APPROVED'] },
+            userId: { not: request.passengerId },
+            user: { blockedAt: null, pushToken: { not: null } },
+            OR: [
+                ...driverHomeCity(request.fromCity),
+                ...(nearby ? [{ online: {
+                    lastLat: nearby.lat, lastLng: nearby.lng,
+                    lastLocationAt: { gte: new Date(now.getTime() - intercityPositionMaxAgeMs) },
+                } }] : []),
+                ...(intercity ? [{ intercityRoutes: { some: routeFilter } }] : []),
+            ],
+        },
+        include: {
+            serviceStats: true,
+            user: { select: { city: { select: { name: true } } } },
+            online: { include: { city: { select: { name: true } } } },
+            intercityRoutes: { where: routeFilter },
+        },
+    });
+    const recipients = profiles.filter(profile => deliveryDriverEligible(profile, request, now));
+    await sendMarketPushes(push, recipients, {
+        title: intercity ? 'Новая междугородняя доставка' : 'Новая доставка в вашем городе',
+        body: marketSummary(request.fromManualAddress ?? request.fromAddressLabel ?? request.fromCity,
+            request.toManualAddress ?? request.toAddressLabel ?? request.toCity,
+            request.price, request.currency, !request.noBargain),
+        data: { type: 'delivery_available', requestId: request.id, route: '/driver/trip-create' },
+    });
 }

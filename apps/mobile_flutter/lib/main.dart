@@ -28,6 +28,7 @@ import 'core/utils/route_guard.dart';
 import 'features/passenger/screens/login_page.dart';
 import 'core/utils/web_splash.dart';
 import 'core/widgets/startup_screen.dart';
+import 'core/widgets/store_update_gate.dart';
 import 'features/passenger/screens/register_page.dart';
 import 'features/passenger/screens/order_page.dart';
 import 'features/passenger/screens/order_searching_page.dart';
@@ -437,35 +438,37 @@ class _IntercityAppState extends ConsumerState<IntercityApp> {
         final mediaQuery = MediaQuery.of(context);
         return MediaQuery(
           data: mediaQuery.copyWith(textScaler: TextScaler.noScaling),
-          child: Listener(
-            onPointerDown: (_) => unawaited(TripStatusSound.prepare()),
-            child: _ModeSwitcherOverlay(
-              router: _router,
-              messengerKey: _chatMessenger,
-              driverInvitationNavigation: _driverInvitationNavigation,
-              child: ValueListenableBuilder<bool>(
-                valueListenable: ReviewDemo.active,
-                builder: (context, demo, _) {
-                  final content = child ?? const SizedBox.shrink();
-                  if (!demo) return content;
-                  return Column(children: [
-                    const SafeArea(
-                        bottom: false,
-                        child: Material(
-                            color: Color(0xFF5A28A6),
-                            child: SizedBox(
-                                width: double.infinity,
-                                child: Padding(
-                                    padding: EdgeInsets.all(8),
-                                    child: Text(
-                                        'Демонстрация • тестовые данные',
-                                        textAlign: TextAlign.center,
-                                        style: TextStyle(
-                                            color: Colors.white,
-                                            fontSize: 13)))))),
-                    Expanded(child: content),
-                  ]);
-                },
+          child: StoreUpdateGate(
+            child: Listener(
+              onPointerDown: (_) => unawaited(TripStatusSound.prepare()),
+              child: _ModeSwitcherOverlay(
+                router: _router,
+                messengerKey: _chatMessenger,
+                driverInvitationNavigation: _driverInvitationNavigation,
+                child: ValueListenableBuilder<bool>(
+                  valueListenable: ReviewDemo.active,
+                  builder: (context, demo, _) {
+                    final content = child ?? const SizedBox.shrink();
+                    if (!demo) return content;
+                    return Column(children: [
+                      const SafeArea(
+                          bottom: false,
+                          child: Material(
+                              color: Color(0xFF5A28A6),
+                              child: SizedBox(
+                                  width: double.infinity,
+                                  child: Padding(
+                                      padding: EdgeInsets.all(8),
+                                      child: Text(
+                                          'Демонстрация • тестовые данные',
+                                          textAlign: TextAlign.center,
+                                          style: TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 13)))))),
+                      Expanded(child: content),
+                    ]);
+                  },
+                ),
               ),
             ),
           ),

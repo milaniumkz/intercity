@@ -11,6 +11,8 @@ import { configureDriverActivity, DRIVER_ACTIVITY_ENABLED_KEY, driverActivityEna
 @Controller('app')
 export class AppRuntimeController implements OnModuleInit, OnModuleDestroy {
     private activityRefresh?: ReturnType<typeof setInterval>;
+    private storeVersionCache?: { key: string; expiresAt: number; version: string };
+    private storeVersionLookup?: { key: string; result: Promise<string | null> };
 
     constructor(private prisma: PrismaService) { }
 
@@ -58,6 +60,45 @@ export class AppRuntimeController implements OnModuleInit, OnModuleDestroy {
         const iosUrl = settings.iosDeferredReferralEnabled && settings.iosDistributionMode === 'appstore'
             ? settings.appStoreUrl : null;
         return res.type('html').send(referralInstallPage(code, play?.toString() ?? null, iosUrl));
+    }
+
+    @Get('ios-store-update')
+    async getIosStoreUpdate() {
+        const setting = await this.prisma.appSettings.findUnique({ where: { key: 'appStoreUrl' } });
+        const url = this.storeUrl(setting?.value, 'apps.apple.com');
+        if (!url) return null;
+        const store = new URL(url);
+        const appId = store.pathname.match(/\/id(\d+)\/?$/)?.[1];
+        if (!appId) return null;
+        const region = store.pathname.match(/^\/([a-z]{2})\/app\//)?.[1] ?? 'kz';
+        const key = `${appId}:${region}`;
+        let version: string | null;
+        if (this.storeVersionCache?.key === key && this.storeVersionCache.expiresAt > Date.now()) {
+            version = this.storeVersionCache.version;
+        } else {
+            if (this.storeVersionLookup?.key !== key) {
+                const result = this.lookupIosStoreVersion(appId, region).finally(() => {
+                    if (this.storeVersionLookup?.result === result) this.storeVersionLookup = undefined;
+                });
+                this.storeVersionLookup = { key, result };
+            }
+            version = await this.storeVersionLookup.result;
+            if (version) this.storeVersionCache = { key, version, expiresAt: Date.now() + 5 * 60_000 };
+        }
+        return version ? { version, url } : null;
+    }
+
+    private async lookupIosStoreVersion(appId: string, region: string) {
+        try {
+            const query = new URLSearchParams({ id: appId, country: region, entity: 'software' });
+            const response = await fetch(`https://itunes.apple.com/lookup?${query}`, { signal: AbortSignal.timeout(5000) });
+            if (!response.ok) return null;
+            const body = await response.json() as { results?: Array<{ bundleId?: string; version?: string }> };
+            const item = body.results?.find(result => result.bundleId === 'com.milanium.intercity');
+            return item?.version && /^\d+(\.\d+){1,3}$/.test(item.version) ? item.version : null;
+        } catch {
+            return null;
+        }
     }
 
     @Get('runtime-settings')

@@ -9,6 +9,10 @@ import android.os.Handler
 import android.os.Looper
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import com.google.android.play.core.appupdate.AppUpdateManagerFactory
+import com.google.android.play.core.appupdate.AppUpdateOptions
+import com.google.android.play.core.install.model.AppUpdateType
+import com.google.android.play.core.install.model.UpdateAvailability
 
 class MainActivity : FlutterActivity() {
     private var authenticationChannel: MethodChannel? = null
@@ -51,6 +55,32 @@ class MainActivity : FlutterActivity() {
             if (call.method == "getInitialReturn") result.success(recoveryMode(intent))
             else result.notImplemented()
         }
+        val updates = AppUpdateManagerFactory.create(this)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "intercity/store_update")
+            .setMethodCallHandler { call, result ->
+                if (call.method != "requiresUpdate" && call.method != "startUpdate") {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+                updates.appUpdateInfo.addOnSuccessListener { info ->
+                    val available = info.updateAvailability() == UpdateAvailability.UPDATE_AVAILABLE ||
+                        info.updateAvailability() == UpdateAvailability.DEVELOPER_TRIGGERED_UPDATE_IN_PROGRESS
+                    if (call.method == "requiresUpdate") {
+                        result.success(available)
+                    } else {
+                        val started = if (available && info.isUpdateTypeAllowed(AppUpdateType.IMMEDIATE)) {
+                            runCatching {
+                                updates.startUpdateFlowForResult(
+                                    info, this, AppUpdateOptions.newBuilder(AppUpdateType.IMMEDIATE).build(), 8162
+                                )
+                            }.getOrDefault(false)
+                        } else false
+                        result.success(started)
+                    }
+                }.addOnFailureListener {
+                    result.success(if (call.method == "requiresUpdate") null else false)
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "intercity/bank_apps")
             .setMethodCallHandler { call, result ->
                 if (call.method != "openKaspi") {

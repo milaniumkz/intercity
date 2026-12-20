@@ -6,6 +6,7 @@ import { readPassengerMinPrice, requirePassengerMinPrice } from '../common/passe
 import { directPaymentFor, directPaymentMethods, directPaymentSelect } from '../common/direct-ride-payment';
 import { requireNoDuplicateDeparture, departureDay } from '../common/intercity-departure-duplicate';
 import {notifyDeliveryDrivers} from '../common/delivery-notification';
+import { notifyCityMarketDrivers } from '../common/driver-market-push';
 import {notifyTripChat} from '../common/trip-chat-notification';
 import {reviseDriverRating,ratingReviewHint} from '../common/driver-rating-review';
 import {routeMatchesRequestSchedule} from '../common/driver-route-schedule';
@@ -354,6 +355,7 @@ export class IntercityService {
     });
     this.realtime?.publish?.({type:'intercity.requests.changed',entity:'system',at:new Date().toISOString()});
     void notifyDeliveryDrivers(this.prisma,this.push,createdRequest).catch(error=>console.warn('Delivery notification failed:',error?.name || 'Error'));
+    void notifyCityMarketDrivers(this.prisma, this.push, createdRequest).catch(() => undefined);
     return createdRequest;
   }
 
@@ -474,7 +476,7 @@ export class IntercityService {
       const proposedTrip = { ...fresh, date: departureAt ?? fresh.date };
       const needsNewRoute = requestType === 'INTERCITY' && await this.ensureDriverRouteHasSeats(
         driverId, proposedTrip, normalizedSeats, tx,
-        fresh.originExpandedAt != null && fresh.date > new Date(),
+        fresh.date > new Date(),
       );
       const previousOffers = await tx.intercityOffer.findMany({
         where: { requestId, driverId, status: { in: ['PENDING', 'INVITED', 'INVITE_DECLINED'] } },
@@ -1124,7 +1126,9 @@ export class IntercityService {
         where: { requestId_driverUserId: { requestId: request.id, driverUserId } },
       });
       if ((alert && !alert.dismissedAt) ||
-          matchesIntercityOrigin(request, routes.filter(route => route.seatsAvailable > 0), profile.online, new Date())) {
+          matchesIntercityOrigin(request,
+            request.originExpandedAt ? routes.filter(route => route.seatsAvailable > 0) : [],
+            profile.online, new Date())) {
         return true;
       }
     }
