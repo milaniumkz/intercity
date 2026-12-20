@@ -57,6 +57,13 @@ func isInterCityRecoveryURL(_ url: URL) -> Bool {
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    let updateChannel = FlutterMethodChannel(
+      name: "intercity/store_update",
+      binaryMessenger: engineBridge.applicationRegistrar.messenger())
+    updateChannel.setMethodCallHandler { call, result in
+      guard call.method == "installedVersion" else { result(FlutterMethodNotImplemented); return }
+      result(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
+    }
     let referralChannel = FlutterMethodChannel(
       name: "intercity/referral_links",
       binaryMessenger: engineBridge.applicationRegistrar.messenger())

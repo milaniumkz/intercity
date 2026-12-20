@@ -733,6 +733,7 @@ model TariffDelivery {
 
 model IntercityRequest {
   originExpandedAt DateTime?
+  nearbyNotifiedAt DateTime?
   originAlerts IntercityOriginAlert[]
   noBargain Boolean @default(false)
   departureOffsetMinutes Int?
@@ -785,6 +786,7 @@ model IntercityRequest {
 
   @@index([requestType, status, date])
   @@index([requestType, status, originExpandedAt, createdAt], map: "IntercityRequest_origin_expansion_idx")
+  @@index([requestType, status, nearbyNotifiedAt, date], map: "IntercityRequest_nearby_notification_idx")
   @@index([passengerId, requestType, createdAt])
   @@index([passengerId, date])
 }

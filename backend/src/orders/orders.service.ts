@@ -29,6 +29,7 @@ import { CreateOrderDto, PreviewOrderDto } from './dto/orders.dto';
 import { RealtimeService } from '../realtime/realtime.service';
 import { clientUserSelect, orderPreviewUserSelect } from '../common/public-user-select';
 import { PushService } from '../notifications/push.service';
+import { notifyCityOrderDrivers } from '../common/driver-market-push';
 
 @Injectable()
 export class OrdersService {
@@ -267,6 +268,8 @@ export class OrdersService {
         if ((mode === 'CITY' || mode === 'CARGO' || mode === 'DELIVERY')) {
             await this.autoDispatchService.assignCityOrder(order.id).catch(() => null);
         }
+
+        void notifyCityOrderDrivers(this.prisma, this.pushService, order).catch(() => undefined);
 
         this.realtimeService.publish({
             type: 'order.created',

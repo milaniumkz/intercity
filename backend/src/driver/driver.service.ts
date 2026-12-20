@@ -692,7 +692,7 @@ export class DriverService {
     }
 
     async getMatchingIntercityRequests(driverUserId: string) {
-        const profile = await this.prisma.driverProfile.findUnique({ where: { userId: driverUserId },include:{serviceStats:true,online:{include:{city:true}},user:{select:{blockedAt:true}}} });
+        const profile = await this.prisma.driverProfile.findUnique({ where: { userId: driverUserId },include:{serviceStats:true,online:{include:{city:true}},user:{select:{blockedAt:true,city:{select:{name:true}}}}} });
         if (!profile || profile.user.blockedAt || !['ACTIVE','APPROVED'].includes(profile.status) || driverPerformance(profile).activity.blocked) return [];
         const routes = await this.prisma.driverIntercityRoute.findMany({
             where: { driverId: profile.id, isActive: true, seatsAvailable: { gt: 0 } },
@@ -722,15 +722,32 @@ export class DriverService {
         }
         const now = new Date();
         const position = recentIntercityPosition(online, now);
+        const homeCity = online?.city?.name ?? profile.user.city?.name;
+        const nearbyBounds = position && intercityOriginPositionBounds(position);
+        const deliveryTypes = ['DELIVERY_CITY', 'DELIVERY_INTERCITY', 'DELIVERY_RF'];
+        const cityMarketTypes = [
+            ...(profile.acceptDelivery ? deliveryTypes : []),
+            ...(profile.acceptCityAuction ? ['CITY_AUCTION'] : []),
+        ];
+        if (homeCity && cityMarketTypes.length) filters.push({
+            requestType: { in: cityMarketTypes }, date: { gt: now }, passengerId: { not: driverUserId },
+            OR: intercityRouteCityFilters(homeCity).map(fromCity => ({ fromCity })),
+        });
+        if (profile.acceptDelivery && nearbyBounds) filters.push({
+            requestType: { in: deliveryTypes }, date: { gt: now }, passengerId: { not: driverUserId },
+            fromLat: nearbyBounds.lat, fromLng: nearbyBounds.lng,
+        });
         if (profile.acceptIntercity) {
             const origins = routes.filter(route => routeRequestTimeRange(route, now))
                 .flatMap(route => intercityRouteEndpointFilters(route, 'from'));
-            const nearby = position && intercityOriginPositionBounds(position);
-            if (nearby) origins.push({ fromLat: nearby.lat, fromLng: nearby.lng });
             filters.push({
-                requestType: 'INTERCITY', originExpandedAt: { not: null }, date: { gt: now },
+                requestType: 'INTERCITY', date: { gt: now },
                 passengerId: { not: driverUserId },
-                OR: [...origins, { originAlerts: { some: { driverUserId, dismissedAt: null } } }],
+                OR: [
+                    ...(nearbyBounds ? [{ fromLat: nearbyBounds.lat, fromLng: nearbyBounds.lng }] : []),
+                    ...(origins.length ? [{ originExpandedAt: { not: null }, OR: origins }] : []),
+                    { originAlerts: { some: { driverUserId, dismissedAt: null } } },
+                ],
             });
         }
         if (!filters.length) return [];
@@ -745,22 +762,27 @@ export class DriverService {
             const distanceKm = driverLat != null && driverLng != null && request.fromLat != null && request.fromLng != null
                 ? this.haversine(driverLat, driverLng, request.fromLat, request.fromLng)
                 : null;
-            if (localTypes.includes(request.requestType) &&
+            const cityMarket = cityMarketTypes.includes(request.requestType) && request.date > now &&
+                request.passengerId !== driverUserId &&
+                ((!!homeCity && intercityRouteCityKey(request.fromCity) === intercityRouteCityKey(homeCity)) ||
+                    (deliveryTypes.includes(request.requestType) && matchesIntercityOrigin(request, [], online, now)));
+            if (!cityMarket && localTypes.includes(request.requestType) &&
                 (distanceKm == null || distanceKm > DRIVER_ORDER_FEED_RADIUS_KM)) continue;
-            const expanded = request.requestType === 'INTERCITY' && request.originExpandedAt != null &&
+            const notified = originAlerts.some(alert => !alert.dismissedAt);
+            const broadened = request.originExpandedAt != null;
+            const expanded = request.requestType === 'INTERCITY' &&
                 request.date > now && request.passengerId !== driverUserId &&
-                (originAlerts.some(alert => !alert.dismissedAt) ||
-                    matchesIntercityOrigin(request, routes, online, now));
+                (notified || matchesIntercityOrigin(request, broadened ? routes : [], online, now));
             if (routeTypes.includes(request.requestType)) {
                 const exactRoutes = routes.filter(route => routeMatchesRequestSchedule(route, request) &&
                     intercityRouteEndpointsMatch(route, request));
-                if ((!expanded || exactRoutes.length > 0) &&
+                if (!cityMarket && (!expanded || exactRoutes.length > 0) &&
                     !exactRoutes.some(route => route.seatsAvailable >= request.seats)) continue;
             }
             const invited = offers.some(offer => offer.status === 'INVITED') ||
-                (expanded && originAlerts.some(alert => !alert.dismissedAt));
+                (expanded && notified);
             const wasInvited = invited || offers.some(offer => offer.status === 'INVITE_DECLINED');
-            const window = wasInvited || expanded ? null : await this.prisma.$transaction(tx => ensureRouteTopWindow(tx, request));
+            const window = wasInvited || broadened ? null : await this.prisma.$transaction(tx => ensureRouteTopWindow(tx, request));
             if (wasInvited || canSeePriorityRequest(window, profile.id)) {
                 visible.push({...request, ...(request.requestType === 'INTERCITY' ? { comment: null, recipientContact: null } : {}), ...(distanceKm == null ? {} : {distanceKm}), invited, myOffer:offers.find(offer => offer.status === 'PENDING') ?? null,
                     priorityAccessUntil:window?.activeDriverIds?.includes(profile.id) && window.expiresAt>new Date()?window.expiresAt:null});
