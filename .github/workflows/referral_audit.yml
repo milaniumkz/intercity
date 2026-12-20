@@ -1,4 +1,4 @@
-name: Referral integrity audit
+name: Intercity origin release check
 
 on:
   workflow_dispatch:
@@ -25,7 +25,7 @@ jobs:
           ssh-add - <<< "$VPS_SSH_PRIVATE_KEY"
           echo "SSH_AUTH_SOCK=$SSH_AUTH_SOCK" >> "$GITHUB_ENV"
           echo "SSH_AGENT_PID=$SSH_AGENT_PID" >> "$GITHUB_ENV"
-      - name: Read aggregate referral integrity without personal data
+      - name: Read aggregate intercity dispatch without personal data
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
@@ -36,15 +36,18 @@ jobs:
           docker exec -i intercity-postgres sh -c 'exec psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
           BEGIN TRANSACTION READ ONLY;
           SET LOCAL statement_timeout = '10s';
-          SELECT json_build_object(
-            'invitedAccounts', (SELECT count(*) FROM "User" WHERE "referredBy" IS NOT NULL),
-            'selfInvitations', (SELECT count(*) FROM "User" WHERE "referredBy" = "refCode"),
-            'missingInviters', (SELECT count(*) FROM "User" child LEFT JOIN "User" parent ON parent."refCode" = child."referredBy" WHERE child."referredBy" IS NOT NULL AND parent.id IS NULL),
-            'erasedInviters', (SELECT count(*) FROM "User" child JOIN "User" parent ON parent."refCode" = child."referredBy" WHERE parent.phone LIKE 'erased:%'),
-            'referralCredits', (SELECT count(*) FROM "WalletTransaction" WHERE type IN ('REFERRAL_ORDER_BONUS', 'REFERRAL_INCOME') AND direction = 'CREDIT'),
-            'duplicateReferralKeys', (SELECT count(*) FROM (SELECT "idempotencyKey" FROM "WalletTransaction" WHERE "idempotencyKey" LIKE 'referral:%' GROUP BY "idempotencyKey" HAVING count(*) > 1) duplicates),
-            'invalidReferralCredits', (SELECT count(*) FROM "WalletTransaction" WHERE type IN ('REFERRAL_ORDER_BONUS', 'REFERRAL_INCOME') AND direction = 'CREDIT' AND (amount <= 0 OR currency NOT IN ('KZT', 'RUB')))
-          );
+          WITH requests AS (
+            SELECT id, "originExpandedAt", status, date,
+              "fromCity" ~* 'белоусовк|belousov' AND "toCity" ~* 'аяг[оө]з|а[ий]гос|ayagoz' AS target
+            FROM "IntercityRequest" WHERE "requestType"='INTERCITY'
+          )
+          SELECT jsonb_build_object(
+              'expandedOpen', count(*) FILTER (WHERE "originExpandedAt" IS NOT NULL AND status='OPEN' AND date>now()),
+              'targetUpcoming', count(*) FILTER (WHERE target AND status='OPEN' AND date>now()),
+              'targetExpandedUpcoming', count(*) FILTER (WHERE target AND status='OPEN' AND date>now() AND "originExpandedAt" IS NOT NULL),
+              'targetSent', (SELECT count(*) FROM "IntercityOriginAlert" a JOIN requests r ON r.id=a."requestId" WHERE a."sentAt" IS NOT NULL AND r.target),
+              'totalSent', (SELECT count(*) FROM "IntercityOriginAlert" WHERE "sentAt" IS NOT NULL)
+          ) FROM requests;
           ROLLBACK;
           SQL
           REMOTE
