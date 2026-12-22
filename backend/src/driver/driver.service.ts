@@ -158,6 +158,7 @@ export class DriverService {
             'acceptIntercity',
             'acceptDelivery',
             'acceptCargo',
+            'orderDiscoveryPush',
         ] as const) {
             if (typeof dto[key] === 'boolean') data[key] = dto[key]!;
         }

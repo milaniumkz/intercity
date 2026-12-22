@@ -315,6 +315,7 @@ model DriverProfile {
   acceptIntercity      Boolean                 @default(true)
   acceptDelivery       Boolean                 @default(true)
   acceptCargo          Boolean                 @default(true)
+  orderDiscoveryPush   Boolean                 @default(true)
   paymentDetails       DriverPaymentDetails?
   online               DriverOnline?
   rating               DriverRating?
@@ -433,6 +434,7 @@ model DriverPartnerFuelBonus {
 }
 
 model Order {
+  marketPushSentAt DateTime?
   noBargain Boolean @default(false)
   id                 String         @id @default(uuid())
   passengerLeavingAt DateTime?
@@ -732,6 +734,7 @@ model TariffDelivery {
 }
 
 model IntercityRequest {
+  marketPushSentAt DateTime?
   originExpandedAt DateTime?
   nearbyNotifiedAt DateTime?
   originAlerts IntercityOriginAlert[]

@@ -2051,9 +2051,11 @@ class _IntercityRequestPageState extends State<IntercityRequestPage> {
           ),
           const SizedBox(height: 8),
           Text(
-            isDelivery
-                ? 'Исполнители увидят адреса, груз и способ оплаты.'
-                : 'Водители увидят маршрут и предложат свою цену. Обычно это занимает несколько минут.',
+            _request?['marketPushSentAt'] != null
+                ? 'Отправили водителям уведомления о заявке. Им может понадобиться время, чтобы откликнуться.'
+                : isDelivery
+                    ? 'Исполнители увидят адреса, груз и способ оплаты.'
+                    : 'Водители увидят маршрут и смогут откликнуться. Оставьте заявку открытой, если поездка ещё нужна.',
             style: const TextStyle(
               color: Colors.white70,
               height: 1.35,

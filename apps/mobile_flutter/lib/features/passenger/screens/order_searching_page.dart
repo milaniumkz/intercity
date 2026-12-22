@@ -1223,7 +1223,9 @@ class _OrderSearchingPageState extends State<OrderSearchingPage> {
                                 ),
                                 const SizedBox(height: 4),
                                 Text(
-                                  'Обычно это занимает до 1 минуты',
+                                  _order?['marketPushSentAt'] != null
+                                      ? 'Отправили водителям уведомления о заказе. Им может понадобиться время, чтобы откликнуться.'
+                                      : 'Ожидаем отклики водителей.',
                                   style: TextStyle(
                                     color: theme.colorScheme.onSurfaceVariant,
                                     fontWeight: FontWeight.w600,
