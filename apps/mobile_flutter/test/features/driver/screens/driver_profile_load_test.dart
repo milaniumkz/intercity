@@ -8,6 +8,7 @@ import 'package:intercity_mobile/features/driver/screens/driver_profile_page.dar
 class _ProfileApi extends ApiClient {
   final cities = Completer<Response<dynamic>>();
   bool delivery = false;
+  bool discoveryPush = true;
   bool failWrite = false;
   Completer<void>? pendingWrite;
   bool cityFixed = true, cityAuction = true;
@@ -26,6 +27,7 @@ class _ProfileApi extends ApiClient {
           type: DioExceptionType.connectionError);
     }
     delivery = data['acceptDelivery'] == true;
+    discoveryPush = data['orderDiscoveryPush'] != false;
     cityFixed = data['acceptCityFixed'] == true;
     cityAuction = data['acceptCityAuction'] == true;
     return Response(requestOptions: RequestOptions(path: path), data: {});
@@ -47,6 +49,7 @@ class _ProfileApi extends ApiClient {
                 'carNumber': '099',
                 'status': 'APPROVED',
                 'acceptDelivery': delivery,
+                'orderDiscoveryPush': discoveryPush,
                 'acceptCityFixed': cityFixed,
                 'acceptCityAuction': cityAuction,
                 'rating': {
@@ -132,7 +135,7 @@ void main() {
       expect(find.text('Городские поездки'), findsOneWidget);
       expect(find.text('Город'), findsNothing);
       expect(find.text('Аукцион'), findsNothing);
-      expect(find.byType(Switch), findsNWidgets(4));
+      expect(find.byType(Switch), findsNWidgets(5));
       expect(find.text('Сохранить настройки заказов'), findsNothing);
       var value = initial.$1 || initial.$2;
       expect(tester.widget<Switch>(find.byType(Switch).first).value, value);
@@ -182,13 +185,35 @@ void main() {
           'acceptCityAuction',
           'acceptIntercity',
           'acceptDelivery',
-          'acceptCargo'
+          'acceptCargo',
+          'orderDiscoveryPush',
         ]));
     await tester.pumpWidget(const SizedBox());
     await tester
         .pumpWidget(MaterialApp(home: DriverProfilePage(apiClient: api)));
     await tester.pumpAndSettle();
     expect(tester.widget<Switch>(find.byType(Switch).at(2)).value, true);
+    await tester.pumpWidget(const SizedBox());
+  });
+  testWidgets('new order push preference survives reopening the profile',
+      (tester) async {
+    tester.view.physicalSize = const Size(393, 852);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final api = _ProfileApi();
+    await tester.pumpWidget(MaterialApp(home: DriverProfilePage(apiClient: api)));
+    await tester.pumpAndSettle();
+    final toggle = find.byType(Switch).at(4);
+    await tester.ensureVisible(toggle);
+    await tester.pumpAndSettle();
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(api.saved.single['orderDiscoveryPush'], false);
+    expect(api.saved.single['acceptDelivery'], false);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(MaterialApp(home: DriverProfilePage(apiClient: api)));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Switch>(toggle).value, false);
     await tester.pumpWidget(const SizedBox());
   });
   testWidgets(
