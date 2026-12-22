@@ -231,6 +231,7 @@ void main() {
     expect(find.text('12 поездок'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('Заработок'), 180);
     expect(find.text('Заработок'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Олег'), -180);
     expect(find.textContaining('private-rating-record'), findsNothing);
     api.cities.complete(Response(
         requestOptions: RequestOptions(path: '/geo/cities'),
