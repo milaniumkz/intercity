@@ -3,7 +3,7 @@ import { PrismaService } from '../prisma.service';
 import { PushService } from '../notifications/push.service';
 import { driverPerformance } from './driver-performance';
 import { routeMatchesRequestSchedule } from './driver-route-schedule';
-import { driverHomeCity, marketSummary, sendMarketPushes } from './driver-market-push';
+import { driverHomeCity, marketSummary, marketTitle, sendMarketPushes } from './driver-market-push';
 import { intercityRouteCityKey, intercityRouteEndpointFilters, intercityRouteEndpointsMatch } from './intercity-route-city';
 import { intercityOriginPositionBounds, intercityPositionMaxAgeMs, matchesIntercityOrigin } from './intercity-origin-expansion';
 
@@ -44,7 +44,7 @@ export async function notifyDeliveryDrivers(prisma: PrismaService, push: PushSer
     };
     const profiles = await prisma.driverProfile.findMany({
         where: {
-            acceptDelivery: true, status: { in: ['ACTIVE', 'APPROVED'] },
+            acceptDelivery: true, orderDiscoveryPush: true, status: { in: ['ACTIVE', 'APPROVED'] },
             userId: { not: request.passengerId },
             user: { blockedAt: null, pushToken: { not: null } },
             OR: [
@@ -64,11 +64,13 @@ export async function notifyDeliveryDrivers(prisma: PrismaService, push: PushSer
         },
     });
     const recipients = profiles.filter(profile => deliveryDriverEligible(profile, request, now));
-    await sendMarketPushes(push, recipients, {
-        title: intercity ? 'Новая междугородняя доставка' : 'Новая доставка в вашем городе',
+    const destination = intercity ? ` → ${request.toCity}` : '';
+    const sent = await sendMarketPushes(push, recipients, {
+        title: marketTitle(`${request.fromCity}${destination}: доставка`, request.price, request.currency),
         body: marketSummary(request.fromManualAddress ?? request.fromAddressLabel ?? request.fromCity,
             request.toManualAddress ?? request.toAddressLabel ?? request.toCity,
-            request.price, request.currency, !request.noBargain),
+            request.price, request.currency, !request.noBargain, request.noBargain),
         data: { type: 'delivery_available', requestId: request.id, route: '/driver/trip-create' },
     });
+    if (sent) await prisma.intercityRequest.updateMany({ where: { id: request.id, marketPushSentAt: null }, data: { marketPushSentAt: new Date() } });
 }

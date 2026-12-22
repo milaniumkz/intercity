@@ -21,9 +21,18 @@ function orderMode(order: Order) {
     return order.requestType === 'CITY_AUCTION' ? { acceptCityAuction: true } : { acceptCityFixed: true };
 }
 
-export function marketSummary(from: string, to: string, price: number, currency: string, allowPriceOffer: boolean) {
-    const fare = `${price.toLocaleString('ru-RU')} ${currency === 'RUB' ? '₽' : '₸'}`;
-    const action = allowPriceOffer ? 'Примите цену или предложите свою.' : 'Откройте заказ, чтобы откликнуться.';
+function marketFare(price: number, currency: string) {
+    return `${price.toLocaleString('ru-RU')} ${currency === 'RUB' ? '₽' : '₸'}`;
+}
+
+export function marketTitle(label: string, price: number, currency: string) {
+    return `${label} · ${marketFare(price, currency)}`;
+}
+
+export function marketSummary(from: string, to: string, price: number, currency: string, allowPriceOffer: boolean, noBargain = false) {
+    const fare = marketFare(price, currency);
+    const action = noBargain ? 'Без торга.' : allowPriceOffer
+        ? 'Примите цену или предложите свою.' : 'Откройте заказ, чтобы откликнуться.';
     return `${from} → ${to}. Цена: ${fare}. ${action}`;
 }
 
@@ -32,9 +41,12 @@ export async function sendMarketPushes(
     drivers: Array<{ userId: string }>,
     payload: Parameters<PushService['sendToUser']>[1],
 ) {
+    let accepted = false;
     for (let index = 0; index < drivers.length; index += 8) {
-        await Promise.allSettled(drivers.slice(index, index + 8).map(driver => push.sendToUser(driver.userId, payload)));
+        const results = await Promise.allSettled(drivers.slice(index, index + 8).map(driver => push.sendToUser(driver.userId, payload)));
+        accepted = results.some(result => result.status === 'fulfilled' && result.value === true) || accepted;
     }
+    return accepted;
 }
 
 export async function notifyCityOrderDrivers(prisma: PrismaService, push: PushService, order: Order) {
@@ -42,7 +54,7 @@ export async function notifyCityOrderDrivers(prisma: PrismaService, push: PushSe
     if (!mode || !order.cityId || !push?.sendToUser) return;
     const [current, invited] = await Promise.all([
         prisma.order.findUnique({
-            where: { id: order.id }, select: { status: true, driverId: true, dispatchDriverId: true },
+            where: { id: order.id }, select: { status: true, driverId: true, dispatchDriverId: true, city: { select: { name: true } } },
         }),
         prisma.orderAuctionInvitation.findMany({
             where: { orderId: order.id, status: 'PENDING', expiresAt: { gt: new Date() } },
@@ -53,7 +65,7 @@ export async function notifyCityOrderDrivers(prisma: PrismaService, push: PushSe
 
     const drivers = await prisma.driverProfile.findMany({
         where: {
-            ...mode, status: { in: approvedDrivers },
+            ...mode, orderDiscoveryPush: true, status: { in: approvedDrivers },
             userId: { not: order.passengerId },
             user: { blockedAt: null, pushToken: { not: null } },
             id: { notIn: [...invited.map(row => row.driverId), ...(current.dispatchDriverId ? [current.dispatchDriverId] : [])] },
@@ -64,31 +76,33 @@ export async function notifyCityOrderDrivers(prisma: PrismaService, push: PushSe
         },
         include: { serviceStats: true },
     });
-    await sendMarketPushes(push, drivers.filter(driver => !driverPerformance(driver).activity.blocked), {
-        title: order.mode === 'CARGO' ? 'Грузовой заказ в вашем городе' :
-            order.mode === 'DELIVERY' ? 'Доставка в вашем городе' : 'Новый заказ в вашем городе',
+    const kind = order.mode === 'CARGO' ? 'Грузовой заказ' : order.mode === 'DELIVERY' ? 'Доставка' : 'Поездка';
+    const sent = await sendMarketPushes(push, drivers.filter(driver => !driverPerformance(driver).activity.blocked), {
+        title: marketTitle(current.city?.name ? `${current.city.name}: ${kind}` : kind, order.price, order.currency),
         body: marketSummary(order.fromAddress, order.toAddress, order.price, order.currency,
-            order.priceSource === 'DRIVER_OFFER' && !order.noBargain),
+            order.priceSource === 'DRIVER_OFFER' && !order.noBargain, order.noBargain),
         data: { type: 'market_order_available', orderId: order.id, route: '/driver/home' },
     });
+    if (sent) await prisma.order.updateMany({ where: { id: order.id, marketPushSentAt: null }, data: { marketPushSentAt: new Date() } });
 }
 
 export async function notifyCityMarketDrivers(prisma: PrismaService, push: PushService, request: IntercityRequest) {
     if (request.requestType !== 'CITY_AUCTION' || !push?.sendToUser) return;
     const drivers = await prisma.driverProfile.findMany({
         where: {
-            acceptCityAuction: true, status: { in: approvedDrivers },
+            acceptCityAuction: true, orderDiscoveryPush: true, status: { in: approvedDrivers },
             userId: { not: request.passengerId },
             user: { blockedAt: null, pushToken: { not: null } },
             OR: driverHomeCity(request.fromCity),
         },
         include: { serviceStats: true },
     });
-    await sendMarketPushes(push, drivers.filter(driver => !driverPerformance(driver).activity.blocked), {
-        title: 'Новый заказ в вашем городе',
+    const sent = await sendMarketPushes(push, drivers.filter(driver => !driverPerformance(driver).activity.blocked), {
+        title: marketTitle(`${request.fromCity}: поездка`, request.price, request.currency),
         body: marketSummary(request.fromManualAddress ?? request.fromAddressLabel ?? request.fromCity,
             request.toManualAddress ?? request.toAddressLabel ?? request.toCity,
-            request.price, request.currency, !request.noBargain),
+            request.price, request.currency, !request.noBargain, request.noBargain),
         data: { type: 'market_order_available', orderId: request.id, route: '/driver/home' },
     });
+    if (sent) await prisma.intercityRequest.updateMany({ where: { id: request.id, marketPushSentAt: null }, data: { marketPushSentAt: new Date() } });
 }

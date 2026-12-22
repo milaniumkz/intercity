@@ -2,6 +2,7 @@ import '../widgets/driver_payment_details_dialog.dart';
 import '../../auth/screens/linked_accounts_page.dart';
 import '../../shared/widgets/legal_documents.dart';
 import '../../../core/services/pwa_support.dart';
+import '../../../core/services/push_notifications_service.dart';
 import '../../referral/widgets/driver_tax_information_page.dart';
 import '../widgets/route_departure_field.dart';
 import '../../../core/utils/localization_service.dart';
@@ -56,6 +57,7 @@ class _DriverProfilePageState extends State<DriverProfilePage> {
   bool _acceptIntercity = true;
   bool _acceptDelivery = true;
   bool _acceptCargo = true;
+  bool _orderDiscoveryPush = true;
   String _message = '';
 
   bool get _useIntercityBoardUi => true;
@@ -104,6 +106,7 @@ class _DriverProfilePageState extends State<DriverProfilePage> {
         _acceptIntercity = (profile['acceptIntercity'] ?? true) == true;
         _acceptDelivery = (profile['acceptDelivery'] ?? true) == true;
         _acceptCargo = (profile['acceptCargo'] ?? true) == true;
+        _orderDiscoveryPush = profile['orderDiscoveryPush'] != false;
         _hasResolvedProfileLoad = true;
         _loading = false;
       });
@@ -164,6 +167,7 @@ class _DriverProfilePageState extends State<DriverProfilePage> {
         'acceptIntercity': _acceptIntercity,
         'acceptDelivery': _acceptDelivery,
         'acceptCargo': _acceptCargo,
+        'orderDiscoveryPush': _orderDiscoveryPush,
       };
 
   void _applyServiceModes(Map<String, bool> modes) {
@@ -171,6 +175,7 @@ class _DriverProfilePageState extends State<DriverProfilePage> {
     _acceptIntercity = modes['acceptIntercity']!;
     _acceptDelivery = modes['acceptDelivery']!;
     _acceptCargo = modes['acceptCargo']!;
+    _orderDiscoveryPush = modes['orderDiscoveryPush']!;
   }
 
   Future<void> _changeServiceMode(String key, bool enabled) async {
@@ -191,6 +196,9 @@ class _DriverProfilePageState extends State<DriverProfilePage> {
         _profile = {...?_profile, ...modes};
         _serviceModeFeedback = 'Сохранено';
       });
+      if (key == 'orderDiscoveryPush' && enabled) {
+        unawaited(PushNotificationsService.instance.enableDriverNotifications());
+      }
     } catch (error) {
       if (!mounted) return;
       setState(() {
@@ -1430,6 +1438,17 @@ class _DriverProfilePageState extends State<DriverProfilePage> {
             value: _acceptCargo,
             onChanged: (value) => _changeServiceMode('acceptCargo', value),
           ),
+          _serviceSwitch(
+            icon: Icons.notifications_active_outlined,
+            title: 'Пуши о новых заказах',
+            subtitle: 'По включённым режимам, в том числе вне линии. Уведомления о ваших поездках приходят отдельно.',
+            value: _orderDiscoveryPush,
+            onChanged: (value) => _changeServiceMode('orderDiscoveryPush', value),
+          ),
+          if (_orderDiscoveryPush)
+            const Text(
+              'Разрешите уведомления InterCity в настройках телефона. Если на Android пуши запаздывают, проверьте ограничения батареи для InterCity.',
+            ),
           if (_saving || _serviceModeFeedback.isNotEmpty) ...[
             const SizedBox(height: 10),
             Row(crossAxisAlignment: CrossAxisAlignment.start, children: [

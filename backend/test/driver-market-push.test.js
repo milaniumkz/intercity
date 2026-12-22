@@ -29,6 +29,7 @@ test('city and delivery push targeting respects mode, city and dispatch deduplic
                     }, include: { driverProfile: true } });
                 }
                 const offline = await driver(city.id, { acceptCityAuction: true });
+                await driver(city.id, { acceptCityAuction: true, acceptCargo: true, acceptDelivery: true, orderDiscoveryPush: false });
                 const invited = await driver(city.id, { acceptCityAuction: true });
                 const moved = await driver(city.id, { acceptCityAuction: true });
                 await tx.driverOnline.create({ data: { driverId: moved.driverProfile.id, cityId: other.id, isOnline: false } });
@@ -60,6 +61,7 @@ test('city and delivery push targeting respects mode, city and dispatch deduplic
                 assert.deepEqual(delivered.map(item => item.id), [offline.id, cargo.id, delivery.id]);
                 assert.equal(delivered[0].data.orderId, cityOrder.id);
                 assert.equal(delivered[0].data.type, 'market_order_available');
+                assert.ok((await tx.order.findUniqueOrThrow({ where: { id: cityOrder.id } })).marketPushSentAt);
                 assert.match(delivered[0].body, /Подача → Назначение.*900.*предложите/u);
                 throw rollback;
             }, { timeout: 30_000 }), error => error === rollback);

@@ -1,7 +1,7 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { driverPerformance } from '../common/driver-performance';
-import { marketSummary } from '../common/driver-market-push';
+import { marketSummary, marketTitle } from '../common/driver-market-push';
 import { routeMatchesRequestSchedule } from '../common/driver-route-schedule';
 import {
     intercityExpansionDelayMs, intercityOriginPositionBounds, intercityPositionMaxAgeMs, matchesIntercityOrigin,
@@ -45,7 +45,6 @@ export class IntercityOriginDispatchService implements OnModuleInit, OnModuleDes
                 ...open, nearbyNotifiedAt: null,
                 createdAt: { gt: new Date(now.getTime() - intercityExpansionDelayMs) },
                 offers: { none: { status: { notIn: ['INVITED', 'INVITE_DECLINED'] } } },
-                fromLat: { not: null }, fromLng: { not: null },
                 OR: [{ priorityWindow: null }, { priorityWindow: { expiresAt: { lte: now } } }],
             };
             const due: Prisma.IntercityRequestWhereInput = {
@@ -92,10 +91,11 @@ export class IntercityOriginDispatchService implements OnModuleInit, OnModuleDes
                 where: {
                     status: { in: ['ACTIVE', 'APPROVED'] },
                     acceptIntercity: true,
+                    orderDiscoveryPush: true,
                     userId: { not: request.passengerId },
                     user: { blockedAt: null, pushToken: { not: null } },
                     OR: [
-                        ...(broaden ? [{ intercityRoutes: { some: routeFilter } }] : []),
+                        { intercityRoutes: { some: routeFilter } },
                         ...(nearby ? [{ online: {
                             lastLat: nearby.lat,
                             lastLng: nearby.lng,
@@ -106,11 +106,11 @@ export class IntercityOriginDispatchService implements OnModuleInit, OnModuleDes
                 include: { intercityRoutes: { where: routeFilter }, online: true, serviceStats: true },
             });
             const data = drivers.filter(driver => {
-                if (driverPerformance(driver, now).activity.blocked ||
-                    !matchesIntercityOrigin(request, broaden ? driver.intercityRoutes : [], driver.online, now)) return false;
+                if (driverPerformance(driver, now).activity.blocked) return false;
                 const exactRoutes = driver.intercityRoutes.filter(route => routeMatchesRequestSchedule(route, request, now) &&
                     intercityRouteEndpointsMatch(route, request));
-                return !exactRoutes.length || exactRoutes.some(route => route.seatsAvailable >= request.seats);
+                if (exactRoutes.length) return exactRoutes.some(route => route.seatsAvailable >= request.seats);
+                return matchesIntercityOrigin(request, broaden ? driver.intercityRoutes : [], driver.online, now);
             }).map(driver => ({ requestId: id, driverUserId: driver.userId }));
             if (data.length) await tx.intercityOriginAlert.createMany({ data, skipDuplicates: true });
             await tx.intercityRequest.update({
@@ -139,15 +139,27 @@ export class IntercityOriginDispatchService implements OnModuleInit, OnModuleDes
                     data: { attemptedAt: new Date(), attempts: { increment: 1 } },
                 });
                 if (!claim.count) return;
+                const driver = await this.prisma.driverProfile.findUnique({
+                    where: { userId: driverUserId }, select: { orderDiscoveryPush: true },
+                });
+                if (!driver?.orderDiscoveryPush) return;
                 const sent = await this.push.sendToUser(driverUserId, {
-                    title: 'Междугородний заказ рядом',
-                    body: marketSummary(request.fromCity, request.toCity, request.price, request.currency, !request.noBargain),
+                    title: marketTitle(`${request.fromCity} → ${request.toCity}`, request.price, request.currency),
+                    body: marketSummary(request.fromCity, request.toCity, request.price, request.currency, !request.noBargain, request.noBargain),
                     data: { type: 'intercity_invitation', orderId: requestId, route: '/driver/home?feed=intercity' },
                 }).catch(() => false);
-                if (sent) await this.prisma.intercityOriginAlert.update({
-                    where: { requestId_driverUserId: { requestId, driverUserId } },
-                    data: { sentAt: new Date() },
-                });
+                if (sent) {
+                    const sentAt = new Date();
+                    await this.prisma.$transaction([
+                        this.prisma.intercityOriginAlert.update({
+                            where: { requestId_driverUserId: { requestId, driverUserId } },
+                            data: { sentAt },
+                        }),
+                        this.prisma.intercityRequest.updateMany({
+                            where: { id: requestId, marketPushSentAt: null }, data: { marketPushSentAt: sentAt },
+                        }),
+                    ]);
+                }
             }));
         }
     }

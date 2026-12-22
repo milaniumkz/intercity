@@ -59,6 +59,7 @@ test('unanswered intercity request reaches its origin after five hours and can b
         const nearby = await createUser(true);
         const far = await createUser(true);
         const stale = await createUser(true);
+        const returning = await createUser(true);
         const route = await prisma.driverIntercityRoute.create({ data: {
             driverId: planned.driverProfile.id, fromCity: origin, toCity: 'Усть-Каменогорск',
             ...point, departureAt: date, seatsTotal: 3, seatsAvailable: 3,
@@ -72,7 +73,12 @@ test('unanswered intercity request reaches its origin after five hours and can b
 
         const old = new Date(Date.now() - 5 * 3_600_000 - 1_000);
         const candidate = await createRequest(passenger.id, { createdAt: old });
-        const recent = await createRequest(passenger.id);
+        const recent = await createRequest(passenger.id, { toCity: 'Риддер', toLat: 50.35, toLng: 83.51 });
+        await prisma.driverIntercityRoute.create({ data: {
+            driverId: returning.driverProfile.id, fromCity: origin, toCity: recent.toCity,
+            ...point, toLat: recent.toLat, toLng: recent.toLng, departureAt: date,
+            seatsTotal: 2, seatsAvailable: 2,
+        } });
         const answered = await createRequest(passenger.id, { createdAt: old });
         await prisma.intercityOffer.create({ data: {
             requestId: answered.id, driverId: far.id, price: 7_000, seats: 1, status: 'EXPIRED',
@@ -84,11 +90,11 @@ test('unanswered intercity request reaches its origin after five hours and can b
         await Promise.all([worker.tick(), otherWorker.tick()]);
         await worker.tick();
         const alerts = pushes.filter(row => requestIds.includes(row.payload.data.orderId));
-        assert.equal(alerts.length, 3);
+        assert.equal(alerts.length, 5);
         assert.deepEqual(new Set(alerts.filter(row => row.payload.data.orderId === candidate.id)
-            .map(row => row.userId)), new Set([planned.id, nearby.id]));
-        assert.deepEqual(alerts.filter(row => row.payload.data.orderId === recent.id)
-            .map(row => row.userId), [nearby.id]);
+            .map(row => row.userId)), new Set([planned.id, nearby.id, returning.id]));
+        assert.deepEqual(new Set(alerts.filter(row => row.payload.data.orderId === recent.id)
+            .map(row => row.userId)), new Set([nearby.id, returning.id]));
         assert.ok(alerts.every(row => row.payload.data.type === 'intercity_invitation'));
         for (const user of [planned, nearby]) {
             const rows = await driverApi.getMatchingIntercityRequests(user.id);

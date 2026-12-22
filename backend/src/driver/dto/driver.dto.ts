@@ -43,9 +43,14 @@ export class CreateDriverProfileDto {
     @IsOptional()
     @IsBoolean()
     acceptCargo?: boolean;
+
+    @ApiPropertyOptional()
+    @IsOptional()
+    @IsBoolean()
+    orderDiscoveryPush?: boolean;
 }
 
-export class UpdateDriverServiceModesDto extends PickType(CreateDriverProfileDto, ['acceptCityFixed', 'acceptCityAuction', 'acceptIntercity', 'acceptDelivery', 'acceptCargo'] as const) {}
+export class UpdateDriverServiceModesDto extends PickType(CreateDriverProfileDto, ['acceptCityFixed', 'acceptCityAuction', 'acceptIntercity', 'acceptDelivery', 'acceptCargo', 'orderDiscoveryPush'] as const) {}
 
 export class UpdateLocationDto {
     @ApiProperty()
