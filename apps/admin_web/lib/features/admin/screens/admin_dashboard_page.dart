@@ -923,11 +923,225 @@ class _AdminTariffsPageState extends State<AdminTariffsPage> {
   String _message = '';
   bool _loading = false;
   String? _busyAction;
+  Map<String, String>? _commissionSettings;
+  String? _commissionError;
+  bool _savingCommission = false;
+
+  String get _orderCommission =>
+      _commissionSettings?['orderCommissionPercent'] ?? '10';
+  String get _referralCommission =>
+      _commissionSettings?['referralCommissionPercent'] ?? '25';
+
+  String? get _commissionCaption => _commissionSettings == null
+      ? null
+      : 'Комиссия: $_orderCommission% от цены · Рефералы: '
+          '$_referralCommission% от списанной комиссии каждому пригласившему';
+
+  Future<void> _loadCommissionSettings() async {
+    try {
+      final response = await AdminApiClient.instance.get('/admin/settings');
+      final settings = {
+        for (final row in (response.data as List).whereType<Map>())
+          row['key'].toString(): row['value'].toString()
+      };
+      if (!mounted) return;
+      setState(() {
+        _commissionSettings = settings;
+        _commissionError = null;
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(() => _commissionError = 'Не удалось загрузить комиссии.');
+      }
+    }
+  }
+
+  Future<void> _editCommission({
+    required String key,
+    required String label,
+    required String current,
+    bool percentage = false,
+    String Function(String)? encode,
+  }) async {
+    final result = await showDialog<String>(
+      context: context,
+      builder: (_) => _CommissionRateDialog(
+        label: label,
+        initialValue: current,
+        percentage: percentage,
+      ),
+    );
+    if (result == null || !mounted) return;
+    setState(() => _savingCommission = true);
+    try {
+      final value = encode == null ? result : encode(result);
+      await AdminApiClient.instance.post(
+        '/admin/settings',
+        data: {'key': key, 'value': value},
+      );
+      if (!mounted) return;
+      setState(() {
+        _commissionSettings = {...?_commissionSettings, key: value};
+        _commissionError = null;
+        _message = 'Настройка комиссии сохранена';
+      });
+      await _loadCommissionSettings();
+    } catch (_) {
+      if (mounted) {
+        setState(() => _commissionError =
+            'Не удалось сохранить настройку. Проверьте права доступа и повторите.');
+      }
+    } finally {
+      if (mounted) setState(() => _savingCommission = false);
+    }
+  }
+
+  Widget _intercityCommission(String currency) {
+    final rub = currency == 'RUB';
+    final suffix = rub ? 'Rub' : '';
+    final symbol = rub ? '₽' : '₸';
+    final bandsKey = 'intercityCommissionByDistanceKm$suffix';
+    final fallbackKey = 'intercityAcceptedRequestFee$suffix';
+    final fallback = _commissionSettings?[fallbackKey] ?? (rub ? '0' : '500');
+    final raw = _commissionSettings?[bandsKey];
+    List<dynamic> bands = [];
+    if (raw != null) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is List) bands = decoded;
+      } on FormatException {
+        // The server uses the fallback when the setting is malformed.
+      }
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(rub ? 'Россия · RUB' : 'Казахстан · KZT',
+            style: Theme.of(context).textTheme.titleMedium),
+        for (final (index, entry) in bands.indexed)
+          if (entry is Map &&
+              num.tryParse('${entry['fee'] ?? entry['amount'] ?? 0}') != null)
+            Builder(builder: (context) {
+              final from = entry['fromKm'] ?? entry['from'] ?? 0;
+              final to = entry['toKm'] ?? entry['to'];
+              final distance =
+                  to == null || to == '' ? 'От $from км' : 'От $from до $to км';
+              final fee = '${entry['fee'] ?? entry['amount'] ?? 0}';
+              return ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text('$distance · $fee $symbol за место'),
+                subtitle: Text(
+                    'Рефералы: $_referralCommission% от списания каждому пригласившему'),
+                trailing: IconButton(
+                  tooltip: 'Изменить списание за место',
+                  onPressed: _savingCommission
+                      ? null
+                      : () => _editCommission(
+                            key: bandsKey,
+                            label: '$distance · $currency за место',
+                            current: fee,
+                            encode: (value) => jsonEncode([
+                              for (final (row, band) in bands.indexed)
+                                if (row == index)
+                                  {...entry, 'fee': num.parse(value)}
+                                else
+                                  band,
+                            ]),
+                          ),
+                  icon: const Icon(Icons.edit_outlined),
+                ),
+              );
+            }),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          title: Text(bands.isEmpty
+              ? '$fallback $symbol за место'
+              : 'Вне диапазонов · $fallback $symbol за место'),
+          subtitle: Text(
+              'Рефералы: $_referralCommission% от списания каждому пригласившему'),
+          trailing: IconButton(
+            tooltip: 'Изменить базовое списание за место',
+            onPressed: _savingCommission
+                ? null
+                : () => _editCommission(
+                      key: fallbackKey,
+                      label: 'Базовое списание за место · $currency',
+                      current: fallback,
+                    ),
+            icon: const Icon(Icons.edit_outlined),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _commissionSection() => _SectionCard(
+        title: 'Комиссии и реферальные начисления',
+        trailing: TextButton(
+          onPressed: _savingCommission ? null : _loadCommissionSettings,
+          child: const Text('Обновить ставки'),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (_commissionError != null) Text(_commissionError!),
+            if (_commissionSettings == null && _commissionError == null)
+              const LinearProgressIndicator(),
+            if (_commissionSettings != null) ...[
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(
+                    'Город, доставка и грузовые · $_orderCommission% от цены'),
+                subtitle: const Text('Одна ставка применяется к этим режимам.'),
+                trailing: IconButton(
+                  tooltip: 'Изменить общую комиссию',
+                  onPressed: _savingCommission
+                      ? null
+                      : () => _editCommission(
+                            key: 'orderCommissionPercent',
+                            label: 'Общая комиссия за заказ',
+                            current: _orderCommission,
+                            percentage: true,
+                          ),
+                  icon: const Icon(Icons.edit_outlined),
+                ),
+              ),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text('Реферальное начисление · $_referralCommission%'),
+                subtitle: const Text(
+                    'Общая ставка для всех режимов. Начисляется каждому пригласившему от списанной комиссии после завершения и подтверждения поездки.'),
+                trailing: IconButton(
+                  tooltip: 'Изменить процент реферального начисления',
+                  onPressed: _savingCommission
+                      ? null
+                      : () => _editCommission(
+                            key: 'referralCommissionPercent',
+                            label: 'Реферальное начисление от комиссии',
+                            current: _referralCommission,
+                            percentage: true,
+                          ),
+                  icon: const Icon(Icons.edit_outlined),
+                ),
+              ),
+              const Divider(),
+              const Text(
+                  'Межгород · списание с водителя при принятии заказа за каждое место. Расстояние между точками по прямой.'),
+              const SizedBox(height: 12),
+              _intercityCommission('KZT'),
+              const Divider(),
+              _intercityCommission('RUB'),
+            ],
+          ],
+        ),
+      );
 
   @override
   void initState() {
     super.initState();
     _load();
+    _loadCommissionSettings();
   }
 
   @override
@@ -1112,7 +1326,7 @@ class _AdminTariffsPageState extends State<AdminTariffsPage> {
   Widget build(BuildContext context) {
     return AdminShell(
       title: 'Тарифы',
-      subtitle: 'Городские цены в рублях для России и в тенге для Казахстана.',
+      subtitle: 'Цены, комиссии и реферальные начисления по режимам.',
       child: ListView(
         children: [
           _StatusBanner(message: _message),
@@ -1230,6 +1444,8 @@ class _AdminTariffsPageState extends State<AdminTariffsPage> {
             ),
           ),
           const SizedBox(height: 16),
+          _commissionSection(),
+          const SizedBox(height: 16),
           _SectionCard(
               title: 'Городские тарифы — нажмите для редактирования',
               child: _TariffList(
@@ -1239,6 +1455,7 @@ class _AdminTariffsPageState extends State<AdminTariffsPage> {
                   emptyMessage: _cityIdCtrl.text.isEmpty
                       ? 'Выберите город в поиске выше.'
                       : 'Для выбранного города тарифы не найдены.',
+                  commissionCaption: _commissionCaption,
                   onDelete: _deleteCityTariff,
                   cityAware: true,
                   onEdit: _editCityTariff)),
@@ -1247,6 +1464,7 @@ class _AdminTariffsPageState extends State<AdminTariffsPage> {
               title: 'Грузовые тарифы — нажмите для редактирования',
               child: _TariffList(
                   items: _cargo,
+                  commissionCaption: _commissionCaption,
                   onDelete: _deleteCargoTariff,
                   onEdit: (tariff) => _editFreight('cargo', tariff))),
           const SizedBox(height: 16),
@@ -1255,12 +1473,81 @@ class _AdminTariffsPageState extends State<AdminTariffsPage> {
                   'Фиксированные тарифы доставки — нажмите для редактирования',
               child: _TariffList(
                   items: _delivery,
+                  commissionCaption: _commissionCaption,
                   onDelete: _deleteDeliveryTariff,
                   onEdit: (tariff) => _editFreight('delivery', tariff))),
         ],
       ),
     );
   }
+}
+
+class _CommissionRateDialog extends StatefulWidget {
+  const _CommissionRateDialog({
+    required this.label,
+    required this.initialValue,
+    required this.percentage,
+  });
+
+  final String label;
+  final String initialValue;
+  final bool percentage;
+
+  @override
+  State<_CommissionRateDialog> createState() => _CommissionRateDialogState();
+}
+
+class _CommissionRateDialogState extends State<_CommissionRateDialog> {
+  final _form = GlobalKey<FormState>();
+  late final _value = TextEditingController(text: widget.initialValue);
+
+  @override
+  void dispose() {
+    _value.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: Text(widget.label),
+        content: Form(
+          key: _form,
+          child: TextFormField(
+            controller: _value,
+            autofocus: true,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration:
+                InputDecoration(suffixText: widget.percentage ? '%' : null),
+            validator: (text) {
+              final value =
+                  double.tryParse((text ?? '').trim().replaceAll(',', '.'));
+              if (value == null ||
+                  !value.isFinite ||
+                  value < 0 ||
+                  (widget.percentage && value > 100)) {
+                return widget.percentage
+                    ? 'Введите число от 0 до 100.'
+                    : 'Введите неотрицательную сумму.';
+              }
+              return null;
+            },
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (_form.currentState!.validate()) {
+                Navigator.pop(context, _value.text.trim().replaceAll(',', '.'));
+              }
+            },
+            child: const Text('Сохранить'),
+          ),
+        ],
+      );
 }
 
 class AdminSettingsPage extends StatefulWidget {
@@ -3111,6 +3398,7 @@ class _TariffList extends StatelessWidget {
   final Future<void> Function(String id) onDelete;
   final bool cityAware;
   final String emptyMessage;
+  final String? commissionCaption;
   final void Function(Map<String, dynamic>)? onEdit;
 
   const _TariffList({
@@ -3119,6 +3407,7 @@ class _TariffList extends StatelessWidget {
     this.cityAware = false,
     this.emptyMessage = 'Тарифы не загружены.',
     this.onEdit,
+    this.commissionCaption,
   });
 
   @override
@@ -3138,9 +3427,10 @@ class _TariffList extends StatelessWidget {
             onTap: onEdit == null ? null : () => onEdit!(m),
             title: Text('${m['name']}'),
             subtitle: Text(
-              cityAware
-                  ? 'ID ${m['id']} • активен ${m['isActive']} • город ${((m['city'] as Map?)?['name'] ?? m['cityId'])}\nБаза: ${m['basePrice']} ${rideCurrencySymbol(m)} • км: ${m['pricePerKm']} ${rideCurrencySymbol(m)} • мин: ${m['pricePerMin']} ${rideCurrencySymbol(m)} • минимум: ${m['minPrice']} ${rideCurrencySymbol(m)}'
-                  : 'ID ${m['id']} • активен ${m['isActive']} • ${m['countryCode'] ?? 'KZ'}\nБаза: ${m['basePrice']} • км: ${m['pricePerKm']} • кг: ${m['pricePerKg']} • минимум: ${m['minPrice']}',
+              (cityAware
+                      ? 'ID ${m['id']} • активен ${m['isActive']} • город ${((m['city'] as Map?)?['name'] ?? m['cityId'])}\nБаза: ${m['basePrice']} ${rideCurrencySymbol(m)} • км: ${m['pricePerKm']} ${rideCurrencySymbol(m)} • мин: ${m['pricePerMin']} ${rideCurrencySymbol(m)} • минимум: ${m['minPrice']} ${rideCurrencySymbol(m)}'
+                      : 'ID ${m['id']} • активен ${m['isActive']} • ${m['countryCode'] ?? 'KZ'}\nБаза: ${m['basePrice']} • км: ${m['pricePerKm']} • кг: ${m['pricePerKg']} • минимум: ${m['minPrice']}') +
+                  (commissionCaption == null ? '' : '\n$commissionCaption'),
             ),
             trailing: OutlinedButton(
               onPressed: () => onDelete(m['id'] as String),
