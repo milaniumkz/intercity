@@ -324,6 +324,7 @@ class _IntercityAppState extends ConsumerState<IntercityApp> {
   @override
   void initState() {
     super.initState();
+    LocalizationService.notifier.addListener(_onLanguageChanged);
     unawaited(_bindNativeReferrals());
     unawaited(_authReturn.start((mode) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -334,6 +335,8 @@ class _IntercityAppState extends ConsumerState<IntercityApp> {
       });
     }));
   }
+
+  void _onLanguageChanged() => setState(() {});
 
   static const _referralLinks = MethodChannel('intercity/referral_links');
 
@@ -382,6 +385,7 @@ class _IntercityAppState extends ConsumerState<IntercityApp> {
 
   @override
   void dispose() {
+    LocalizationService.notifier.removeListener(_onLanguageChanged);
     _authReturn.dispose();
     if (_hasNativeReferralLinks) {
       _referralLinks.setMethodCallHandler(null);
@@ -423,7 +427,9 @@ class _IntercityAppState extends ConsumerState<IntercityApp> {
                   AppThemeMode.dark => ThemeMode.dark,
                   AppThemeMode.system => ThemeMode.system,
                 },
-      locale: const Locale('ru'),
+      locale: Locale(LocalizationService.currentLanguage == AppLanguage.kazakh
+          ? 'kk'
+          : 'ru'),
       supportedLocales: const [
         Locale('ru'),
         Locale('kk'),

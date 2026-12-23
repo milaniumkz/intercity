@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../../core/utils/localization_service.dart';
+
 class LegalDocuments extends StatelessWidget {
   const LegalDocuments({super.key, this.offer = offerText, this.agreement = agreementText});
   final String offer;
@@ -25,10 +27,66 @@ class LegalDocuments extends StatelessWidget {
     );
   }
 
+  void _showPermits(BuildContext context) {
+    const tr = LocalizationService.translate;
+    showDialog<void>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: Text(tr('Лицензии и разрешения', 'Лицензиялар мен рұқсаттар')),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 620),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(tr(
+                  'ИП «InterCity» предоставляет доступ к платформе для размещения заявок и поиска исполнителей. По условиям оферты перевозку выполняет выбранный исполнитель. Информационно-диспетчерское обслуживание такси регулируется статьями 26 и 26-2 Закона РК «Об автомобильном транспорте».',
+                  '«InterCity» ЖК өтінімдерді орналастыру және орындаушыларды іздеу платформасына қолжетімділік береді. Оферта шарттарына сай тасымалды таңдалған орындаушы жүзеге асырады. Таксиге ақпараттық-диспетчерлік қызмет көрсету ҚР «Автомобиль көлігі туралы» заңының 26 және 26-2-баптарымен реттеледі.',
+                )),
+                const SizedBox(height: 12),
+                Text(tr(
+                  'В Казахстане для перевозчика такси предусмотрено уведомление о начале деятельности. Сведения о перевозчиках проверяются в государственном реестре. Для отдельных видов автомобильных перевозок действуют специальные требования к лицензиям и разрешениям.',
+                  'Қазақстанда такси тасымалдаушысы қызметінің басталғаны туралы хабарлама береді. Тасымалдаушы туралы мәліметтерді мемлекеттік тізілімнен тексеруге болады. Автокөлікпен тасымалдаудың кейбір түрлеріне лицензиялар мен рұқсаттарға қатысты арнайы талаптар қолданылады.',
+                )),
+                const SizedBox(height: 8),
+                TextButton(
+                  onPressed: () => launchUrl(
+                    Uri.https('adilet.zan.kz', '/rus/docs/Z030000476_'),
+                    mode: LaunchMode.externalApplication,
+                  ),
+                  child: Text(tr('Закон РК «Об автомобильном транспорте»', 'ҚР «Автомобиль көлігі туралы» заңы')),
+                ),
+                TextButton(
+                  onPressed: () => launchUrl(
+                    Uri.https('elicense.kz'),
+                    mode: LaunchMode.externalApplication,
+                  ),
+                  child: Text(tr('Реестр разрешений и уведомлений', 'Рұқсаттар мен хабарламалар тізілімі')),
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog),
+            child: Text(tr('Закрыть', 'Жабу')),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => Wrap(
     alignment: WrapAlignment.center,
     children: [
+      TextButton(
+        onPressed: () => _showPermits(context),
+        child: Text(LocalizationService.translate(
+            'Лицензии и разрешения', 'Лицензиялар мен рұқсаттар')),
+      ),
       TextButton(
         onPressed: () => _read(context, 'Публичная оферта', offer),
         child: const Text('Публичная оферта'),

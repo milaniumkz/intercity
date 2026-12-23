@@ -1,3 +1,4 @@
+import '../../../core/widgets/card_payment_security.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -207,6 +208,10 @@ class _SavedPaymentCardsState extends State<SavedPaymentCards> with WidgetsBindi
               Text(_vtb
                   ? 'Данные карты и CVC вводятся только в форме ВТБ. Проверочный 1 ₸ возвращается автоматически. Для сохранения отметьте «Сохранить карту» в форме банка. При следующем заказе ВТБ может запросить CVC или 3-D Secure.'
                   : 'Добавляя карту, вы разрешаете списание согласованной стоимости заказанных поездок. Данные карты вводятся в защищённой форме Kassa24.'),
+            if (_configured) ...[
+              const SizedBox(height: 12),
+              const CardPaymentSecurity(),
+            ],
             if (_message.isNotEmpty)
               Padding(
                   padding: const EdgeInsets.only(top: 8),

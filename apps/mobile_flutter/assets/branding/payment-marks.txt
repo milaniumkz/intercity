@@ -1,0 +1,4 @@
+Visa and Visa Secure marks: https://brand.visa.com/ and https://www.merchantsignage.visa.com/brandguidelines
+Mastercard and Mastercard Identity Check marks: https://www.mastercard.com/brandcenter/us/en/download-artwork.html and https://www.mastercard.com/brandcenter/us/en/artwork/other-marks.html
+Source artwork snapshot: https://github.com/tehacko/rpapp-shared/tree/cbef3e9fb89b24930b9b9fba4d269b5b16f75d8a/public/providers/light
+Converted to PNG without changing the artwork. The marks belong to their respective owners.

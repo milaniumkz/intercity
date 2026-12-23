@@ -1,3 +1,5 @@
+import '../../../core/widgets/language_selector.dart';
+import '../../../core/utils/localization_service.dart';
 import 'dart:async';
 
 import '../../shared/widgets/legal_documents.dart';
@@ -176,6 +178,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
   @override
   Widget build(BuildContext context) {
+    Localizations.localeOf(context);
     final theme = Theme.of(context);
     return Scaffold(
       body: ICPremiumBackground(
@@ -198,15 +201,19 @@ class _LoginScreenState extends State<LoginScreen> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              Align(
-                                alignment: Alignment.centerLeft,
-                                child: _CircleBackButton(
-                                  onTap: () => context.go('/register'),
-                                ),
+                              Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  _CircleBackButton(
+                                      onTap: () => context.go('/register')),
+                                  const LanguageSelector(),
+                                ],
                               ),
                               const Spacer(flex: 2),
                               Text(
-                                'Войдите\nв аккаунт',
+                                LocalizationService.translate(
+                                    'Войдите\nв аккаунт', 'Аккаунтқа\nкіріңіз'),
                                 style: theme.textTheme.headlineMedium?.copyWith(
                                   fontWeight: FontWeight.w900,
                                   letterSpacing: 0,
@@ -216,7 +223,9 @@ class _LoginScreenState extends State<LoginScreen> {
                               ),
                               const SizedBox(height: 10),
                               Text(
-                                'Введите номер телефона и пароль, чтобы продолжить.',
+                                LocalizationService.translate(
+                                    'Введите номер телефона и пароль, чтобы продолжить.',
+                                    'Жалғастыру үшін телефон нөмірі мен құпия сөзді енгізіңіз.'),
                                 style: theme.textTheme.bodyMedium?.copyWith(
                                   color: theme.colorScheme.onSurfaceVariant,
                                   height: 1.35,
@@ -238,7 +247,9 @@ class _LoginScreenState extends State<LoginScreen> {
                                 ],
                                 validator: (value) {
                                   if (value == null || value.isEmpty) {
-                                    return 'Введите телефон';
+                                    return LocalizationService.translate(
+                                        'Введите телефон',
+                                        'Телефон нөмірін енгізіңіз');
                                   }
                                   if (!isValidKzPhone(
                                       normalizeKzLocalPhone(value))) {
@@ -257,7 +268,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                   if (!_isLoading) _login();
                                 },
                                 decoration: _inputDecoration(
-                                  hintText: 'Пароль',
+                                  hintText: LocalizationService.password,
                                   icon: Icons.lock_outline_rounded,
                                   compact: compact,
                                   suffixIcon: IconButton(
@@ -285,7 +296,9 @@ class _LoginScreenState extends State<LoginScreen> {
                               Align(
                                 alignment: Alignment.centerRight,
                                 child: ICPremiumTextButton(
-                                  label: 'Забыли пароль?',
+                                  label: LocalizationService.translate(
+                                      'Забыли пароль?',
+                                      'Құпия сөзді ұмыттыңыз ба?'),
                                   onPressed: _isLoading
                                       ? null
                                       : () => context.push('/forgot-password'),
@@ -293,7 +306,7 @@ class _LoginScreenState extends State<LoginScreen> {
                               ),
                               const SizedBox(height: 8),
                               ICGradientButton(
-                                label: 'Войти',
+                                label: LocalizationService.login,
                                 loading: _isLoading,
                                 onPressed: _isLoading ? null : _login,
                               ),
@@ -309,7 +322,8 @@ class _LoginScreenState extends State<LoginScreen> {
                                     icon: const Icon(Icons.add_to_home_screen),
                                     label: const Text('Установить приложение')),
                               ICPremiumTextButton(
-                                label: 'Создать аккаунт',
+                                label: LocalizationService.translate(
+                                    'Создать аккаунт', 'Аккаунт ашу'),
                                 icon: Icons.person_add_alt_1_rounded,
                                 onPressed: _isLoading
                                     ? null
