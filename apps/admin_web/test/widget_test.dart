@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intercity_admin/core/api/admin_api_client.dart';
 import 'package:intercity_admin/main.dart';
+import 'package:intercity_admin/features/admin/screens/admin_dashboard_page.dart';
 
 void main() {
   late _FakeAdminApi api;
@@ -271,12 +272,48 @@ void main() {
     expect(api.calls, contains('POST /admin/notifications/jobs/job-1/requeue'));
     expect(api.calls, contains('PATCH /admin/orders/order-1'));
   });
+  testWidgets(
+      'tariffs show live commission settings and edit the selected band',
+      (tester) async {
+    tester.view.physicalSize = const Size(1440, 2100);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    api.extraSettings = [
+      {'key': 'orderCommissionPercent', 'value': '12'},
+      {'key': 'referralCommissionPercent', 'value': '25'},
+      {
+        'key': 'intercityCommissionByDistanceKm',
+        'value': '[{"fromKm":0,"toKm":200,"fee":500}]',
+      },
+    ];
+    await tester.pumpWidget(const MaterialApp(home: AdminTariffsPage()));
+    await tester.pumpAndSettle();
+    expect(find.text('Город, доставка и грузовые · 12% от цены'), findsOneWidget);
+    expect(find.textContaining('Реферальное начисление · 25%'), findsOneWidget);
+    final band =
+        find.widgetWithText(ListTile, 'От 0 до 200 км · 500 ₸ за место');
+    await tester.ensureVisible(band);
+    await tester
+        .tap(find.descendant(of: band, matching: find.byType(IconButton)));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+        find.descendant(
+            of: find.byType(AlertDialog), matching: find.byType(TextFormField)),
+        '650');
+    await tester.tap(find.widgetWithText(FilledButton, 'Сохранить'));
+    await tester.pumpAndSettle();
+    expect(api.lastSavedSetting, {
+      'key': 'intercityCommissionByDistanceKm',
+      'value': '[{"fromKm":0,"toKm":200,"fee":650}]',
+    });
+  });
 }
 
 class _FakeAdminApi implements AdminApi {
   final List<String> calls = [];
   Object? lastPatchData;
   Object? lastSavedSetting;
+  List<Map<String, String>> extraSettings = [];
   Map<String, dynamic> _person(bool driver) => {
         'id': driver ? 'user-driver' : 'user-1',
         'name': driver ? 'Олег' : 'Пассажир',
@@ -434,7 +471,8 @@ class _FakeAdminApi implements AdminApi {
     }
     if (path == '/admin/settings') {
       return _response(path, [
-        {'key': 'searchRadiusKm', 'value': '5'}
+        {'key': 'searchRadiusKm', 'value': '5'},
+        ...extraSettings,
       ]);
     }
     if (path == '/admin/notifications') {
