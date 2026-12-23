@@ -1,3 +1,4 @@
+import '../../../core/widgets/card_payment_security.dart';
 import '../../wallet/widgets/payout_dialog.dart';
 import '../../../core/services/vtb_sandbox_checkout.dart';
 import 'dart:async';
@@ -233,36 +234,49 @@ class _DriverWalletPageState extends State<DriverWalletPage>
     return await showDialog<bool>(
             context: context,
             builder: (ctx) => AlertDialog(
-                  title: Text(vtb ? 'Тестовая оплата ВТБ · RUB' : 'Пополнить баланс'),
+                  title: Text(
+                      vtb ? 'Тестовая оплата ВТБ · RUB' : 'Пополнить баланс'),
                   content: SingleChildScrollView(
                       child: Form(
                           key: form,
-                          child: TextFormField(
-                            controller: _topupCtrl,
-                            autofocus: true,
-                            keyboardType: const TextInputType.numberWithOptions(
-                                decimal: true),
-                            decoration: InputDecoration(
-                                labelText: 'Сумма пополнения',
-                                suffixText: _currencySymbol,
-                                helperText:
-                                    vtb ? 'Тестовая операция не пополняет настоящий баланс' : 'Укажите сумму, которую хотите внести'),
-                            validator: (value) {
-                              final amount = double.tryParse(
-                                  (value ?? '').replaceAll(',', '.'));
-                              if (amount == null ||
-                                  !amount.isFinite ||
-                                  amount < (vtb ? 1 : 0.01) ||
-                                  amount > (vtb ? 100000 : 10000000)) {
-                                return vtb ? 'Введите сумму от 1 до 100 000 рублей' : 'Введите сумму от 0,01 до 10 000 000';
-                              }
-                              if ((amount * 100 - (amount * 100).round())
-                                      .abs() >
-                                  0.00001) {
-                                return 'Не больше двух знаков после запятой';
-                              }
-                              return null;
-                            },
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              TextFormField(
+                                controller: _topupCtrl,
+                                autofocus: true,
+                                keyboardType:
+                                    const TextInputType.numberWithOptions(
+                                        decimal: true),
+                                decoration: InputDecoration(
+                                    labelText: 'Сумма пополнения',
+                                    suffixText: _currencySymbol,
+                                    helperText: vtb
+                                        ? 'Тестовая операция не пополняет настоящий баланс'
+                                        : 'Укажите сумму, которую хотите внести'),
+                                validator: (value) {
+                                  final amount = double.tryParse(
+                                      (value ?? '').replaceAll(',', '.'));
+                                  if (amount == null ||
+                                      !amount.isFinite ||
+                                      amount < (vtb ? 1 : 0.01) ||
+                                      amount > (vtb ? 100000 : 10000000)) {
+                                    return vtb
+                                        ? 'Введите сумму от 1 до 100 000 рублей'
+                                        : 'Введите сумму от 0,01 до 10 000 000';
+                                  }
+                                  if ((amount * 100 - (amount * 100).round())
+                                          .abs() >
+                                      0.00001) {
+                                    return 'Не больше двух знаков после запятой';
+                                  }
+                                  return null;
+                                },
+                              ),
+                              const SizedBox(height: 16),
+                              const CardPaymentSecurity(),
+                            ],
                           ))),
                   actions: [
                     TextButton(
@@ -289,12 +303,18 @@ class _DriverWalletPageState extends State<DriverWalletPage>
       builder: (ctx) => SimpleDialog(
             title: const Text('Способ пополнения'),
             children: [
-              if (_onlineCards) SimpleDialogOption(
-                  onPressed: () => Navigator.pop(ctx, 'KASSA24'),
-                  child: const ListTile(
-                      leading: Icon(Icons.credit_card),
-                      title: Text('Онлайн картой'),
-                      subtitle: Text('Kassa24'))),
+              if (_onlineCards)
+                SimpleDialogOption(
+                    onPressed: () => Navigator.pop(ctx, 'KASSA24'),
+                    child: const ListTile(
+                        leading: Icon(Icons.credit_card),
+                        title: Text('Онлайн картой'),
+                        subtitle: Text('Kassa24'))),
+              if (_onlineCards)
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(20, 0, 20, 12),
+                  child: CardPaymentSecurity(),
+                ),
               SimpleDialogOption(
                   onPressed: _currency == 'KZT'
                       ? () => Navigator.pop(ctx, 'KASPI')

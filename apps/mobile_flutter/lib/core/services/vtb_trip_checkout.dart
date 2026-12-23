@@ -1,3 +1,4 @@
+import '../widgets/card_payment_security.dart';
 import 'package:flutter/material.dart';
 import '../api/api_client.dart';
 import '../utils/error_message_ru.dart';
@@ -119,6 +120,10 @@ class _VtbTripPaymentPanelState extends State<VtbTripPaymentPanel> {
             FilledButton.icon(onPressed: _busy ? null : _pay,
               icon: const Icon(Icons.credit_card),
               label: Text(_busy ? 'Проверяем ВТБ…' : 'Оплатить через ВТБ')),
+          if (!settled && !terminal) ...[
+            const SizedBox(height: 10),
+            const CardPaymentSecurity(),
+          ],
           if (_error != null) Text(_error!),
         ])));
   }
