@@ -36,15 +36,9 @@ jobs:
           docker exec -i intercity-postgres sh -c 'exec psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
           BEGIN TRANSACTION READ ONLY;
           SET LOCAL statement_timeout = '10s';
-          SELECT json_build_object(
-            'invitedAccounts', (SELECT count(*) FROM "User" WHERE "referredBy" IS NOT NULL),
-            'selfInvitations', (SELECT count(*) FROM "User" WHERE "referredBy" = "refCode"),
-            'missingInviters', (SELECT count(*) FROM "User" child LEFT JOIN "User" parent ON parent."refCode" = child."referredBy" WHERE child."referredBy" IS NOT NULL AND parent.id IS NULL),
-            'erasedInviters', (SELECT count(*) FROM "User" child JOIN "User" parent ON parent."refCode" = child."referredBy" WHERE parent.phone LIKE 'erased:%'),
-            'referralCredits', (SELECT count(*) FROM "WalletTransaction" WHERE type IN ('REFERRAL_ORDER_BONUS', 'REFERRAL_INCOME') AND direction = 'CREDIT'),
-            'duplicateReferralKeys', (SELECT count(*) FROM (SELECT "idempotencyKey" FROM "WalletTransaction" WHERE "idempotencyKey" LIKE 'referral:%' GROUP BY "idempotencyKey" HAVING count(*) > 1) duplicates),
-            'invalidReferralCredits', (SELECT count(*) FROM "WalletTransaction" WHERE type IN ('REFERRAL_ORDER_BONUS', 'REFERRAL_INCOME') AND direction = 'CREDIT' AND (amount <= 0 OR currency NOT IN ('KZT', 'RUB')))
-          );
+          SELECT coalesce(jsonb_object_agg(key, value), '{}'::jsonb) FROM "AppSettings"
+          WHERE key IN ('intercityCommissionByDistanceKm','intercityAcceptedRequestFee',
+            'intercityCommissionByDistanceKmRub','intercityAcceptedRequestFeeRub','referralCommissionPercent');
           ROLLBACK;
           SQL
           REMOTE
