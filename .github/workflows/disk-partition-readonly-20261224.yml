@@ -1,4 +1,4 @@
-name: intercity disk partitions aggregate (read only)
+name: intercity transfer artifact metadata aggregate (read only)
 on:
   push:
     branches: ['ops/disk-partition-readonly-20261224']
@@ -28,138 +28,78 @@ jobs:
           temp="$(mktemp -d)"
           trap 'rm -r -- "$temp"' EXIT
           printf '%s\n' "$SSH_KEY" > "$temp/key"
-          app=/opt/intercity
           printf '%s\n' "$KNOWN_HOSTS" > "$temp/known_hosts"
-          [[ "$app" =~ ^/[[:alnum:]_./-]+$ && "$app" != "/" && "$app" != *".."* ]]
-          cat > "$temp/scanner.py" <<'DISK_SCAN_PY'
-          import datetime, json, os, stat, subprocess, sys, time
-          BASE_LABELS = {
-            '/': 'root_other',
-            '/opt':'opt_other','/srv':'srv_other','/var':'var_other',
-            '/usr':'usr','/home':'home','/root':'root_home','/tmp':'tmp',
-            '/var/tmp':'var_tmp','/var/lib':'var_lib_other','/var/log':'host_logs',
-            '/var/cache':'host_cache','/var/backups':'host_backups_other',
-            '/var/lib/docker':'docker_other',
-            '/var/lib/docker/overlay2':'docker_layers',
-            '/var/lib/docker/buildkit':'docker_buildkit',
-            '/var/lib/docker/volumes':'docker_volumes',
-            '/var/lib/docker/containers':'docker_containers',
-            '/var/lib/containerd':'containerd_other',
-            '/var/lib/containerd/io.containerd.content.v1.content':'containerd_content',
-            '/var/lib/containerd/io.containerd.snapshotter.v1.overlayfs':'containerd_snapshots',
-            '/var/lib/postgresql':'host_postgres','/var/lib/redis':'host_redis',
-            '/var/backups/intercity':'app_external_backups',
-          }
-          APP_LABELS = {'releases':'app_releases','backups':'app_backups','backup':'app_backup_alt',
-            'shared':'app_shared','storage':'app_storage','uploads':'app_uploads','data':'app_data','logs':'app_logs'}
-          ALL_LABELS = sorted(set(BASE_LABELS.values()) | set(APP_LABELS.values()) | {'app_other'})
-          def nested(child,parent):
-              return child!=parent and (parent=='/' or child.startswith(parent+'/'))
-          def disjoint(raw, labels):
-              totals={}
-              for p,val in raw.items():
-                  direct=[q for q in raw if nested(q,p) and not any(nested(q,r) and nested(r,p) for r in raw)]
-                  diff=val-sum(raw[q] for q in direct)
-                  if diff<0: raise ValueError('inconsistent tree')
-                  totals[labels[p]]=diff
-              return totals
-          def selftest():
-              l={'/':'root_other','/opt':'opt_other','/opt/app':'app_other','/opt/app/releases':'app_releases','/var':'var_other'}
-              raw={'/':100,'/opt':50,'/opt/app':40,'/opt/app/releases':25,'/var':30}
-              assert disjoint(raw,l)=={'root_other':20,'opt_other':10,'app_other':15,'app_releases':25,'var_other':30}
-              try:disjoint({'/':1,'/opt':2},{'/':'a','/opt':'b'})
-              except ValueError:pass
-              else:raise AssertionError('negative partition accepted')
-          if len(sys.argv)==2 and sys.argv[1]=='--self-test':
-              selftest();print('synthetic disjoint partition OK');sys.exit(0)
-          selftest()
-          start=time.monotonic()
-          stamp=datetime.datetime.now(datetime.timezone.utc).isoformat()
-          if len(sys.argv)!=2: raise SystemExit('Invalid application root')
-          base=os.path.realpath(sys.argv[1])
-          if base in BASE_LABELS or base.count('/')>5 or not os.path.isdir(base):
-              raise SystemExit('Unexpected application root scope')
-          if os.stat(base).st_dev!=os.stat('/').st_dev:
-              raise SystemExit('Application root not on surveyed filesystem')
-          labels=BASE_LABELS.copy()
-          if base != '/opt/intercity': labels.pop('/var/backups/intercity',None)
-          labels[base]='app_other'
-          for p,l in APP_LABELS.items():labels[os.path.join(base,p)]=l
-          eligible=set()
-          for p in labels:
-              try:
-                  s=os.lstat(p)
-                  if stat.S_ISDIR(s.st_mode) and s.st_dev==os.stat('/').st_dev and os.path.realpath(p)==p:
-                      eligible.add(p)
-              except OSError:pass
-          def disk():
-              fs=os.statvfs('/')
-              return {'total':fs.f_blocks*fs.f_frsize,'available':fs.f_bavail*fs.f_frsize,
-                      'used':(fs.f_blocks-fs.f_bfree)*fs.f_frsize}
-          before=disk()
-          raw={};depth=max(4,base.count('/')+1)
-          # GNU du scans metadata once, same filesystem only, preserves hardlink dedup.
-          # Raw paths are parsed in memory; only fixed labels and integer aggregates leave the VPS.
-          argv=['timeout','105s','ionice','-c3','nice','-n','15','du','-x','-B1',f'--max-depth={depth}','--null','--','/']
-          p=subprocess.Popen(argv,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
-          pending=b'';read_bytes=0;limit=32*1024*1024;bad=False
+          cat > "$temp/tmp-scan.py" <<'TEMP_SCAN_PY'
+          import datetime, json, os, re, stat, sys, time
+          known={'32f4940195db1f326a76fdaf4d531cf2c19a09a8','af670da112d17aae765c415df3181293f57b0744','9cefc0882c0c43f40638e6d3be204fe906e3abb6'}
+          bundle_pattern=re.compile(r'intercity-vps-([0-9a-f]{40})\.tar\.gz(\.new)?\Z')
+          transfer_pattern=re.compile(r'intercity-transfer-([0-9a-f]{40})\Z')
+          chunk_pattern=re.compile(r'chunk-[0-9]{4}\Z')
+          start=datetime.datetime.fromisoformat('2026-12-23T03:14:15+00:00').timestamp()
+          end=datetime.datetime.fromisoformat('2026-12-24T03:41:23+00:00').timestamp()
+          labels=[f'{origin}_{kind}_{age}' for origin in ('day_sha','other_sha') for kind in ('bundle','incomplete','chunk','transfer_directory') for age in ('before_window','in_window','after_window')]
+          def classify(name):
+              m=bundle_pattern.fullmatch(name)
+              if m:return ('day_sha' if m[1] in known else 'other_sha','incomplete' if m[2] else 'bundle')
+              m=transfer_pattern.fullmatch(name)
+              if m:return ('day_sha' if m[1] in known else 'other_sha','transfer_directory')
+              return None
+          assert classify('intercity-vps-'+next(iter(known))+'.tar.gz')==('day_sha','bundle')
+          assert classify('intercity-transfer-'+next(iter(known)))==('day_sha','transfer_directory')
+          assert classify('intercity-yandex-'+next(iter(known))+'.json') is None
+          assert classify('a-private-file') is None
+          if len(sys.argv)==2 and sys.argv[1]=='--self-test': print('synthetic classifier passed');sys.exit(0)
+          out={l:{'category':l,'objects':0,'bytes_allocated':0} for l in labels};errors=0
+          device=os.stat('/tmp').st_dev;seen=set();scanned=0;started=time.monotonic();full=True
+          def record(origin,kind,s):
+              global scanned
+              k=(s.st_dev,s.st_ino)
+              if s.st_dev!=device or k in seen:return
+              if s.st_nlink>1:seen.add(k)
+              age='before_window' if s.st_mtime<start else 'in_window' if s.st_mtime<=end else 'after_window'
+              row=out[f'{origin}_{kind}_{age}'];row['objects']+=1;row['bytes_allocated']+=s.st_blocks*512
+              scanned+=1
+          with os.scandir('/tmp') as entries:
+              for e in entries:
+                  if time.monotonic()-started>40 or scanned>100000:full=False;break
+                  category=classify(e.name)
+                  if not category:continue
+                  try:
+                      s=e.stat(follow_symlinks=False)
+                      origin,kind=category
+                      if kind in {'bundle','incomplete'} and stat.S_ISREG(s.st_mode):record(origin,kind,s)
+                      elif kind=='transfer_directory' and stat.S_ISDIR(s.st_mode) and s.st_dev==device:
+                          record(origin,kind,s)
+                          with os.scandir(e.path) as chunks:
+                              for child in chunks:
+                                  if time.monotonic()-started>40 or scanned>100000:full=False;break
+                                  if not chunk_pattern.fullmatch(child.name):continue
+                                  try:
+                                      cs=child.stat(follow_symlinks=False)
+                                      if stat.S_ISREG(cs.st_mode):record(origin,'chunk',cs)
+                                  except OSError:errors+=1
+                  except OSError:errors+=1
+                  if not full:break
+          result={'time':datetime.datetime.now(datetime.timezone.utc).isoformat(),'complete':full and errors==0,'errors':errors,'rows':[out[l] for l in labels]}
+          print(json.dumps(result,separators=(',',':')))
+          TEMP_SCAN_PY
+          cat > "$temp/tmp-validate.py" <<'TEMP_VALIDATE_PY'
+          import datetime,json,sys
+          expected={f'{origin}_{kind}_{age}' for origin in ('day_sha','other_sha') for kind in ('bundle','incomplete','chunk','transfer_directory') for age in ('before_window','in_window','after_window')}
+          raw=open(sys.argv[1],'rb').read(16385)
+          if len(raw)>16384:raise SystemExit('Too large')
           try:
-              while True:
-                  b=p.stdout.read(65536)
-                  if not b:break
-                  read_bytes+=len(b)
-                  if read_bytes>limit:
-                      bad=True;p.kill();break
-                  rows=(pending+b).split(b'\x00');pending=rows.pop()
-                  for row in rows:
-                      number,sep,path=row.partition(b'\t')
-                      if not sep or not number.isdigit():bad=True;continue
-                      key=os.fsdecode(path)
-                      if key in eligible:
-                          raw[key]=int(number)
-          finally:
-              p.stdout.close();rc=p.wait()
-          state='complete' if rc==0 and not bad and not pending and '/' in raw else 'partial'
-          try: totals=disjoint(raw,labels)
-          except ValueError:totals={};state='partial'
-          by_label={labels[k]:k for k in labels}
-          rows=[]
-          for l in ALL_LABELS:
-              if l not in by_label or by_label[l] not in eligible: status='missing_or_other_mount';n=None
-              elif l not in totals:status='unavailable';n=None
-              else:status='ok' if state=='complete' else 'partial';n=totals[l]
-              rows.append({'category':l,'status':status,'bytes':n})
-          out={'time':stamp,'state':state,'seconds':round(time.monotonic()-start,1),'before':before,'after':disk(),
-               'measured_root_bytes':raw.get('/'),'categories':rows}
-          print(json.dumps(out,separators=(',',':')),flush=True)
-          DISK_SCAN_PY
-          cat > "$temp/scanner_labels.py" <<'DISK_LABELS_PY'
-          ALL_LABELS = ['app_backup_alt', 'app_backups', 'app_data', 'app_external_backups', 'app_logs', 'app_other', 'app_releases', 'app_shared', 'app_storage', 'app_uploads', 'containerd_content', 'containerd_other', 'containerd_snapshots', 'docker_buildkit', 'docker_containers', 'docker_layers', 'docker_other', 'docker_volumes', 'home', 'host_backups_other', 'host_cache', 'host_logs', 'host_postgres', 'host_redis', 'opt_other', 'root_home', 'root_other', 'srv_other', 'tmp', 'usr', 'var_lib_other', 'var_other', 'var_tmp']
-          DISK_LABELS_PY
-          cat > "$temp/validate.py" <<'DISK_VALIDATE_PY'
-          import datetime, json, sys
-          from scanner_labels import ALL_LABELS
-          path=sys.argv[1]; raw=open(path,'rb').read(16385)
-          if len(raw)>16384: raise SystemExit('Report too large')
-          try:
-              d=json.loads(raw)
-              assert set(d)=={'time','state','seconds','before','after','measured_root_bytes','categories'}
-              assert datetime.datetime.fromisoformat(d['time']).utcoffset()==datetime.timedelta(0)
-              assert d['state'] in {'complete','partial'} and 0 <= d['seconds'] <= 130
-              for k in ('before','after'):
-                  assert set(d[k])=={'total','used','available'}
-                  assert all(type(v) is int and 0<=v<10**16 for v in d[k].values())
-              assert d['measured_root_bytes'] is None or (type(d['measured_root_bytes']) is int and 0<=d['measured_root_bytes']<10**16)
-              categories=d['categories'];assert len(categories)==len(ALL_LABELS)
-              assert {r['category'] for r in categories}==set(ALL_LABELS)
-              for r in categories:
-                  assert set(r)=={'category','status','bytes'}
-                  assert r['status'] in {'ok','partial','unavailable','missing_or_other_mount'}
-                  assert (type(r['bytes']) is int and 0<=r['bytes']<10**16) if r['status'] in {'ok','partial'} else r['bytes'] is None
-              if d['state']=='complete':assert sum(r['bytes'] or 0 for r in categories)==d['measured_root_bytes']
-          except Exception:raise SystemExit('Report failed validation') from None
-          print('DISK_PARTITION',json.dumps(d,separators=(',',':')))
-          DISK_VALIDATE_PY
-          python3 -B "$temp/scanner.py" --self-test
-          if ! ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes -o ConnectTimeout=12 -o "UserKnownHostsFile=$temp/known_hosts" -o GlobalKnownHostsFile=/dev/null -i "$temp/key" -- "$VPS_USER@$VPS_HOST" "timeout 130s ionice -c3 nice -n 15 python3 -I -B -u - '$app'" < "$temp/scanner.py" > "$temp/report" 2>/dev/null; then echo "Read-only probe failed"; exit 1; fi
-          python3 -B "$temp/validate.py" "$temp/report"
+           d=json.loads(raw);assert set(d)=={'time','complete','errors','rows'}
+           assert datetime.datetime.fromisoformat(d['time']).utcoffset()==datetime.timedelta(0)
+           assert type(d['complete']) is bool and type(d['errors']) is int and 0<=d['errors']<=100000
+           assert len(d['rows'])==len(expected) and {r['category'] for r in d['rows']}==expected
+           for r in d['rows']:
+              assert set(r)=={'category','objects','bytes_allocated'}
+              assert type(r['objects']) is int and 0<=r['objects']<=100001
+              assert type(r['bytes_allocated']) is int and 0<=r['bytes_allocated']<10**16
+          except Exception:raise SystemExit('Invalid aggregate report') from None
+          print('TEMP_DEPLOY_AGGREGATE',json.dumps(d,separators=(',',':')))
+          TEMP_VALIDATE_PY
+          python3 -B "$temp/tmp-scan.py" --self-test
+          if ! ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes -o ConnectTimeout=12 -o "UserKnownHostsFile=$temp/known_hosts" -o GlobalKnownHostsFile=/dev/null -i "$temp/key" -- "$VPS_USER@$VPS_HOST" "timeout 50s ionice -c3 nice -n 15 python3 -I -B -u -" < "$temp/tmp-scan.py" > "$temp/report" 2>/dev/null; then echo "Read-only probe failed"; exit 1; fi
+          python3 -B "$temp/tmp-validate.py" "$temp/report"
