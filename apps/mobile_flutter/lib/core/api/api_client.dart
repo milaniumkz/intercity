@@ -239,7 +239,9 @@ class ApiClient {
   static Future<void> init() async {
     // iOS Keychain survives deletion. The independent app-container marker
     // does not, so a new installation must not inherit a v2 login.
-    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+    if (!kIsWeb &&
+        (defaultTargetPlatform == TargetPlatform.iOS ||
+            defaultTargetPlatform == TargetPlatform.android)) {
       final current = await _installChannel.invokeMethod<String>('marker');
       if (current == null || current.isEmpty) {
         throw StateError('Session installation marker unavailable');
@@ -605,10 +607,11 @@ class ApiClient {
         // otherwise valid session. 5xx, timeout, 429, storage and malformed
         // response errors preserve the durable attempt for another try.
         if (status == 401) {
+          final failedAttempt = attempt;
           try {
             await _sessions.serialize(() async {
-              if (_sessions.generation == generation && attempt != null &&
-                  (await _readSession()).sameAttempt(attempt!)) {
+              if (_sessions.generation == generation && failedAttempt != null &&
+                  (await _readSession()).sameAttempt(failedAttempt)) {
                 await _clearSession();
               }
             });
@@ -876,7 +879,11 @@ class ApiClient {
     IdentitySession.required.value = false;
     // Tombstone first, so orphaned legacy keys cannot restore the session.
     await _writeSession(const _SessionCredentials(null, null));
-    await _storage.delete(ReviewDemo.storageKey);
+    try {
+      await _storage.delete(ReviewDemo.storageKey);
+    } catch (_) {
+      // The tombstone already removed authentication.
+    }
     PwaSupport.refresh();
   }
 
@@ -885,11 +892,16 @@ class ApiClient {
   Future<void> logout() async {
     final demo = ReviewDemo.active.value;
     final saved = await _sessions.serialize(() async {
-      final current = await _readSession();
+      _SessionCredentials? current;
+      try {
+        current = await _readSession();
+      } catch (_) {
+        // A corrupt session must never prevent explicit local logout.
+      }
       await _clearSession();
       return current;
     });
-    if (demo || saved.refresh == null || saved.refresh!.isEmpty) return;
+    if (demo || saved == null || saved.refresh == null || saved.refresh!.isEmpty) return;
     // Local sign-out already completed, even offline. When the server is
     // reachable, revoke only this device (including any pending rotation).
     try {

@@ -8,7 +8,7 @@
 - A refresh credential is never accepted as an access JWT. Password change/reset, administrative revocation, blocking, and account deletion remain security exceptions to persistent sign-in.
 - The mobile client commits access, refresh, and in-progress retry state as one secure-storage value. Timeout, cancellation, storage, malformed response, 403 proxy errors, 429, and 5xx do not prove logout. A definitive refresh 401 does. Multiple API clients in the same process share the refresh coordinator.
 - Manual sign-out first removes local credentials, then requests server-side revocation of that device only where connectivity permits. Offline sign-out is local immediately; it cannot contact the server. It never stores old credentials merely to retry the logout.
-- Android secure-storage preferences are excluded from backup/device transfer. iOS has a separate non-backed-up app-container installation marker; deleted and reinstalled apps cannot use a session created under the previous marker, even if Keychain survives.
+- Android secure-storage preferences are excluded from backup/device transfer. Both platforms have a separate non-backed-up app-container installation marker (Android no-backup files and iOS Application Support). Deleted and reinstalled apps cannot use a session created under the previous marker, even if Keychain or backup credentials survive.
 
 ## Rollout and boundaries
 

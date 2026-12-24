@@ -9,6 +9,10 @@ import android.os.Handler
 import android.os.Looper
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.util.AtomicFile
+import java.io.File
+import java.io.FileNotFoundException
+import java.util.UUID
 import com.google.android.play.core.appupdate.AppUpdateManagerFactory
 import com.google.android.play.core.appupdate.AppUpdateOptions
 import com.google.android.play.core.install.model.AppUpdateType
@@ -43,8 +47,45 @@ class MainActivity : FlutterActivity() {
         }
         super.onNewIntent(intent)
     }
+    // This file is not backed up or transferred and is removed by clear
+    // app storage or uninstall. AtomicFile protects against process death.
+    private fun sessionInstallMarker(): String {
+        val file = AtomicFile(File(noBackupFilesDir, "intercity-session-install-v2"))
+        val existing = try {
+            file.readFully().toString(Charsets.UTF_8)
+        } catch (_: FileNotFoundException) {
+            null
+        }
+        if (existing != null) {
+            UUID.fromString(existing)
+            return existing
+        }
+        val marker = UUID.randomUUID().toString()
+        val stream = file.startWrite()
+        try {
+            stream.write(marker.toByteArray(Charsets.UTF_8))
+            file.finishWrite(stream)
+        } catch (error: Exception) {
+            file.failWrite(stream)
+            throw error
+        }
+        return marker
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "intercity/session_install")
+            .setMethodCallHandler { call, result ->
+                if (call.method != "marker") {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+                try {
+                    result.success(sessionInstallMarker())
+                } catch (_: Exception) {
+                    result.error("SESSION_INSTALL", "Cannot verify installation", null)
+                }
+            }
         referralChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "intercity/referral_links")
         referralChannel?.setMethodCallHandler { call, result ->
             if (call.method == "initialReferral") result.success(referralCode(intent))

@@ -24,18 +24,31 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
-  test('same installation survives process restart, deleted app does not', () async {
+  for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+    test('$platform same installation survives restart but not a reinstall', () async {
+      debugDefaultTargetPlatformOverride = platform;
+      await ApiClient.init();
+      await ApiClient().setTokens('access-a','refresh-a');
+      await ApiClient.init();
+      expect(await ApiClient().getAccessToken(),'access-a');
+
+      // Simulate retained Keychain/backup credentials but deleted app data.
+      // Both native platforms provide a fresh non-backed-up install marker.
+      marker = 'installation-b';
+      await ApiClient.init();
+      expect(await ApiClient().getAccessToken(),isNull);
+      expect(await SecureApiTokenStore().read(AppConstants.refreshTokenKey),isNull);
+    });
+  }
+
+  test('Android clear app data removes account even if process restarts', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
     await ApiClient.init();
     await ApiClient().setTokens('access-a','refresh-a');
-    await ApiClient.init();
-    expect(await ApiClient().getAccessToken(),'access-a');
-
-    // Keychain still holds the prior credentials, but the app container has
-    // a new marker after simulated deletion/reinstallation.
-    marker = 'installation-b';
+    FlutterSecureStorage.setMockInitialValues({});
+    marker='installation-after-clear';
     await ApiClient.init();
     expect(await ApiClient().getAccessToken(),isNull);
-    expect(await SecureApiTokenStore().read(AppConstants.refreshTokenKey),isNull);
   });
 
   test('first update migrates a pre-marker existing account', () async {
