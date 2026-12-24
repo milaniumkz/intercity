@@ -21,7 +21,7 @@ import { GeoModule } from '../geo/geo.module';
             inject: [ConfigService],
             useFactory: (config: ConfigService) => ({
                 secret: config.get('JWT_SECRET'),
-                signOptions: { expiresIn: '1d' },
+                // Each token explicitly selects its own lifetime in AuthService.
             }),
         }),
         UsersModule,

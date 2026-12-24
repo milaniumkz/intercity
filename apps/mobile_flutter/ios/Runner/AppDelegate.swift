@@ -55,8 +55,40 @@ func isInterCityRecoveryURL(_ url: URL) -> Bool {
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 
+  // Kept in the app container, excluded from backup. Keychain secrets can
+  // outlive an uninstall; this marker cannot be used from a new installation.
+  private func sessionInstallMarker() throws -> String {
+    let manager = FileManager.default
+    let directory = try manager.url(for: .applicationSupportDirectory, in: .userDomainMask,
+      appropriateFor: nil, create: true)
+    var marker = directory.appendingPathComponent("intercity-session-install-v2")
+    if !manager.fileExists(atPath: marker.path) {
+      try UUID().uuidString.write(to: marker, atomically: true, encoding: .utf8)
+    }
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    try marker.setResourceValues(values)
+    let result = try String(contentsOf: marker, encoding: .utf8)
+    guard UUID(uuidString: result) != nil else {
+      throw NSError(domain: "InterCitySessionMarker", code: 1)
+    }
+    return result
+  }
+
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    let installSessionChannel = FlutterMethodChannel(
+      name: "intercity/session_install",
+      binaryMessenger: engineBridge.applicationRegistrar.messenger())
+    installSessionChannel.setMethodCallHandler { [weak self] call, result in
+      guard call.method == "marker" else { result(FlutterMethodNotImplemented); return }
+      do {
+        guard let self = self else { throw NSError(domain: "InterCitySessionMarker", code: 2) }
+        result(try self.sessionInstallMarker())
+      } catch {
+        result(FlutterError(code: "SESSION_INSTALL", message: "Cannot verify installation", details: nil))
+      }
+    }
     let updateChannel = FlutterMethodChannel(
       name: "intercity/store_update",
       binaryMessenger: engineBridge.applicationRegistrar.messenger())
