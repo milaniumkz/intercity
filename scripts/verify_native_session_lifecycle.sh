@@ -6,18 +6,16 @@ platform="${1:?android or ios}"
 target=integration_test/session_install_device_probe.dart
 marker=""
 previous_marker=""
-ios_launcher=""
+ios_pid=""
 case_log=""
 
 cd "$root/apps/mobile_flutter"
 flutter pub get
 
 cleanup_ios() {
-  if [[ -n "$ios_launcher" ]]; then
+  if [[ -n "$ios_pid" ]]; then
     xcrun simctl terminate "$device" "$package" >/dev/null 2>&1 || true
-    kill "$ios_launcher" >/dev/null 2>&1 || true
-    wait "$ios_launcher" 2>/dev/null || true
-    ios_launcher=""
+    ios_pid=""
   fi
 }
 trap cleanup_ios EXIT
@@ -93,14 +91,23 @@ run_case() {
     adb -s "$device" shell am start -W -n "$package/.MainActivity"
   else
     cleanup_ios
-    # Launch exactly the already-installed application. --console captures
-    # Flutter stdout/stderr independently of DDS/VM service.
-    xcrun simctl launch --terminate-running-process --console "$device" "$package" < /dev/null >"$case_log" 2>&1 &
-    ios_launcher=$!
+    # Flutter on iOS 26 writes debugPrint into the simulator unified log,
+    # not the host stdout returned by simctl --console. Capture the PID of
+    # exactly this launch and query only messages from that process.
+    local launch
+    launch="$(xcrun simctl launch --terminate-running-process "$device" "$package")"
+    ios_pid="${launch##*: }"
+    if [[ ! "$ios_pid" =~ ^[0-9]+$ ]]; then
+      echo "Could not identify the launched simulator process: $launch" >&2
+      return 1
+    fi
   fi
   for attempt in $(seq 1 90); do
     if [[ "$platform" == android ]]; then
       adb -s "$device" logcat -d -s flutter:V AndroidRuntime:E ActivityManager:W >"$case_log" 2>&1 || true
+    else
+      xcrun simctl spawn "$device" log show --last 3m --style compact \
+        --predicate "processIdentifier == $ios_pid AND (eventMessage CONTAINS 'INTERCITY_SESSION_QA_RESULT' OR eventMessage CONTAINS 'INTERCITY_SESSION_QA_ERROR')" >"$case_log" 2>&1 || true
     fi
     line="$(tr -d '\r' <"$case_log" | sed -n 's/.*INTERCITY_SESSION_QA_RESULT:\([^[:space:]]*\).*/\1/p' | tail -1)"
     if [[ -n "$line" ]]; then
