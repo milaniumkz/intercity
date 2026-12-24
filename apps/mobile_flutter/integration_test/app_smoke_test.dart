@@ -94,12 +94,25 @@ void main() {
       ),
     );
 
-    final intercityCard = find.text('Межгород').last;
-    await tester.ensureVisible(intercityCard);
-
     expect(find.text('Что нужно заказать?'), findsOneWidget);
-    expect(find.text('Межгород'), findsWidgets);
-    expect(find.text('Аукцион'), findsWidgets);
+    // The current mode selector intentionally presents one understandable
+    // city entry, not a second card labelled "Аукцион". Keep every visible
+    // mode and explanatory subtitle under smoke coverage.
+    for (final label in [
+      'Город',
+      'Цену выбираете вы',
+      'Межгород',
+      'Между городами',
+      'Доставка',
+      'Посылки и грузы',
+    ]) {
+      final copy = find.text(label);
+      expect(copy, findsWidgets);
+      await tester.ensureVisible(copy.last);
+      expect(tester.getSize(copy.last).width, greaterThan(0));
+    }
+    expect(find.text('Аукцион'), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 }
 
