@@ -609,13 +609,18 @@ class ApiClient {
         if (status == 401) {
           final failedAttempt = attempt;
           try {
-            await _sessions.serialize(() async {
+            final revokedCurrent = await _sessions.serialize(() async {
               if (_sessions.generation == generation && failedAttempt != null &&
                   (await _readSession()).sameAttempt(failedAttempt)) {
                 await _clearSession();
+                return true;
               }
+              return false;
             });
-            completer.completeError(_toSessionExpired(error), stackTrace);
+            completer.completeError(
+                revokedCurrent ? _toSessionExpired(error) :
+                    StateError('Session changed during refresh'),
+                stackTrace);
           } catch (cause, trace) {
             completer.completeError(cause, trace);
           }

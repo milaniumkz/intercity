@@ -523,6 +523,30 @@ void main() {
       expect((await client.get('/me')).data['id'], 'account');
     });
 
+    test('old refresh rejection cannot log out a newly signed-in account', () async {
+      final store = _MemoryTokenStore()
+        ..values[AppConstants.accessTokenKey] = 'old-access'
+        ..values[AppConstants.refreshTokenKey] = 'old-refresh';
+      final started = Completer<void>();
+      final respond = Completer<void>();
+      final client = ApiClient(
+          dio: _buildMockDio((_) async => _jsonBody({},statusCode:401)),
+          refreshDio: _buildMockDio((_) async {
+            started.complete();
+            await respond.future;
+            return _jsonBody({'message':'Invalid refresh token'},statusCode:401);
+          }),
+          tokenStore:store, baseUrl:'https://api.example.com/api');
+      final request=expectLater(client.get('/me'),throwsA(isA<DioException>()
+          .having((e)=>e.error,'cause',isNot(isA<AuthSessionExpiredException>()))));
+      await started.future;
+      await client.setTokens('another-user-access','another-user-refresh');
+      respond.complete();
+      await request;
+      expect(await client.getAccessToken(),'another-user-access');
+      expect(store.values[AppConstants.refreshTokenKey],'another-user-refresh');
+    });
+
     test('manual logout during rotation cannot resurrect saved tokens', () async {
       final store = _MemoryTokenStore()
         ..values[AppConstants.accessTokenKey] = 'stale-access'
