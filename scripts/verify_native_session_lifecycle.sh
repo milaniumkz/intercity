@@ -51,7 +51,29 @@ case "$platform" in
   ios)
     device="${IOS_SESSION_QA_DEVICE:?explicit simulator id required}"
     flutter build ios --simulator --debug --target "$target"
-    artifact=build/ios/iphonesimulator/Runner.app
+    # PRODUCT_NAME can differ from Runner; verify the exact bundle ID and
+    # executable instead of guessing its filesystem name.
+    shopt -s nullglob
+    bundles=()
+    for candidate in build/ios/iphonesimulator/*.app; do
+      plist="$candidate/Info.plist"
+      [[ -f "$plist" ]] || continue
+      identifier="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist" 2>/dev/null || true)"
+      [[ "$identifier" == "$package" ]] || continue
+      executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist" 2>/dev/null || true)"
+      if [[ -z "$executable" || ! -x "$candidate/$executable" ]]; then
+        echo "Simulator bundle $candidate has no valid executable" >&2
+        exit 1
+      fi
+      bundles+=("$candidate")
+    done
+    if [[ ${#bundles[@]} -ne 1 ]]; then
+      echo "Expected exactly one compiled simulator bundle for $package; found ${#bundles[@]}" >&2
+      ls -la build/ios/iphonesimulator >&2
+      exit 1
+    fi
+    artifact="${bundles[0]}"
+    echo "Installing verified simulator bundle: $artifact ($package)"
     xcrun simctl install "$device" "$artifact"
     ;;
   *) exit 2 ;;
