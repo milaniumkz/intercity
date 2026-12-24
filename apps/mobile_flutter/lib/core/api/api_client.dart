@@ -48,13 +48,22 @@ class _SessionCredentials {
 
 class _SessionCoordinator {
   Future<void>? refresh;
-  Future<void> _tail = Future<void>.value();
+  Future<void>? _tail;
   int generation = 0;
 
-  Future<T> serialize<T>(Future<T> Function() action) {
-    final result = _tail.then((_) => action());
-    _tail = result.then<void>((_) {}, onError: (Object _, StackTrace __) {});
-    return result;
+  Future<T> serialize<T>(Future<T> Function() action) async {
+    final previous = _tail;
+    final done = Completer<void>();
+    _tail = done.future;
+    try {
+      if (previous != null) await previous;
+      return await action();
+    } finally {
+      // Do not retain a completed Future (or its old Flutter test/async zone)
+      // in a process-wide coordinator once the current queue is drained.
+      if (identical(_tail, done.future)) _tail = null;
+      done.complete();
+    }
   }
 }
 
