@@ -1,10 +1,12 @@
 import '../services/identity_session.dart';
 import '../services/pwa_support.dart';
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:intercity_shared/intercity_shared.dart';
 
@@ -19,6 +21,43 @@ abstract class ApiTokenStore {
   Future<void> delete(String key);
 }
 
+// One secure-storage value is the authoritative, crash-safe token pair.
+const _sessionBundleKey = 'session_tokens_v2';
+const _installMarkerKey = 'session_install_marker_v2';
+
+class _SessionCredentials {
+  const _SessionCredentials(this.access, this.refresh, [this.retryToken]);
+  final String? access;
+  final String? refresh;
+  final String? retryToken;
+
+  factory _SessionCredentials.fromJson(String raw) {
+    final value = jsonDecode(raw) as Map<String, dynamic>;
+    return _SessionCredentials(value['access'] as String?,
+        value['refresh'] as String?, value['retryToken'] as String?);
+  }
+
+  String toJson() => jsonEncode({
+        'access': access,
+        'refresh': refresh,
+        'retryToken': retryToken,
+      });
+  bool sameAttempt(_SessionCredentials other) =>
+      refresh == other.refresh && retryToken == other.retryToken;
+}
+
+class _SessionCoordinator {
+  Future<void>? refresh;
+  Future<void> _tail = Future<void>.value();
+  int generation = 0;
+
+  Future<T> serialize<T>(Future<T> Function() action) {
+    final result = _tail.then((_) => action());
+    _tail = result.then<void>((_) {}, onError: (Object _, StackTrace __) {});
+    return result;
+  }
+}
+
 class SecureApiTokenStore implements ApiTokenStore {
   SecureApiTokenStore([SecureStore? storage])
       : _storage = storage ??
@@ -27,7 +66,17 @@ class SecureApiTokenStore implements ApiTokenStore {
   final SecureStore _storage;
 
   @override
-  Future<String?> read(String key) => _storage.read(key);
+  Future<String?> read(String key) async {
+    if (key == AppConstants.accessTokenKey ||
+        key == AppConstants.refreshTokenKey) {
+      final raw = await _storage.read(_sessionBundleKey);
+      if (raw != null) {
+        final pair = _SessionCredentials.fromJson(raw);
+        return key == AppConstants.accessTokenKey ? pair.access : pair.refresh;
+      }
+    }
+    return _storage.read(key);
+  }
 
   @override
   Future<void> write(String key, String value) => _storage.write(key, value);
@@ -46,7 +95,7 @@ class ApiClient {
     ApiTokenStore? tokenStore,
     String? baseUrl,
   })  : _usesSharedEndpoint = baseUrl == null,
-        _storage = tokenStore ?? SecureApiTokenStore() {
+        _storage = tokenStore ?? _globalStorage {
     final resolvedBaseUrl = _normalizeBaseUrl(baseUrl ?? _resolvedBaseUrl);
     _dio = dio ?? Dio();
     _recoveredTransport = dio == null &&
@@ -102,6 +151,9 @@ class ApiClient {
   }
 
   static final ApiTokenStore _globalStorage = SecureApiTokenStore();
+  static final _coordinators = Expando<_SessionCoordinator>();
+  static const String _generationKey = 'intercity.auth.generation';
+  static const _installChannel = MethodChannel('intercity/session_install');
   static const String _retriedRequestKey = 'intercity.auth.retried';
   static const String _skipRefreshKey = 'intercity.auth.skip_refresh';
   static const String _tokenSnapshotKey = 'intercity.auth.token_snapshot';
@@ -116,7 +168,8 @@ class ApiClient {
   late final Dio? _loginFallbackDio;
   final ApiTokenStore _storage;
   final bool _usesSharedEndpoint;
-  Future<void>? _refreshFuture;
+  _SessionCoordinator get _sessions =>
+      _coordinators[_storage] ??= _SessionCoordinator();
   bool _recoveredTransport = false;
   Dio get _requestDio => _recoveredTransport ? _loginFallbackDio ?? _dio : _dio;
 
@@ -184,6 +237,19 @@ class ApiClient {
   }
 
   static Future<void> init() async {
+    // iOS Keychain survives deletion. The independent app-container marker
+    // does not, so a new installation must not inherit a v2 login.
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+      final current = await _installChannel.invokeMethod<String>('marker');
+      if (current == null || current.isEmpty) {
+        throw StateError('Session installation marker unavailable');
+      }
+      final previous = await _globalStorage.read(_installMarkerKey);
+      if (previous != null && previous != current) {
+        await ApiClient().clearTokens();
+      }
+      await _globalStorage.write(_installMarkerKey, current);
+    }
     ReviewDemo.active.value =
         await _globalStorage.read(ReviewDemo.storageKey) == 'true' &&
             await _globalStorage.read(AppConstants.accessTokenKey) != null;
@@ -300,7 +366,26 @@ class ApiClient {
         'INTERCITY_APP_VERSION',
         defaultValue: 'unknown');
     if (_shouldAttachAuthorization(options)) {
-      final token = await _storage.read(AppConstants.accessTokenKey);
+      final generation = _sessions.generation;
+      final original = options.extra[_generationKey];
+      if (original != null && original != generation) {
+        handler.reject(DioException(
+            requestOptions: options, error: StateError('Session changed during the request')));
+        return;
+      }
+      String? token;
+      try {
+        token = await getAccessToken();
+      } catch (error) {
+        handler.reject(DioException(requestOptions: options, error: error));
+        return;
+      }
+      if (generation != _sessions.generation) {
+        handler.reject(DioException(
+            requestOptions: options, error: StateError('Session changed during the request')));
+        return;
+      }
+      options.extra[_generationKey] = generation;
       if (token != null && token.isNotEmpty) {
         options.headers['Authorization'] = 'Bearer $token';
         options.extra[_tokenSnapshotKey] = token;
@@ -341,13 +426,10 @@ class ApiClient {
     } on DioException catch (transportOrServerError) {
       // A failed refresh transport is not evidence that the credentials expired.
       handler.reject(transportOrServerError);
-    } catch (_) {
-      handler.reject(
-        _buildManagedAuthError(
-          error.requestOptions,
-          const AuthSessionExpiredException(),
-        ),
-      );
+    } catch (cause) {
+      // Secure-store/codec failures are not proof that the account was revoked.
+      handler.reject(DioException(
+          requestOptions: error.requestOptions, error: cause));
     }
   }
 
@@ -378,7 +460,9 @@ class ApiClient {
   bool _isNonRefreshableRequest(String path) {
     final normalized = path.toLowerCase();
     return normalized.endsWith('/auth/refresh') ||
+        normalized.endsWith('/auth/logout') ||
         normalized.endsWith('/auth/login') ||
+        normalized.endsWith('/auth/admin/login') ||
         normalized.endsWith('/auth/register') ||
         normalized.endsWith('/auth/reset-password') ||
         normalized.contains('/auth/recovery/provider/') ||
@@ -391,7 +475,14 @@ class ApiClient {
   }
 
   Future<String?> _resolveRetryToken(RequestOptions requestOptions) async {
+    final generation = requestOptions.extra[_generationKey];
+    if (generation != _sessions.generation) {
+      throw StateError('Session changed during the request');
+    }
     final currentToken = await getAccessToken();
+    if (generation != _sessions.generation) {
+      throw StateError('Session changed during the request');
+    }
     final requestToken = requestOptions.extra[_tokenSnapshotKey]?.toString();
     if (currentToken != null &&
         currentToken.isNotEmpty &&
@@ -401,6 +492,9 @@ class ApiClient {
       return currentToken;
     }
     await _refreshAccessToken();
+    if (generation != _sessions.generation) {
+      throw StateError('Session changed during the request');
+    }
     return getAccessToken();
   }
 
@@ -423,44 +517,113 @@ class ApiClient {
     return transport.fetch<dynamic>(requestOptions);
   }
 
+  Future<_SessionCredentials> _readSession() async {
+    final raw = await _storage.read(_sessionBundleKey);
+    if (raw != null) return _SessionCredentials.fromJson(raw);
+    return _SessionCredentials(
+      await _storage.read(AppConstants.accessTokenKey),
+      await _storage.read(AppConstants.refreshTokenKey),
+    );
+  }
+
+  Future<void> _writeSession(_SessionCredentials pair) async {
+    await _storage.write(_sessionBundleKey, pair.toJson());
+    // Mirrors support older code reading native keys. The atomic bundle is
+    // always authoritative if a process is killed between these writes.
+    try {
+      if (pair.access == null) {
+        await _storage.delete(AppConstants.accessTokenKey);
+      } else {
+        await _storage.write(AppConstants.accessTokenKey, pair.access!);
+      }
+      if (pair.refresh == null) {
+        await _storage.delete(AppConstants.refreshTokenKey);
+      } else {
+        await _storage.write(AppConstants.refreshTokenKey, pair.refresh!);
+      }
+    } catch (_) {
+      // The committed bundle is intact. Do not discard valid credentials.
+    }
+  }
+
+  String _newRetryToken() {
+    final random = Random.secure();
+    return List.generate(
+        32, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
+  }
+
   Future<void> _refreshAccessToken() {
-    final inFlight = _refreshFuture;
+    final inFlight = _sessions.refresh;
     if (inFlight != null) return inFlight;
 
     final completer = Completer<void>();
-    _refreshFuture = completer.future;
+    _sessions.refresh = completer.future;
+    final generation = _sessions.generation;
 
     () async {
+      _SessionCredentials? attempt;
       try {
-        final refreshToken = await _storage.read(AppConstants.refreshTokenKey);
-        if (refreshToken == null || refreshToken.isEmpty) {
-          throw const AuthSessionExpiredException('Refresh token is missing.');
-        }
+        final pending = await _sessions.serialize(() async {
+          if (_sessions.generation != generation) {
+            throw StateError('Session changed before refresh');
+          }
+          final saved = await _readSession();
+          if (saved.refresh == null || saved.refresh!.isEmpty) {
+            throw const AuthSessionExpiredException('Refresh token is missing.');
+          }
+          final pending = _SessionCredentials(
+              saved.access, saved.refresh, saved.retryToken ?? _newRetryToken());
+          // Commit the retry proof before sending. If the response is lost,
+          // even a killed process resumes the exact same rotation next time.
+          await _writeSession(pending);
+          return pending;
+        });
 
+        attempt = pending;
         final response = await _refreshDio.post<dynamic>(
           '/auth/refresh',
-          data: <String, dynamic>{'refreshToken': refreshToken},
+          data: <String, dynamic>{
+            'refreshToken': pending.refresh,
+            'retryToken': pending.retryToken,
+          },
           options: Options(extra: <String, dynamic>{_skipRefreshKey: true}),
         );
         final tokens = _extractTokens(response.data);
-        await setTokens(tokens.$1, tokens.$2);
+        await _sessions.serialize(() async {
+          if (_sessions.generation != generation ||
+              !(await _readSession()).sameAttempt(pending)) {
+            throw StateError('Session changed during refresh');
+          }
+          await _writeSession(_SessionCredentials(tokens.$1, tokens.$2));
+          PwaSupport.refresh();
+        });
         completer.complete();
       } catch (error, stackTrace) {
         final status =
             error is DioException ? error.response?.statusCode : null;
-        final temporary = error is DioException &&
-            (error.response == null ||
-                status == 408 ||
-                status == 429 ||
-                (status != null && status >= 500));
-        if (temporary) {
+        // Only a definitive rejection from the refresh endpoint can end an
+        // otherwise valid session. 5xx, timeout, 429, storage and malformed
+        // response errors preserve the durable attempt for another try.
+        if (status == 401) {
+          try {
+            await _sessions.serialize(() async {
+              if (_sessions.generation == generation && attempt != null &&
+                  (await _readSession()).sameAttempt(attempt!)) {
+                await _clearSession();
+              }
+            });
+            completer.completeError(_toSessionExpired(error), stackTrace);
+          } catch (cause, trace) {
+            completer.completeError(cause, trace);
+          }
+        } else if (error is AuthSessionExpiredException && attempt == null) {
+          // A locally missing credential, not a response/transport error.
           completer.completeError(error, stackTrace);
         } else {
-          await clearTokens();
-          completer.completeError(_toSessionExpired(error), stackTrace);
+          completer.completeError(error, stackTrace);
         }
       } finally {
-        _refreshFuture = null;
+        _sessions.refresh = null;
       }
     }();
 
@@ -469,7 +632,7 @@ class ApiClient {
 
   (String, String) _extractTokens(dynamic data) {
     if (data is! Map) {
-      throw const AuthSessionExpiredException(
+      throw const FormatException(
         'Refresh response does not contain token payload.',
       );
     }
@@ -477,7 +640,7 @@ class ApiClient {
     final accessToken = map['accessToken']?.toString().trim() ?? '';
     final refreshToken = map['refreshToken']?.toString().trim() ?? '';
     if (accessToken.isEmpty || refreshToken.isEmpty) {
-      throw const AuthSessionExpiredException(
+      throw const FormatException(
         'Refresh response does not contain valid tokens.',
       );
     }
@@ -695,27 +858,53 @@ class ApiClient {
     return _requestDio.delete<dynamic>(path, options: options);
   }
 
-  Future<void> setTokens(String accessToken, String refreshToken) async {
-    if (ReviewDemo.active.value) {
-      await _storage.write(ReviewDemo.storageKey, 'true');
-    } else {
-      await _storage.delete(ReviewDemo.storageKey);
-    }
-    await _storage.write(AppConstants.accessTokenKey, accessToken);
-    await _storage.write(AppConstants.refreshTokenKey, refreshToken);
-    PwaSupport.refresh();
-  }
+  Future<void> setTokens(String accessToken, String refreshToken) =>
+      _sessions.serialize(() async {
+        _sessions.generation++;
+        if (ReviewDemo.active.value) {
+          await _storage.write(ReviewDemo.storageKey, 'true');
+        } else {
+          await _storage.delete(ReviewDemo.storageKey);
+        }
+        await _writeSession(_SessionCredentials(accessToken, refreshToken));
+        PwaSupport.refresh();
+      });
 
-  Future<void> clearTokens() async {
+  Future<void> _clearSession() async {
+    _sessions.generation++;
     ReviewDemo.reset();
-    await _storage.delete(ReviewDemo.storageKey);
     IdentitySession.required.value = false;
-    await _storage.delete(AppConstants.accessTokenKey);
-    await _storage.delete(AppConstants.refreshTokenKey);
+    // Tombstone first, so orphaned legacy keys cannot restore the session.
+    await _writeSession(const _SessionCredentials(null, null));
+    await _storage.delete(ReviewDemo.storageKey);
     PwaSupport.refresh();
   }
 
-  Future<String?> getAccessToken() {
-    return _storage.read(AppConstants.accessTokenKey);
+  Future<void> clearTokens() => _sessions.serialize(_clearSession);
+
+  Future<void> logout() async {
+    final demo = ReviewDemo.active.value;
+    final saved = await _sessions.serialize(() async {
+      final current = await _readSession();
+      await _clearSession();
+      return current;
+    });
+    if (demo || saved.refresh == null || saved.refresh!.isEmpty) return;
+    // Local sign-out already completed, even offline. When the server is
+    // reachable, revoke only this device (including any pending rotation).
+    try {
+      await _refreshDio.post<dynamic>(
+        '/auth/logout',
+        data: <String, dynamic>{
+          'refreshToken': saved.refresh,
+          if (saved.retryToken != null) 'retryToken': saved.retryToken,
+        },
+        options: Options(extra: <String, dynamic>{_skipRefreshKey: true}),
+      ).timeout(const Duration(seconds: 5));
+    } catch (_) {
+      // The user is signed out locally; never restore credentials to retry.
+    }
   }
+
+  Future<String?> getAccessToken() async => (await _readSession()).access;
 }

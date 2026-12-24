@@ -24,8 +24,16 @@ import { v4 as uuidv4 } from 'uuid';
 import { Prisma, RefreshToken } from '@prisma/client';
 
 type SessionAccount = { id: string; phone: string; role: string; authVersion: number };
-function refreshSessionDays(role: string) {
-    return role === 'ADMIN' ? 90 : 7;
+// Passenger/driver sessions have no time-based logout. The database records
+// remain revocable; access JWTs stay short-lived. Admins retain their policy.
+function refreshSessionExpiry(role: string) {
+    return role === 'ADMIN'
+        ? new Date(Date.now() + 90 * 86_400_000)
+        : new Date('9999-12-31T00:00:00.000Z');
+}
+function retryHash(retryId?: string) {
+    return retryId && /^[0-9a-f]{64}$/.test(retryId)
+        ? createHash('sha256').update(retryId).digest('hex') : null;
 }
 
 const REFRESH_RETRY_GRACE_MS = 30_000;
@@ -179,11 +187,15 @@ export class AuthService {
         };
     }
 
-    async refreshToken(refreshToken: string) {
+    async refreshToken(refreshToken: string, retryId?: string) {
         let payload: any;
         try {
             payload = this.jwtService.verify(refreshToken, {
                 secret: this.getRequiredSecret('JWT_REFRESH_SECRET'),
+                // Expiration is checked with persisted session state below.
+                // A legacy credential can only recover a committed rotation
+                // after expiry with its original secret retry proof.
+                ignoreExpiration: true,
             });
         } catch {
             throw new UnauthorizedException('Invalid refresh token');
@@ -191,8 +203,13 @@ export class AuthService {
         if (payload.type !== 'refresh' || typeof payload.sub !== 'string') {
             throw new UnauthorizedException('Invalid refresh token');
         }
+        const requestHash = retryHash(retryId);
         try {
             return await this.prisma.$transaction(async tx => {
+                // Serialize rotation and logout of this account. An ambiguous
+                // response must never leave two live successors or resurrect
+                // the device after logout/password change.
+                await tx.$executeRaw`SELECT id FROM "User" WHERE id=${payload.sub} FOR UPDATE`;
                 const now = new Date();
                 const record = await tx.refreshToken.findUnique({ where: { token: refreshToken } });
                 if (!record || record.userId !== payload.sub || record.expiresAt <= now) {
@@ -203,49 +220,116 @@ export class AuthService {
                     (payload.ver ?? 0) !== user.authVersion) {
                     throw new UnauthorizedException('Invalid refresh token');
                 }
-                if (record.rotatedAt) return this.reuseRotatedSession(tx, record, user);
+                if (user.role === 'ADMIN' && typeof payload.exp !== 'number') {
+                    throw new UnauthorizedException('Invalid refresh token');
+                }
+                const jwtExpired = typeof payload.exp === 'number' && payload.exp * 1000 <= now.getTime();
+                if (jwtExpired && (user.role === 'ADMIN' || !record.rotatedAt || !record.retryHash || record.retryHash !== requestHash)) {
+                    throw new UnauthorizedException('Invalid refresh token');
+                }
+                if (record.rotatedAt) return this.reuseRotatedSession(tx, record, user, requestHash);
 
                 const replacementId = uuidv4();
+                const sessionId = record.sessionId || record.id;
                 const claimed = await tx.refreshToken.updateMany({
                     where: { id: record.id, userId: user.id, rotatedAt: null, expiresAt: { gt: now } },
-                    data: { rotatedAt: now, replacementId },
+                    data: { rotatedAt: now, replacementId, sessionId,
+                        retryHash: user.role === 'ADMIN' ? null : requestHash,
+                        ...(user.role !== 'ADMIN' && requestHash ? { expiresAt: refreshSessionExpiry(user.role) } : {}) },
                 });
                 if (claimed.count !== 1) {
                     const winner = await tx.refreshToken.findUnique({ where: { id: record.id } });
                     if (!winner) throw new UnauthorizedException('Invalid refresh token');
-                    return this.reuseRotatedSession(tx, winner, user);
+                    return this.reuseRotatedSession(tx, winner, user, requestHash);
                 }
 
-                const tokens = this.sessionTokens(user);
+                const tokens = this.sessionTokens(user, sessionId);
                 await tx.refreshToken.create({ data: {
-                    id: replacementId, userId: user.id, token: tokens.refreshToken,
-                    expiresAt: new Date(Date.now() + refreshSessionDays(user.role) * 86_400_000),
+                    id: replacementId, userId: user.id, token: tokens.refreshToken, sessionId,
+                    expiresAt: refreshSessionExpiry(user.role),
                 } });
-                await tx.refreshToken.deleteMany({ where: { userId: user.id, expiresAt: { lte: now } } });
+                // Preserve one predecessor for a committed-but-lost response.
+                // Retain only short grace ancestors and remove older links as
+                // soon as the client proves it already owns the successor.
+                const cutoff = new Date(now.getTime() - REFRESH_RETRY_GRACE_MS);
+                await tx.refreshToken.deleteMany({ where: { userId: user.id, OR: [
+                    { expiresAt: { lte: now } },
+                    { sessionId, id: { not: record.id }, rotatedAt: { lt: cutoff } },
+                    { retryHash: null, rotatedAt: { lt: cutoff } },
+                ] } });
                 return tokens;
-            });
+            }, { timeout: 15_000 });
         } catch (error) {
             if (error instanceof UnauthorizedException) throw error;
             throw new ServiceUnavailableException('Не удалось обновить сессию. Повторите запрос.');
         }
     }
 
-    private async reuseRotatedSession(tx: Prisma.TransactionClient, record: RefreshToken, user: SessionAccount) {
+    private async reuseRotatedSession(tx: Prisma.TransactionClient, record: RefreshToken, user: SessionAccount, requestHash: string | null) {
         let current: RefreshToken | null = record;
-        // Old native clients can refresh through several API instances at once.
-        // Briefly return the same replacement instead of invalidating another request.
         for (let depth = 0; depth < 8; depth++) {
             const now = Date.now();
             if (!current || current.userId !== user.id || current.expiresAt.getTime() <= now) {
                 throw new UnauthorizedException('Invalid refresh token');
             }
-            if (!current.rotatedAt) return this.sessionTokens(user, current.token);
-            if (!current.replacementId || now - current.rotatedAt.getTime() > REFRESH_RETRY_GRACE_MS) {
+            if (!current.rotatedAt) {
+                const sessionId = current.sessionId || record.sessionId || current.id;
+                if (!current.sessionId) await tx.refreshToken.update({
+                    where: { id: current.id }, data: { sessionId },
+                });
+                return this.sessionTokens(user, sessionId, current.token);
+            }
+            if (!current.replacementId) throw new UnauthorizedException('Invalid refresh token');
+            // For current clients the independently generated, durably stored
+            // request nonce is necessary to replay this particular rotation.
+            // It cannot recover a chain after its successor has rotated.
+            if (depth === 0 && current.retryHash) {
+                if (requestHash !== current.retryHash) throw new UnauthorizedException('Invalid refresh token');
+                const next = await tx.refreshToken.findUnique({ where: { id: current.replacementId } });
+                if (!next || next.userId !== user.id || next.rotatedAt || next.expiresAt.getTime() <= now) {
+                    throw new UnauthorizedException('Invalid refresh token');
+                }
+                return this.sessionTokens(user, next.sessionId || record.sessionId || next.id, next.token);
+            }
+            // Compatibility with older clients; never extend their replay window.
+            if (now - current.rotatedAt.getTime() > REFRESH_RETRY_GRACE_MS || (depth > 0 && current.retryHash)) {
                 throw new UnauthorizedException('Invalid refresh token');
             }
             current = await tx.refreshToken.findUnique({ where: { id: current.replacementId } });
         }
         throw new UnauthorizedException('Invalid refresh token');
+    }
+
+    async logout(refreshToken: string, retryId?: string) {
+        let payload: any;
+        try {
+            // Revocation can be requested even if the credential just expired.
+            // Expired credentials can never create/refresh a session.
+            payload = this.jwtService.verify(refreshToken, {
+                secret: this.getRequiredSecret('JWT_REFRESH_SECRET'), ignoreExpiration: true,
+            });
+        } catch { return { success: true }; }
+        if (payload.type !== 'refresh' || typeof payload.sub !== 'string') return { success: true };
+        await this.prisma.$transaction(async tx => {
+            await tx.$executeRaw`SELECT id FROM "User" WHERE id=${payload.sub} FOR UPDATE`;
+            const record = await tx.refreshToken.findUnique({ where: { token: refreshToken } });
+            if (!record || record.userId !== payload.sub) return;
+            if (record.retryHash && retryHash(retryId) !== record.retryHash) return;
+            if (record.sessionId) {
+                await tx.refreshToken.deleteMany({ where: { userId: record.userId, sessionId: record.sessionId } });
+            } else {
+                await tx.refreshToken.deleteMany({ where: { id: record.id, userId: record.userId } });
+            }
+        });
+        return { success: true };
+    }
+
+    async isSessionActive(userId: string, sessionId: string) {
+        if (typeof sessionId !== 'string' || sessionId.length > 64) return false;
+        return !!await this.prisma.refreshToken.findFirst({
+            where: { userId, sessionId, rotatedAt: null, expiresAt: { gt: new Date() } },
+            select: { id: true },
+        });
     }
 
     async requestWhatsappCode(input: string, expectedChat?: string) {
@@ -528,8 +612,9 @@ export class AuthService {
             if (!change.count) throw new UnauthorizedException('Начните восстановление заново');
             const user=await tx.user.findUniqueOrThrow({where:{id:proof.userId}});
             await tx.refreshToken.deleteMany({where:{userId:user.id}});
-            const tokens=this.sessionTokens(user);
-            await tx.refreshToken.create({data:{userId:user.id,token:tokens.refreshToken,expiresAt:new Date(Date.now()+604800000)}});
+            const sessionId=uuidv4();
+            const tokens=this.sessionTokens(user,sessionId);
+            await tx.refreshToken.create({data:{userId:user.id,token:tokens.refreshToken,sessionId,expiresAt:refreshSessionExpiry(user.role)}});
             return {...tokens,user:{id:user.id,phone:user.phone,role:user.role}};
         });
     }
@@ -605,14 +690,14 @@ export class AuthService {
         return this.validateUser(userId);
     }
 
-    private sessionTokens(account: SessionAccount, existingRefreshToken?: string) {
+    private sessionTokens(account: SessionAccount, sessionId: string, existingRefreshToken?: string) {
         const accessToken = this.jwtService.sign(
-            { sub: account.id, phone: account.phone, role: account.role, ver: account.authVersion },
+            { sub: account.id, phone: account.phone, role: account.role, ver: account.authVersion, sid: sessionId },
             { secret: this.getRequiredSecret('JWT_SECRET'), expiresIn: '1d' }
         );
         const refreshToken = existingRefreshToken ?? this.jwtService.sign(
             { sub: account.id, type: 'refresh', jti: uuidv4(), ver: account.authVersion },
-            { secret: this.getRequiredSecret('JWT_REFRESH_SECRET'), expiresIn: `${refreshSessionDays(account.role)}d` }
+            { secret: this.getRequiredSecret('JWT_REFRESH_SECRET'), ...(account.role === 'ADMIN' ? { expiresIn: '90d' } : {}) }
         );
         return { accessToken, refreshToken };
     }
@@ -620,12 +705,13 @@ export class AuthService {
     private async generateTokens(userId: string, phone: string, role: string) {
         const account = await this.prisma.user.findUnique({ where: { id: userId }, select: { authVersion: true } });
         if (!account) throw new UnauthorizedException('Invalid account');
-        const tokens = this.sessionTokens({ id: userId, phone, role, authVersion: account.authVersion });
+        const sessionId = uuidv4();
+        const tokens = this.sessionTokens({ id: userId, phone, role, authVersion: account.authVersion }, sessionId);
         await this.prisma.$transaction([
             this.prisma.refreshToken.deleteMany({ where: { userId, expiresAt: { lte: new Date() } } }),
             this.prisma.refreshToken.create({ data: {
-                userId, token: tokens.refreshToken,
-                expiresAt: new Date(Date.now() + refreshSessionDays(role) * 86_400_000),
+                userId, token: tokens.refreshToken, sessionId,
+                expiresAt: refreshSessionExpiry(role),
             } }),
         ]);
         return tokens;

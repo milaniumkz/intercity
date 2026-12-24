@@ -91,7 +91,7 @@ class _StartupScreenState extends State<StartupScreen> {
         data: <String, Object?>{'error': error.toString()},
       );
       final expired = error is AuthSessionExpiredException ||
-          (error is DioException && error.response?.statusCode == 401);
+          (error is DioException && error.error is AuthSessionExpiredException);
       if (!expired) {
         if (mounted) setState(() => _startupFailed = true);
         return;

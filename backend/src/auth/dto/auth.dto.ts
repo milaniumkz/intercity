@@ -54,6 +54,11 @@ export class RefreshTokenDto {
     @IsString()
     @IsNotEmpty()
     refreshToken: string;
+
+    @ApiPropertyOptional({ description: 'Secret request nonce for idempotent refresh retries' })
+    @IsOptional()
+    @Matches(/^[0-9a-f]{64}$/)
+    retryToken?: string;
 }
 
 export class ResetPasswordDto {

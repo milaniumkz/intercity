@@ -25,8 +25,16 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     }
 
     async validate(payload: any) {
+        // A refresh credential is never an access JWT (even if a
+        // misconfigured installation happens to use the same signing key).
+        if (payload.type === 'refresh') throw new UnauthorizedException();
         const user = await this.authService.validateUser(payload.sub);
         if (!user || (payload.ver ?? 0) !== user.authVersion) {
+            throw new UnauthorizedException();
+        }
+        // Legacy access tokens without sid continue their existing short
+        // lifetime; new ones are invalidated immediately by device logout.
+        if (payload.sid !== undefined && !await this.authService.isSessionActive(user.id, payload.sid)) {
             throw new UnauthorizedException();
         }
         if (user.mustChangePassword && user.temporaryPasswordExpiresAt && user.temporaryPasswordExpiresAt <= new Date()) {

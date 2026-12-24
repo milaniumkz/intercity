@@ -526,7 +526,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
   }
 
   Future<void> _logout() async {
-    await _api.clearTokens();
+    await _api.logout();
     if (!mounted) return;
     context.go('/login');
   }
