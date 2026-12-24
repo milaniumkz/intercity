@@ -1,7 +1,6 @@
 // Entrypoint for hosted native lifecycle verification only. The standard
 // Flutter integration-test runner uninstalls the tested app after each run;
 // this standalone debug probe lets the host explicitly preserve/delete it.
-import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:intercity_mobile/core/api/api_client.dart';
