@@ -5,7 +5,7 @@ on:
       - 'apps/mobile_flutter/lib/core/api/api_client.dart'
       - 'apps/mobile_flutter/android/**'
       - 'apps/mobile_flutter/ios/**'
-      - 'apps/mobile_flutter/integration_test/session_install_device_test.dart'
+      - 'apps/mobile_flutter/integration_test/session_install_device_probe.dart'
       - 'scripts/verify_native_session_lifecycle.sh'
       - '.github/workflows/native_session_lifecycle.yml'
   workflow_dispatch:

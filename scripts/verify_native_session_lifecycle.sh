@@ -3,26 +3,26 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 package=com.milanium.intercity
 platform="${1:?android or ios}"
+target=integration_test/session_install_device_probe.dart
+marker=""
+previous_marker=""
+ios_launcher=""
+case_log=""
+
 cd "$root/apps/mobile_flutter"
 flutter pub get
-case "$platform" in
-  android)
-    device="$(adb devices | awk '/^emulator-/ {print $1; exit}')"
-    if [[ -z "$device" ]]; then
-      echo "Android emulator was not enumerated" >&2
-      adb devices -l >&2 || true
-      exit 1
-    fi
-    ;;
-  ios)
-    device="${IOS_SESSION_QA_DEVICE:?explicit simulator id required}"
-    ;;
-  *) exit 2 ;;
-esac
+
+cleanup_ios() {
+  if [[ -n "$ios_launcher" ]]; then
+    xcrun simctl terminate "$device" "$package" >/dev/null 2>&1 || true
+    kill "$ios_launcher" >/dev/null 2>&1 || true
+    wait "$ios_launcher" 2>/dev/null || true
+    ios_launcher=""
+  fi
+}
+trap cleanup_ios EXIT
 
 await_android() {
-  # An ADB device can appear before Android has finished booting. Check both
-  # state and boot completion for every lifecycle case, not only initial boot.
   local attempt state boot
   for attempt in $(seq 1 45); do
     state="$(adb -s "$device" get-state 2>/dev/null || true)"
@@ -39,42 +39,92 @@ await_android() {
   return 1
 }
 
+case "$platform" in
+  android)
+    device="$(adb devices | awk '/^emulator-/ {print $1; exit}')"
+    [[ -n "$device" ]] || { adb devices -l; exit 1; }
+    await_android
+    flutter build apk --debug --target "$target"
+    artifact=build/app/outputs/flutter-apk/app-debug.apk
+    adb -s "$device" install -r "$artifact"
+    ;;
+  ios)
+    device="${IOS_SESSION_QA_DEVICE:?explicit simulator id required}"
+    flutter build ios --simulator --debug --target "$target"
+    artifact=build/ios/iphonesimulator/Runner.app
+    xcrun simctl install "$device" "$artifact"
+    ;;
+  *) exit 2 ;;
+esac
+
+# The installed probe prints what actual native secure storage contains, not
+# which answer the host expects. On an empty install it seeds a fake pair for
+# the next check. The runner never rebuilds/reinstalls to simulate a restart.
 run_case() {
-  local mode="$1" result
-  echo "Verifying native session lifecycle: $platform / $mode"
+  local label="$1" expected="$2" relation="$3" line="" attempt observed
+  echo "Verifying $platform lifecycle: $label"
+  case_log="$(mktemp)"
   if [[ "$platform" == android ]]; then
     await_android
-    # Flutter 3.41.1's integration runner can use the VM service directly.
-    # DDS failed to start on the hosted emulator before any test executed.
-    # Do not hide actual test/VM failures: preserve the exit status and collect
-    # bounded emulator diagnostics when they occur.
-    if flutter test integration_test/session_install_device_test.dart \
-      -d "$device" --no-dds --reporter expanded \
-      --dart-define="SESSION_INSTALL_QA_MODE=$mode"; then
-      return 0
-    else
-      result=$?
-      adb -s "$device" logcat -d -t 250 -s AndroidRuntime:E flutter:V ActivityManager:W >&2 || true
-      adb devices -l >&2 || true
-      return "$result"
-    fi
+    adb -s "$device" shell am force-stop "$package"
+    adb -s "$device" logcat -c
+    adb -s "$device" shell am start -W -n "$package/.MainActivity"
+  else
+    cleanup_ios
+    # Launch exactly the already-installed application. --console captures
+    # Flutter stdout/stderr independently of DDS/VM service.
+    xcrun simctl launch --terminate-running-process --console "$device" "$package" < /dev/null >"$case_log" 2>&1 &
+    ios_launcher=$!
   fi
-  flutter test integration_test/session_install_device_test.dart -d "$device" \
-    --reporter expanded --dart-define="SESSION_INSTALL_QA_MODE=$mode"
+  for attempt in $(seq 1 90); do
+    if [[ "$platform" == android ]]; then
+      adb -s "$device" logcat -d -s flutter:V AndroidRuntime:E ActivityManager:W >"$case_log" 2>&1 || true
+    fi
+    line="$(tr -d '\r' <"$case_log" | sed -n 's/.*INTERCITY_SESSION_QA_RESULT:\([^[:space:]]*\).*/\1/p' | tail -1)"
+    if [[ -n "$line" ]]; then
+      break
+    fi
+    sleep 1
+  done
+  observed="${line%%:*}"
+  marker="${line#*:}"
+  if [[ -z "$line" || "$observed" != "$expected" ||
+       ! "$marker" =~ ^[0-9a-fA-F-]{36}$ ]]; then
+    echo "Native session assertion failed for $label: expected $expected, observed ${observed:-NO_RESULT}" >&2
+    tail -150 "$case_log" >&2
+    if [[ "$platform" == android ]]; then adb devices -l >&2 || true; fi
+    cleanup_ios
+    rm -f "$case_log"
+    return 1
+  fi
+  if [[ "$relation" == same && "$marker" != "$previous_marker" ]]; then
+    echo "Installation marker changed on ordinary process restart" >&2
+    cleanup_ios
+    rm -f "$case_log"
+    return 1
+  fi
+  if [[ "$relation" == changed && "$marker" == "$previous_marker" ]]; then
+    echo "Installation marker survived explicit data deletion/uninstall" >&2
+    cleanup_ios
+    rm -f "$case_log"
+    return 1
+  fi
+  previous_marker="$marker"
+  cleanup_ios
+  if [[ "$platform" == android ]]; then adb -s "$device" shell am force-stop "$package"; fi
+  rm -f "$case_log"
+  echo "PASS: $platform / $label ($observed)"
 }
 
-run_case seed
-if [[ "$platform" == android ]]; then
-  adb -s "$device" shell am force-stop "$package"
-else
-  xcrun simctl terminate "$device" "$package" || true
-fi
-run_case retain
+run_case initial-install EMPTY_AND_SEEDED first
+run_case ordinary-restart RETAINED same
 if [[ "$platform" == android ]]; then
   adb -s "$device" shell pm clear "$package" | grep -q '^Success'
-  run_case clean-and-seed
+  run_case clear-app-data EMPTY_AND_SEEDED changed
   adb -s "$device" uninstall "$package" | grep -q '^Success'
+  adb -s "$device" install "$artifact"
 else
   xcrun simctl uninstall "$device" "$package"
+  xcrun simctl install "$device" "$artifact"
 fi
-run_case clean
+run_case uninstall-and-reinstall EMPTY_AND_SEEDED changed
