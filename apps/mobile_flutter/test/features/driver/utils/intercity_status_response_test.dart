@@ -57,4 +57,15 @@ void main() {
       expect(result.status, isNull);
     }
   });
+  test('same-trip status is monotonic; terminal state cannot reopen', () {
+    expect(intercityStatusWouldRegress('IN_PROGRESS', 'DRIVER_ARRIVED'), isTrue);
+    expect(intercityStatusWouldRegress('DRIVER_EN_ROUTE', 'ACCEPTED'), isTrue);
+    expect(intercityStatusWouldRegress('DRIVER_ARRIVED', 'IN_PROGRESS'), isFalse);
+    expect(intercityStatusWouldRegress('ACCEPTED', 'DRIVER_ASSIGNED'), isFalse);
+    expect(intercityStatusWouldRegress('IN_PROGRESS', 'COMPLETED'), isFalse);
+    expect(intercityStatusWouldRegress('CANCELLED', 'DRIVER_ARRIVED'), isTrue);
+    expect(intercityStatusWouldRegress('COMPLETED', 'CANCELLED'), isTrue);
+    expect(intercityStatusWouldRegress('COMPLETED', 'COMPLETED'), isFalse);
+  });
+
 }
