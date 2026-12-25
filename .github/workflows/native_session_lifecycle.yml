@@ -46,15 +46,7 @@ jobs:
           arch: x86_64
           target: google_apis
           disable-animations: true
-          script: |
-            set -euo pipefail
-            device="$(adb devices | awk '/^emulator-/ {print $1; exit}')"
-            test -n "$device"
-            adb -s "$device" shell svc wifi disable
-            adb -s "$device" shell svc data disable
-            cd apps/mobile_flutter
-            flutter pub get
-            flutter test --no-pub --reporter expanded -d "$device" --dart-define=INTERCITY_API_BASE_URL=http://127.0.0.1:9/api --dart-define=INTERCITY_PUBLIC_WEB_URL=https://fixture.invalid integration_test/intercity_status_response_native.dart
+          script: bash scripts/qa/verify_native_status_android.sh
   ios:
     needs: android
     if: ${{ always() }}
