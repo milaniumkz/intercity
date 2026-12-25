@@ -203,16 +203,19 @@ void main() {
     await openTrip(tester, api);
     expect(find.textContaining('Начать поездку'), findsOneWidget);
     api.holdAllActiveReads = true;
-    await tester.pump(const Duration(seconds: 3));
+    final refresh = find.byTooltip('Обновить');
+    expect(refresh, findsOneWidget);
+    await tester.tap(refresh);
     await tester.pump();
-    await tester.pump(const Duration(seconds: 3));
+    await tester.tap(refresh);
     await tester.pump();
-    expect(api.heldActiveReads.length, greaterThanOrEqualTo(2));
+    expect(api.heldActiveReads.length, 2);
     api.state = 'IN_PROGRESS';
     api.heldActiveReads.first.complete(Response(
         requestOptions: RequestOptions(path: '/driver/intercity/active'),
         data: [api.trip]));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
     expect(find.textContaining('Завершить поездку'), findsOneWidget);
     // A later-issued request may execute before another server-side transition,
     // so its older snapshot can still arrive after the useful read.
