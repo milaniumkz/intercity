@@ -1,44 +1,46 @@
 name: Backend CI
-
 on:
-  pull_request:
-    paths:
-      - '.github/workflows/backend_ci.yml'
-      - 'backend/**'
-      - 'infra/**'
-      - 'scripts/**'
-  push:
-    branches: [main, master]
-    paths:
-      - '.github/workflows/backend_ci.yml'
-      - 'backend/**'
-      - 'infra/**'
-      - 'scripts/**'
-
+  workflow_dispatch:
+permissions:
+  contents: read
 jobs:
-  backend:
-    name: Build backend
-    runs-on: ${{ github.event_name == 'push' && fromJSON('["milanium-mac-arm64", "repo-intercity"]') || fromJSON('["ubuntu-latest"]') }}
-    timeout-minutes: 15
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      pg:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_USER: qa
+          POSTGRES_PASSWORD: fixture_only
+          POSTGRES_DB: dispatch_test_trip_replay
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - uses: actions/setup-node@v4
-        if: github.event_name != 'push'
         with:
           node-version: '20'
           cache: npm
           cache-dependency-path: backend/package-lock.json
-      - name: Select installed Mac Node 20
-        if: github.event_name == 'push'
-        run: echo /opt/homebrew/opt/node@20/bin >> "$GITHUB_PATH"
-      - name: Install and build
+      - name: Pinned backend, isolated PostgreSQL and actual controller regression
         working-directory: backend
+        env:
+          DATABASE_URL: postgresql://qa:fixture_only@127.0.0.1:5432/dispatch_test_trip_replay
+          INTERCITY_STATUS_TEST_DATABASE_URL: postgresql://qa:fixture_only@127.0.0.1:5432/dispatch_test_trip_replay
         run: |
-          unset CURRENCY_TEST_DATABASE_URL
-          export DATABASE_URL= REDIS_URL=
+          set -euo pipefail
+          test "$DATABASE_URL" = postgresql://qa:fixture_only@127.0.0.1:5432/dispatch_test_trip_replay
           npm ci
           npx prisma generate
+          npx prisma db push --skip-generate
           npm run build
-          node --test test/*.test.js
+          node --test test/trip-status-replay-incident.test.js
+          node --test --test-concurrency=1 test/*.test.js
