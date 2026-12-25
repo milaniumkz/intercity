@@ -76,3 +76,37 @@ test('completed bonus-funded trip replay counts exactly one real synthetic ledge
  assert.equal(effects.length,1);assert.equal(effects[0].amount,1000);
  const driverWallet=await p.wallet.findUnique({where:{userId:f.drv}});assert.equal(driverWallet.money,1000);
 });
+
+test('incident route guards: insufficient balance rejects repeated offer and acceptance without debit, offer or status change; sufficient synthetic balance allows normal offer',async()=>{
+ const f=await fixture('OPEN');const before=await f.dbstate();
+ // Pinned server's fallback KZT entry fee is 500 per seat. Explicit isolated config avoids relying on unstated defaults.
+ await p.appSettings.upsert({where:{key:'intercityAcceptedRequestFee'},create:{key:'intercityAcceptedRequestFee',value:'500'},update:{value:'500'}});
+ const wallet=await p.wallet.create({data:{userId:f.drv,money:499}});
+ const profile=await p.driverProfile.create({data:{userId:f.drv,status:'ACTIVE',acceptIntercity:true}});
+ await p.driverIntercityRoute.create({data:{driverId:profile.id,fromCity:before.fromCity,toCity:before.toCity,departureAt:before.date,seatsTotal:4,seatsAvailable:4}});
+ await p.intercityRequest.update({where:{id:f.id},data:{selectedDriverId:null,originExpandedAt:new Date(),departureOffsetMinutes:300}});
+ const req={user:{sub:f.drv}};const c=f.ctrl();
+ for(let i=0;i<3;i++)await assert.rejects(c.createOffer(req,f.id,{price:1100,seats:1}),statusError(400,/Недостаточно средств на балансе для отклика/));
+ await assert.rejects(c.acceptPassengerPrice(req,f.id),statusError(400,/Недостаточно средств на балансе для отклика/));
+ assert.equal((await f.dbstate()).status,'OPEN');
+ assert.equal(await p.intercityOffer.count({where:{requestId:f.id}}),0);
+ assert.equal((await p.wallet.findUnique({where:{id:wallet.id}})).money,499);
+ assert.equal(await p.walletTransaction.count({where:{walletId:wallet.id}}),0);
+ // 500 here is a synthetic fixture setting, not real tariff/driver balance.
+ await p.wallet.update({where:{id:wallet.id},data:{money:500}});
+ const offer=await c.createOffer(req,f.id,{price:1100,seats:1});
+ assert.equal(offer.status,'PENDING');assert.equal(await p.intercityOffer.count({where:{requestId:f.id}}),1);
+ assert.equal((await p.wallet.findUnique({where:{id:wallet.id}})).money,500);
+ assert.equal(await p.walletTransaction.count({where:{walletId:wallet.id}}),0);
+});
+
+test('competing different valid targets cannot both commit; loser remains a conflict, never false success',async()=>{
+ const f=await fixture();let hits=0,release;
+ const barrier=new Promise(r=>{release=r});const delegate=p.intercityRequest;
+ const proxy=new Proxy(p,{get(t,k){if(k==='intercityRequest')return new Proxy(delegate,{get(d,m){if(m==='findUnique')return async args=>{const r=await d.findUnique(args);if(args.where.id===f.id&&++hits<=2){if(hits===2)release();await barrier}return r};return typeof d[m]==='function'?d[m].bind(d):d[m]}});return typeof t[k]==='function'?t[k].bind(t):t[k]}});
+ const res=await Promise.allSettled([f.update('DRIVER_EN_ROUTE',f.drv,proxy),f.update('DRIVER_ARRIVED',f.drv,proxy)]);
+ assert.equal(hits,2);const ok=res.filter(x=>x.status==='fulfilled'),bad=res.filter(x=>x.status==='rejected');
+ assert.equal(ok.length,1);assert.equal(bad.length,1);assert.ok(statusError(400,/Request status changed/)(bad[0].reason));
+ assert.equal((await f.dbstate()).status,ok[0].value.status);
+ assert.deepEqual(f.pushes,[{id:f.id,target:ok[0].value.status}]);
+});
