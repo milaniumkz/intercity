@@ -1,0 +1,78 @@
+BEGIN READ ONLY;
+SET LOCAL statement_timeout='15s';
+SET LOCAL TIME ZONE 'UTC';
+WITH windows(w,lo,hi) AS (VALUES ('w1',timestamp '2026-12-24 05:00:00',timestamp '2026-12-24 06:00:00'),
+('w2',timestamp '2026-12-24 19:00:00',timestamp '2026-12-24 20:00:00'),
+('w3',timestamp '2026-12-24 20:00:00',timestamp '2026-12-24 21:00:00')),
+routes(action,component) AS (VALUES ('POST /api/orders','trips'),
+('GET /api/orders/my','trips'),
+('GET /api/orders/active','trips'),
+('GET /api/orders/:id','trips'),
+('POST /api/orders/:id/offers','trips'),
+('POST /api/orders/offers/:offerId/accept','trip_status'),
+('POST /api/orders/:id/cancel','trip_status'),
+('POST /api/orders/:id/status','trip_status'),
+('PATCH /api/orders/:id/status','trip_status'),
+('POST /api/intercity/requests','trips'),
+('GET /api/intercity/requests/open','trips'),
+('GET /api/intercity/requests/my','trips'),
+('GET /api/intercity/requests/:id','trips'),
+('POST /api/intercity/requests/:id/offers','trips'),
+('POST /api/intercity/requests/:id/accept-passenger-price','trip_status'),
+('POST /api/intercity/offers/:offerId/accept','trip_status'),
+('POST /api/intercity/requests/:id/status','trip_status'),
+('POST /api/intercity/requests/:id/cancel','trip_status'),
+('GET /api/driver/intercity/active','trips'),
+('GET /api/driver/orders/nearby','trips'),
+('GET /api/driver/orders/active','trips'),
+('GET /api/driver/orders/auction','trips'),
+('GET /api/driver/intercity/matching','trips'),
+('POST /api/driver/orders/:id/accept','trip_status'),
+('POST /api/driver/orders/:id/reject','trip_status')),
+failures AS (
+SELECT w.w,w.lo,w.hi,e.at,e.action,e."objectId" AS obj,e."userId" AS actor,r.component,
+CASE WHEN e.message IN ('Invalid intercity request status') THEN 'invalid_status'
+WHEN e.message IN ('Invalid intercity request status transition','Invalid status transition to DRIVER_ARRIVED','Invalid status transition to IN_PROGRESS','Invalid status transition to COMPLETED') THEN 'invalid_transition'
+WHEN e.message IN ('Request status changed. Refresh the request.','Order status changed. Refresh the order.') THEN 'concurrent_status'
+WHEN e.message IN ('У пассажира уже есть текущая поездка. Начать эту поездку можно после её завершения.') THEN 'passenger_active'
+WHEN e.message IN ('Не удалось подтвердить согласованную стоимость поездки') THEN 'accepted_offer_price'
+WHEN e.message IN ('У водителя уже есть активный заказ','У вас уже есть активный заказ','Следующий заказ откроется после завершения текущей поездки') THEN 'active_driver_order'
+WHEN e.message IN ('From and to locations are required','Invalid coordinates','Укажите обе координаты города','Укажите город отправления и город назначения','Города маршрута должны отличаться') THEN 'invalid_route_points'
+WHEN e.message IN ('Offer price must be valid','Укажите корректную цену без торга','Укажите желаемую цену заказа','Укажите желаемую цену поездки','Укажите цену предложения','Некорректная цена поездки','Unable to calculate order price') THEN 'invalid_price'
+WHEN e.message IN ('Цена или условия заказа изменились. Обновите заявку','Цена предложения изменилась. Обновите заказ','Цена пассажира изменилась','Цена этой заявки уже не может быть изменена','Цена этого заказа уже не может быть изменена') THEN 'stale_price'
+WHEN e.message IN ('Время отправления изменилось. Обновите предложение','Время предложения истекло. Выберите актуальное предложение','Время предложения истекло','Время отправления уже прошло','Время ответа истекло или заказ предложен другому водителю','Время ответа истекло') THEN 'stale_time'
+WHEN e.message IN ('Этот заказ уже принят другим водителем или закрыт','Заявка уже закрыта','Заказ уже принят или закрыт','Предложение уже отклонено или недоступно','Предложение уже недоступно','Аукционная заявка недоступна','Заказ уже недоступен','Order not available','Order already assigned','Водитель уже недоступен','Водитель уже недоступен для следующего заказа','Маршрут водителя больше не подходит к заявке','Это предложение больше не в радиусе 1 км') THEN 'not_available'
+WHEN e.message IN ('Водителю нужен активный одобренный профиль и включённый режим этого заказа','Водитель больше не принимает этот тип заказа','Driver profile not approved','Профиль водителя заблокирован','Driver temporarily blocked due to low activity','Driver is not online','Driver activity is zero','Включите нужный режим приёма заказов в профиле','Выйдите на линию для отправки предложения','Для аукциона отправьте своё предложение цены','Для работы в Казахстане подтвердите налоговый статус в профиле') THEN 'driver_guard'
+WHEN e.message IN ('Seats must be valid','Недостаточно свободных мест на этом маршруте','Нет подходящего маршрута на выбранную дату отправления','Нет подходящего маршрута со свободными местами') THEN 'insufficient_seats'
+WHEN e.message IN ('Недостаточно средств на балансе для комиссии','Недостаточно средств на балансе для отклика на межгород. Пополните кошелёк.','У выбранного водителя недостаточно средств на балансе для принятия межгородской заявки.','Пополните основной баланс для удержания социальных платежей за прошлые поездки') THEN 'insufficient_balance'
+WHEN e.message IN ('Invalid request type','This endpoint only supports city orders','Order mode does not match request type','Bonuses are not available for delivery','Укажите корректный вес груза','Delivery item description is required','Укажите описание груза','Для расчёта тарифа необходимо указать вес груза','Переводы Kaspi и Halyk доступны для поездок в тенге','Для оплаты ВТБ отключите оплату бонусами') THEN 'invalid_request'
+WHEN e.message IN ('Предложите будущее время отправления для межгорода','Предложите другое время в день поездки','Выберите будущую дату и время подачи грузового транспорта','Укажите будущую дату и время отправления') THEN 'invalid_departure'
+WHEN e.message IN ('Завершённую поездку нельзя отменить','Начатую или завершённую поездку нельзя отменить','Order already completed or cancelled','Завершённую или отменённую оплаченную поездку нельзя возобновить','Начатую поездку нельзя отменить') THEN 'terminal'
+WHEN e.message IN ('Вы уже ответили на этот аукцион') THEN 'duplicate_offer'
+WHEN e.message IN ('Нельзя откликнуться на свой заказ','Not your order') THEN 'self_offer'
+WHEN e.message IN ('Без торга: укажите цену пассажира','Пассажир не указал цену. Отправьте своё предложение','Для приглашения нужна открытая заявка с вашей ценой') THEN 'price_rule'
+WHEN e.message IN ('Заказ сначала предложен водителю в топе. Повторите после окончания первого доступа') THEN 'top_priority'
+WHEN e.message IN ('Некорректная настройка комиссии. Обратитесь в поддержку','Для города не настроен тариф','Грузовой тариф для страны отправления не настроен. Обратитесь в поддержку','Грузовой тариф настроен некорректно. Обратитесь в поддержку') THEN 'tariff_configuration'
+WHEN e.message IS NULL THEN 'missing_reason' ELSE 'unclassified' END reason
+FROM windows w JOIN public."TechEvent" e ON e.at>=w.lo AND e.at<w.hi
+JOIN routes r ON r.action=e.action
+WHERE e.stage='FINISH' AND e.status=400
+),
+lineage AS (
+SELECT f.*,
+EXISTS (SELECT 1 FROM public."TechEvent" p WHERE f.obj IS NOT NULL AND f.actor IS NOT NULL AND p."objectId"=f.obj AND p."userId"=f.actor AND p.action=f.action AND p.stage='FINISH' AND p.status BETWEEN 200 AND 299 AND p.at<f.at AND p.at>=f.at-interval '30 minutes') prior_success,
+EXISTS (SELECT 1 FROM public."TechEvent" p WHERE f.obj IS NOT NULL AND f.actor IS NOT NULL AND p."objectId"=f.obj AND p."userId"=f.actor AND p.action=f.action AND p.stage='ABORTED' AND p.at<f.at AND p.at>=f.at-interval '30 minutes') prior_aborted,
+EXISTS (SELECT 1 FROM public."TechEvent" p WHERE f.obj IS NOT NULL AND f.actor IS NOT NULL AND p."objectId"=f.obj AND p."userId"=f.actor AND p.action=f.action AND p.stage='FINISH' AND p.status BETWEEN 200 AND 299 AND p.at>f.at AND p.at<=f.at+interval '30 minutes') later_success
+FROM failures f
+)
+SELECT 'G',w,component,action,reason,count(*),count(DISTINCT obj),
+count(*) FILTER (WHERE actor IS NOT NULL AND obj IS NOT NULL),
+count(*) FILTER (WHERE prior_success),count(*) FILTER (WHERE prior_aborted),count(*) FILTER (WHERE later_success)
+FROM lineage GROUP BY w,component,action,reason ORDER BY w,component,action,reason;
+WITH windows(w,lo,hi) AS (VALUES ('w1',timestamp '2026-12-24 05:00:00',timestamp '2026-12-24 06:00:00'),
+('w2',timestamp '2026-12-24 19:00:00',timestamp '2026-12-24 20:00:00'),
+('w3',timestamp '2026-12-24 20:00:00',timestamp '2026-12-24 21:00:00'))
+SELECT 'V',w,COALESCE((SELECT CASE WHEN version ~ '^[0-9a-f]{40}$' THEN version ELSE 'unknown' END FROM public."TechReport" WHERE kind='DEPLOYMENT' AND status='SUCCESS' AND at<=lo ORDER BY at DESC LIMIT 1),'unknown'),
+(SELECT count(*) FROM public."TechReport" WHERE kind='DEPLOYMENT' AND status='SUCCESS' AND at>lo AND at<hi)
+FROM windows ORDER BY w;
+COMMIT;
