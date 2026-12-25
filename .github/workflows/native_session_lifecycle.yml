@@ -1,0 +1,108 @@
+name: InterCity isolated status native QA
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.41.1'
+          channel: stable
+          cache: true
+      - name: Isolate Android fixture from external services
+        run: |
+          set -euo pipefail
+          sed -i '/^org.gradle.java.home=/d' apps/mobile_flutter/android/gradle.properties
+          python3 - <<'PY'
+          import os, pathlib
+          root=pathlib.Path('apps/mobile_flutter/android/app')
+          sandbox=pathlib.Path(os.environ['RUNNER_TEMP'])/'qa-google-config'
+          sandbox.mkdir()
+          for i,p in enumerate(root.rglob('google-services.json')):
+              p.rename(sandbox/f'config-{i}.json')
+          manifest=root/'src/main/AndroidManifest.xml'
+          c=manifest.read_text().replace('android:autoVerify="true"','android:autoVerify="false"')
+          c=c.replace('<meta-data\n            android:name="com.google.firebase.messaging.default_notification_channel_id"',
+              '<meta-data android:name="firebase_messaging_auto_init_enabled" android:value="false"/>\n        <meta-data\n            android:name="com.google.firebase.messaging.default_notification_channel_id"')
+          manifest.write_text(c)
+          PY
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: |
+            set -euo pipefail
+            device="$(adb devices | awk '/^emulator-/ {print $1; exit}')"
+            test -n "$device"
+            adb -s "$device" shell svc wifi disable
+            adb -s "$device" shell svc data disable
+            cd apps/mobile_flutter
+            flutter pub get
+            flutter test --no-pub --reporter expanded -d "$device" --dart-define=INTERCITY_API_BASE_URL=http://127.0.0.1:9/api --dart-define=INTERCITY_PUBLIC_WEB_URL=https://fixture.invalid integration_test/intercity_status_response_native.dart
+  ios:
+    needs: android
+    if: ${{ always() }}
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.41.1'
+          channel: stable
+          cache: true
+      - name: Isolate iOS fixture from external services
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import pathlib,plistlib
+          root=pathlib.Path('apps/mobile_flutter/ios/Runner')
+          info=root/'Info.plist'
+          config=root/'GoogleService-Info.plist'
+          ent=root/'Runner.entitlements'
+          with info.open('rb') as f: data=plistlib.load(f)
+          data['FirebaseMessagingAutoInitEnabled']=False
+          data['FIREBASE_ANALYTICS_COLLECTION_ENABLED']=False
+          with info.open('wb') as f: plistlib.dump(data,f)
+          if config.exists():
+              with config.open('rb') as f: data=plistlib.load(f)
+              for k in ('API_KEY','PROJECT_ID','STORAGE_BUCKET','CLIENT_ID','REVERSED_CLIENT_ID','DATABASE_URL'):
+                  if k in data:data[k]='fixture.invalid'
+              data.update({'GOOGLE_APP_ID':'1:000000000000:ios:000000000000','GCM_SENDER_ID':'000000000000','IS_GCM_ENABLED':False,'IS_ANALYTICS_ENABLED':False})
+              with config.open('wb') as f: plistlib.dump(data,f)
+          if ent.exists():
+              with ent.open('rb') as f: data=plistlib.load(f)
+              data.pop('com.apple.developer.associated-domains',None)
+              with ent.open('wb') as f: plistlib.dump(data,f)
+          PY
+      - name: Boot isolated iPhone simulator after Android finishes
+        run: |
+          set -euo pipefail
+          device="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=[x for r,devices in json.load(sys.stdin)["devices"].items() if "iOS" in r for x in devices if x["name"].startswith("iPhone")]; assert d; print(d[-1]["udid"])')"
+          xcrun simctl boot "$device" || true
+          xcrun simctl bootstatus "$device" -b
+          echo "IOS_STATUS_QA_DEVICE=$device" >> "$GITHUB_ENV"
+      - name: Run the same real widget fixture inside the native simulator
+        working-directory: apps/mobile_flutter
+        run: |
+          set -euo pipefail
+          flutter pub get
+          flutter test --no-pub --reporter expanded -d "$IOS_STATUS_QA_DEVICE" --dart-define=INTERCITY_API_BASE_URL=http://127.0.0.1:9/api --dart-define=INTERCITY_PUBLIC_WEB_URL=https://fixture.invalid integration_test/intercity_status_response_native.dart
