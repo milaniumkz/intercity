@@ -19,6 +19,9 @@ class _TripApi extends ApiClient {
   bool holdNextActiveRead = false;
   Completer<Response<dynamic>>? delayedActiveRead;
   Map<String, dynamic>? delayedSnapshot;
+  bool holdAllActiveReads = false;
+  final heldActiveReads = <Completer<Response<dynamic>>>[];
+  bool staleActiveAfterCancellation = false;
   final paths = <String>[];
 
   Map<String, dynamic> get trip => {
@@ -54,6 +57,11 @@ class _TripApi extends ApiClient {
     }
     if (path == '/driver/intercity/active') {
       activeReads++;
+      if (holdAllActiveReads) {
+        final pending = Completer<Response<dynamic>>();
+        heldActiveReads.add(pending);
+        return pending.future;
+      }
       if (holdNextActiveRead) {
         holdNextActiveRead = false;
         delayedSnapshot = trip;
@@ -65,7 +73,9 @@ class _TripApi extends ApiClient {
             requestOptions: RequestOptions(path: path),
             type: DioExceptionType.connectionError);
       }
-      data = state == 'CANCELLED' ? [] : [trip];
+      data = state == 'CANCELLED'
+          ? (staleActiveAfterCancellation ? [{...trip, 'status': 'DRIVER_ARRIVED'}] : [])
+          : [trip];
     }
     return Response(requestOptions: RequestOptions(path: path), data: data);
   }
@@ -182,6 +192,59 @@ void main() {
     await tester.pump();
     expect(find.textContaining('Завершить поездку'), findsOneWidget);
     expect(find.textContaining('Начать поездку'), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+  });
+
+  testWidgets('slow internet: first useful read applies while next poll waits; late lower state is ignored',
+      (tester) async {
+    final api = _TripApi(_Reply.confirmed);
+    await openTrip(tester, api);
+    expect(find.textContaining('Начать поездку'), findsOneWidget);
+    api.holdAllActiveReads = true;
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump();
+    expect(api.heldActiveReads.length, greaterThanOrEqualTo(2));
+    api.state = 'IN_PROGRESS';
+    api.heldActiveReads.first.complete(Response(
+        requestOptions: RequestOptions(path: '/driver/intercity/active'),
+        data: [api.trip]));
+    await tester.pump();
+    expect(find.textContaining('Завершить поездку'), findsOneWidget);
+    // A later-issued request may execute before another server-side transition,
+    // so its older snapshot can still arrive after the useful read.
+    for (final pending in api.heldActiveReads.skip(1)) {
+      pending.complete(Response(
+          requestOptions: RequestOptions(path: '/driver/intercity/active'),
+          data: [{...api.trip, 'status': 'DRIVER_ARRIVED'}]));
+    }
+    api.holdAllActiveReads = false;
+    await tester.pump();
+    expect(find.textContaining('Завершить поездку'), findsOneWidget);
+    expect(find.textContaining('Начать поездку'), findsNothing);
+    expect(api.writes, 0);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+  });
+
+  testWidgets('confirmed cancelled trip cannot reopen from a stale active-list response',
+      (tester) async {
+    final api = _TripApi(_Reply.cancelled);
+    await openTrip(tester, api);
+    final action = find.byKey(const ValueKey('driver-primary-ride-action'));
+    api.staleActiveAfterCancellation = true;
+    await tester.tap(action);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 700));
+    expect(api.writes, 1);
+    expect(api.state, 'CANCELLED');
+    expect(action, findsNothing);
+    expect(find.textContaining('Начать поездку'), findsNothing);
+    expect(find.textContaining('Завершить поездку'), findsNothing);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
     await tester.pump();
