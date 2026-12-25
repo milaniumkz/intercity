@@ -68,3 +68,23 @@ IntercityStatusResult resolveIntercityStatus({
   }
   return IntercityStatusResult(IntercityStatusResultKind.apply, state);
 }
+
+const _activeIntercityStatusRank = {
+  'ACCEPTED': 0,
+  'DRIVER_ASSIGNED': 0,
+  'DRIVER_EN_ROUTE': 1,
+  'DRIVER_ARRIVED': 2,
+  'IN_PROGRESS': 3,
+};
+
+/// A delayed snapshot can arrive after a newer committed state even when its
+/// read was issued later. Do not regress a known state for the same request.
+bool intercityStatusWouldRegress(Object? current, Object? incoming) {
+  final from = current?.toString().toUpperCase();
+  final to = incoming?.toString().toUpperCase();
+  if (from == null || to == null || from == to) return false;
+  if (from == 'COMPLETED' || from == 'CANCELLED') return true;
+  final prior = _activeIntercityStatusRank[from];
+  final next = _activeIntercityStatusRank[to];
+  return prior != null && next != null && next < prior;
+}
