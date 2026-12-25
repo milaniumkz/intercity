@@ -1,0 +1,95 @@
+name: InterCity morning read-only check
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: intercity-incident-dec24-readonly
+  cancel-in-progress: false
+jobs:
+  synthetic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate fixed-window SQL and fail-closed output with synthetic fixtures
+        env:
+          FIXTURE: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          docker exec -i "$FIXTURE" psql -U postgres -v ON_ERROR_STOP=1 < scripts/incident-dec24-fixture.sql
+          docker exec -i "$FIXTURE" psql -X -U postgres -qAt -F $'\t' -v ON_ERROR_STOP=1 < scripts/incident-dec24-trip.sql |
+            python3 scripts/incident-dec24-output.py > "$RUNNER_TEMP/fixture.tsv"
+          python3 - "$RUNNER_TEMP/fixture.tsv" <<'PY'
+          import sys
+          from pathlib import Path
+          rows={tuple(s.split("\t")) for s in Path(sys.argv[1]).read_text().splitlines()}
+          expected={
+            ("G","w1","trip_status","POST /api/intercity/requests/:id/status","invalid_transition","2","1","2","1","1","1"),
+            ("G","w2","trips","POST /api/intercity/requests","invalid_route_points","1","0","0","0","0","0"),
+            ("G","w3","trips","POST /api/orders","unclassified","1","0","0","0","0","0"),
+            ("V","w1","9cefc0882c0c43f40638e6d3be204fe906e3abb6","0"),
+            ("V","w2","9cefc0882c0c43f40638e6d3be204fe906e3abb6","1"),
+            ("V","w3","unknown","0"),
+          }
+          assert rows==expected, 'Unexpected aggregate fixture'
+          PY
+          if { cat "$RUNNER_TEMP/fixture.tsv"; printf 'fixture-secret\n'; } |
+            python3 scripts/incident-dec24-output.py > "$RUNNER_TEMP/rejected.tsv" 2>/dev/null; then
+            exit 1
+          fi
+          test ! -s "$RUNNER_TEMP/rejected.tsv"
+  report:
+    needs: synthetic
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Read exact runtime markers and allowlisted event aggregates through SSH stdin
+        env:
+          VPS_SSH_PRIVATE_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          set -euo pipefail
+          umask 077
+          known_hosts=$(mktemp)
+          trap 'rm -f "$known_hosts"; if [[ -n "${SSH_AGENT_PID:-}" ]]; then ssh-agent -k >/dev/null 2>&1; fi' EXIT
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$known_hosts"
+          eval "$(ssh-agent -s)" >/dev/null
+          ssh-add - <<< "$VPS_SSH_PRIVATE_KEY" >/dev/null 2>&1
+          {
+            cat <<'REMOTE'
+          set -euo pipefail
+          current=$(cat /opt/intercity/current_commit 2>/dev/null || true)
+          backend=$(docker exec intercity-backend printenv RELEASE_SHA 2>/dev/null || true)
+          [[ "$current" =~ ^[0-9a-f]{40}$ ]] || current=unknown
+          [[ "$backend" =~ ^[0-9a-f]{40}$ ]] || backend=unknown
+          printf 'R\tcurrent\t%s\nR\tbackend\t%s\n' "$current" "$backend"
+          docker exec -i intercity-postgres sh -c 'exec psql -X -U "$POSTGRES_USER" -d "$POSTGRES_DB" -qAt -F "$(printf "\t")" -v ON_ERROR_STOP=1' 2>/dev/null <<'TELEMETRY_SQL'
+          REMOTE
+            cat scripts/incident-dec24-trip.sql
+            cat <<'REMOTE'
+          TELEMETRY_SQL
+          REMOTE
+          } | ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes \
+                -o ConnectTimeout=15 -o UserKnownHostsFile="$known_hosts" \
+                -o GlobalKnownHostsFile=/dev/null -o LogLevel=ERROR \
+                -- "$VPS_USER@$VPS_HOST" bash -s 2>/dev/null |
+              python3 scripts/incident-dec24-output.py
