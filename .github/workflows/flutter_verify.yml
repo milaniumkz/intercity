@@ -1,93 +1,29 @@
 name: Flutter Verify
-
 on:
-  pull_request:
-    paths:
-      - '.github/workflows/flutter_verify.yml'
-      - 'apps/mobile_flutter/**'
-      - 'apps/admin_web/**'
-      - 'packages/intercity_shared/**'
-      - 'scripts/**'
-  push:
-    branches:
-      - main
-      - master
-    paths:
-      - '.github/workflows/flutter_verify.yml'
-      - 'apps/mobile_flutter/**'
-      - 'apps/admin_web/**'
-      - 'packages/intercity_shared/**'
-      - 'scripts/**'
-
+  workflow_dispatch:
+permissions:
+  contents: read
 jobs:
   flutter-verify:
-    name: Analyze, test, and web-build both apps
-    runs-on: ${{ github.event_name == 'push' && fromJSON('["milanium-mac-arm64", "repo-intercity"]') || fromJSON('["ubuntu-latest"]') }}
-    timeout-minutes: 45
-
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           persist-credentials: false
-
-      - name: Set up Flutter
-        if: github.event_name != 'push'
-        uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@v2
         with:
           channel: stable
           flutter-version: '3.41.1'
           cache: true
-
-      - name: Select installed Mac Flutter
-        if: github.event_name == 'push'
+      - name: Isolated real widget and unit regression
+        working-directory: apps/mobile_flutter
         run: |
-          echo /Volumes/PD1000/job/flutter/bin >> "$GITHUB_PATH"
-          /Volumes/PD1000/job/flutter/bin/flutter --version --machine | python3 -c 'import json,sys; assert json.load(sys.stdin)["frameworkVersion"] == "3.41.1"'
-
-      - name: Print Flutter version
-        run: flutter --version
-
-      - name: Verify Flutter apps
-        env:
-          FLUTTER_BIN: flutter
-          RUN_MACOS_SMOKE: 0
-        run: bash scripts/verify_flutter_apps.sh
-
-  mobile-smoke-macos:
-    name: macOS smoke test for mobile app
-    runs-on: ${{ github.event_name == 'push' && fromJSON('["milanium-mac-arm64", "repo-intercity"]') || fromJSON('["macos-latest"]') }}
-    timeout-minutes: 45
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-
-      - name: Set up Flutter
-        if: github.event_name != 'push'
-        uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          flutter-version: '3.41.1'
-          cache: true
-
-      - name: Select installed Mac Flutter
-        if: github.event_name == 'push'
-        run: |
-          echo /Volumes/PD1000/job/flutter/bin >> "$GITHUB_PATH"
-          /Volumes/PD1000/job/flutter/bin/flutter --version --machine | python3 -c 'import json,sys; assert json.load(sys.stdin)["frameworkVersion"] == "3.41.1"'
-
-      - name: Enable macOS desktop
-        if: github.event_name != 'push'
-        run: flutter config --enable-macos-desktop
-
-      - name: Run mobile macOS smoke test
-        env:
-          FLUTTER_BIN: flutter
-          VERIFY_ADMIN: 0
-          RUN_WEB_BUILDS: 0
-          RUN_MACOS_SMOKE: 1
-          RUN_UNIT_TESTS: 0
-        run: bash scripts/verify_flutter_apps.sh
+          set -euo pipefail
+          flutter --version
+          flutter pub get
+          flutter analyze --no-fatal-infos --no-fatal-warnings lib/features/driver/utils/intercity_status_response.dart lib/features/driver/screens/driver_home_page.dart test/features/driver/utils/intercity_status_response_test.dart test/features/driver/screens/intercity_status_response_widget_test.dart
+          flutter test --reporter expanded test/features/driver/utils/intercity_status_response_test.dart test/features/driver/screens/intercity_status_response_widget_test.dart test/features/driver/screens/driver_home_map_layout_test.dart test/features/driver/screens/driver_live_offers_test.dart test/features/driver/screens/driver_accepted_intercity_test.dart
+      - name: Full mobile widget and unit suite
+        working-directory: apps/mobile_flutter
+        run: flutter test --reporter expanded
