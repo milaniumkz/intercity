@@ -12,7 +12,7 @@ enum _Reply { confirmed, lostCommitted, cancelled, wrongTrip, wrongDriver, faile
 
 class _TripApi extends ApiClient {
   final _Reply reply;
-  _TripApi(this.reply);
+  _TripApi(this.reply) : super(baseUrl: 'http://127.0.0.1:9/api');
   String state = 'DRIVER_ARRIVED';
   int writes = 0;
   int activeReads = 0;
@@ -49,7 +49,9 @@ class _TripApi extends ApiClient {
     }
     if (path == '/wallet') data = {'money': 12500};
     if (['/orders/my', '/driver/orders/nearby', '/ridesharing/trips/my',
-         '/driver/intercity/matching'].contains(path)) data = [];
+         '/driver/intercity/matching'].contains(path)) {
+      data = [];
+    }
     if (path == '/driver/intercity/active') {
       activeReads++;
       if (holdNextActiveRead) {
@@ -108,6 +110,7 @@ void main() {
     await tester.pumpWidget(MaterialApp(
         home: DriverHomePage(
             apiClient: api,
+            offerNotificationTaps: const Stream.empty(),
             mapTileProvider: MemoryTileProvider(),
             realtimeConnector: (_) async => SseConnection(
                 stream: const Stream.empty(), close: () async {}))));
