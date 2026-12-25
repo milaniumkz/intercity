@@ -93,6 +93,7 @@ class _DriverHomePageState extends State<DriverHomePage>
   bool _switchBusy = false;
   bool? _pendingOnlineValue;
   bool _rideStatusBusy = false;
+  int _intercityStatusReadEpoch = 0;
   String? _rideStatusMessage;
   String? _driverStatus;
   Map<String, dynamic>? _driverProfile;
@@ -2465,6 +2466,7 @@ class _DriverHomePageState extends State<DriverHomePage>
     bool Function()? selectionStillCurrent,
     String? requestedStatus,
   }) async {
+    final readEpoch = ++_intercityStatusReadEpoch;
     try {
       final res = await _api.get('/driver/intercity/active');
       final active = List<dynamic>.from(res.data as List)
@@ -2475,18 +2477,18 @@ class _DriverHomePageState extends State<DriverHomePage>
         (item) => (item['id'] ?? '').toString() == id,
         orElse: () => <String, dynamic>{},
       );
-      if (!mounted ||
+      if (!mounted || readEpoch != _intercityStatusReadEpoch ||
           (selectionStillCurrent != null && !selectionStillCurrent())) {
         return;
       }
-      if (selectionStillCurrent != null && request.isEmpty) {
+      if (requestedStatus != null && request.isEmpty) {
         // The active list cannot distinguish cancellation/completion from an
         // unavailable row. Do not invent a terminal outcome on ambiguous POST.
         setState(() => _message =
             'Статус поездки не подтверждён. Проверьте активные поездки и историю.');
         return;
       }
-      if (selectionStillCurrent != null &&
+      if (requestedStatus != null &&
           !const {'ACCEPTED', 'DRIVER_ASSIGNED', 'DRIVER_EN_ROUTE',
                   'DRIVER_ARRIVED', 'IN_PROGRESS'}.contains(request['status'])) {
         setState(() => _message = 'Не удалось подтвердить статус поездки.');
@@ -2518,7 +2520,7 @@ class _DriverHomePageState extends State<DriverHomePage>
       _openLinkedChatIfNeeded(request);
       unawaited(_syncActiveRoutePolyline(request));
     } catch (e) {
-      if (!mounted ||
+      if (!mounted || readEpoch != _intercityStatusReadEpoch ||
           (selectionStillCurrent != null && !selectionStillCurrent())) return;
       setState(() => _message = errorMessageRu(e));
     }
@@ -2711,11 +2713,23 @@ class _DriverHomePageState extends State<DriverHomePage>
     _activeOrderPollTimer = Timer.periodic(const Duration(seconds: 3), (
       _,
     ) async {
+      if (_activeOrder?['id']?.toString() != id) return;
       if (_activeOrderIsIntercity) {
-        await _loadActiveIntercityById(id);
+        final profileId = _driverProfile?['id']?.toString();
+        final driverUserId = _driverProfile?['userId']?.toString();
+        await _loadActiveIntercityById(id,
+            selectionStillCurrent: () => mounted && sameIntercityStatusSelection(
+                requestId: id,
+                currentTripId: _activeOrder?['id']?.toString(),
+                requestDriverProfileId: profileId,
+                currentDriverProfileId: _driverProfile?['id']?.toString(),
+                requestDriverUserId: driverUserId,
+                currentDriverUserId: _driverProfile?['userId']?.toString(),
+                currentIsIntercity: _activeOrderIsIntercity));
       } else {
         await _loadOrderById(id);
       }
+      if (_activeOrder != null && _activeOrder?['id']?.toString() != id) return;
       if (!_activeOrderIsIntercity &&
           _activeOrder?['status'] == 'IN_PROGRESS') {
         unawaited(_loadNearby(silent: true));
@@ -2733,6 +2747,7 @@ class _DriverHomePageState extends State<DriverHomePage>
     if (id == null || id.isEmpty) return false;
     final isIntercity = _activeOrderIsIntercity;
     final requestedStatus = status;
+    final initialStatus = _activeOrder?['status']?.toString();
     final requestProfileId = _driverProfile?['id']?.toString();
     final requestDriverUserId = _driverProfile?['userId']?.toString();
     bool selectionStillCurrent() => mounted && sameIntercityStatusSelection(
@@ -2745,6 +2760,9 @@ class _DriverHomePageState extends State<DriverHomePage>
         currentIsIntercity: _activeOrderIsIntercity);
     try {
       if (isIntercity) {
+        // Invalidate reads started before this action; an old poll must not
+        // overwrite a newer confirmed transition or reopen a terminal trip.
+        _intercityStatusReadEpoch++;
         final response = await _api.post(
           '/intercity/requests/$id/status',
           data: {'status': status},
@@ -2769,6 +2787,16 @@ class _DriverHomePageState extends State<DriverHomePage>
         }
         // Use the actual state, not the requested state, including a terminal
         // result returned by an already completed/cancelled request.
+        final observedStatus = _activeOrder?['status']?.toString();
+        if (observedStatus != initialStatus && observedStatus != result.status) {
+          // A newer poll has already observed a different state while this
+          // response was in flight. Reconcile instead of going backwards.
+          await _loadActiveIntercityById(id,
+              selectionStillCurrent: selectionStillCurrent,
+              requestedStatus: requestedStatus);
+          return false;
+        }
+        _intercityStatusReadEpoch++;
         status = result.status!;
         if (status == 'COMPLETED' || status == 'CANCELLED') {
           setState(() {
