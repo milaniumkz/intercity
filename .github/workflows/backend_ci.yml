@@ -34,7 +34,7 @@ jobs:
         working-directory: backend
         env:
           DATABASE_URL: postgresql://qa:fixture_only@127.0.0.1:5432/dispatch_test_trip_replay
-          EXPECT_IDEMPOTENT_REPLAY: '0'
+          EXPECT_IDEMPOTENT_REPLAY: '1'
         run: |
           set -euo pipefail
           test "$DATABASE_URL" = postgresql://qa:fixture_only@127.0.0.1:5432/dispatch_test_trip_replay
