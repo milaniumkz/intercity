@@ -912,9 +912,18 @@ class _DriverHomePageState extends State<DriverHomePage>
             (previous == null ||
                 isNewDelivery ||
                 (requestedId != null && previous['id'] != selected['id']));
+        final currentSnapshot = _activeOrderIsIntercity && previous != null
+            ? active.where((item) => item['id'] == previous['id']).firstOrNull
+            : null;
+        final updateCurrent = !restore && currentSnapshot != null &&
+            currentSnapshot['status'] != previous?['status'];
         setState(() {
           _activeIntercityRequests = active;
-          if (restore) _activeOrder = selected;
+          if (restore) {
+            _activeOrder = selected;
+          } else if (updateCurrent) {
+            _activeOrder = {...?previous, ...currentSnapshot};
+          }
           if (isNewDelivery) _showHomeWithActiveTrip = false;
         });
         if (restore) {
@@ -922,6 +931,8 @@ class _DriverHomePageState extends State<DriverHomePage>
           _startLocationUpdates();
           unawaited(_updateLocation(autoDetect: true, silent: true));
           unawaited(_syncActiveRoutePolyline(selected));
+        } else if (updateCurrent && _activeOrder != null) {
+          unawaited(_syncActiveRoutePolyline(_activeOrder!));
         }
         for (final request in active) {
           if (['ACCEPTED', 'DRIVER_ASSIGNED'].contains(request['status'])) {
@@ -2764,6 +2775,24 @@ class _DriverHomePageState extends State<DriverHomePage>
     }
   }
 
+  Future<void> _refreshSelectedIntercityById(String id) async {
+    if (!mounted || !_activeOrderIsIntercity ||
+        _activeOrder?['id']?.toString() != id) {
+      return;
+    }
+    final profileId = _driverProfile?['id']?.toString();
+    final driverUserId = _driverProfile?['userId']?.toString();
+    await _loadActiveIntercityById(id,
+        selectionStillCurrent: () => mounted && sameIntercityStatusSelection(
+            requestId: id,
+            currentTripId: _activeOrder?['id']?.toString(),
+            requestDriverProfileId: profileId,
+            currentDriverProfileId: _driverProfile?['id']?.toString(),
+            requestDriverUserId: driverUserId,
+            currentDriverUserId: _driverProfile?['userId']?.toString(),
+            currentIsIntercity: _activeOrderIsIntercity));
+  }
+
   void _startActiveOrderPolling(String id) {
     _activeOrderPollTimer?.cancel();
     _nearbyPollTimer?.cancel();
@@ -2772,17 +2801,7 @@ class _DriverHomePageState extends State<DriverHomePage>
     ) async {
       if (_activeOrder?['id']?.toString() != id) return;
       if (_activeOrderIsIntercity) {
-        final profileId = _driverProfile?['id']?.toString();
-        final driverUserId = _driverProfile?['userId']?.toString();
-        await _loadActiveIntercityById(id,
-            selectionStillCurrent: () => mounted && sameIntercityStatusSelection(
-                requestId: id,
-                currentTripId: _activeOrder?['id']?.toString(),
-                requestDriverProfileId: profileId,
-                currentDriverProfileId: _driverProfile?['id']?.toString(),
-                requestDriverUserId: driverUserId,
-                currentDriverUserId: _driverProfile?['userId']?.toString(),
-                currentIsIntercity: _activeOrderIsIntercity));
+        await _refreshSelectedIntercityById(id);
       } else {
         await _loadOrderById(id);
       }
@@ -4772,7 +4791,7 @@ class _DriverHomePageState extends State<DriverHomePage>
           ? null
           : '${nav['instruction']}${nav['distanceKm'] is double ? ' · ${_formatDistanceRu(nav['distanceKm'] as double)}' : ''}',
       onRefresh: () => _activeOrderIsIntercity
-          ? _loadActiveIntercityById(order['id'].toString())
+          ? _refreshSelectedIntercityById(order['id'].toString())
           : _loadOrderById(order['id'].toString()),
       onQueuedChat: queued is Map
           ? () => _openActiveOrderChat({
