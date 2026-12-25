@@ -8,7 +8,7 @@ import 'package:intercity_mobile/core/services/sse_service.dart';
 import 'package:intercity_mobile/features/driver/screens/driver_home_page.dart';
 import '../../../support/memory_tile_provider.dart';
 
-enum _Reply { lostCommitted, cancelled, wrongTrip, wrongDriver, failedReadback }
+enum _Reply { confirmed, lostCommitted, cancelled, wrongTrip, wrongDriver, failedReadback }
 
 class _TripApi extends ApiClient {
   final _Reply reply;
@@ -16,6 +16,9 @@ class _TripApi extends ApiClient {
   String state = 'DRIVER_ARRIVED';
   int writes = 0;
   int activeReads = 0;
+  bool holdNextActiveRead = false;
+  Completer<Response<dynamic>>? delayedActiveRead;
+  Map<String, dynamic>? delayedSnapshot;
   final paths = <String>[];
 
   Map<String, dynamic> get trip => {
@@ -49,6 +52,12 @@ class _TripApi extends ApiClient {
          '/driver/intercity/matching'].contains(path)) data = [];
     if (path == '/driver/intercity/active') {
       activeReads++;
+      if (holdNextActiveRead) {
+        holdNextActiveRead = false;
+        delayedSnapshot = trip;
+        delayedActiveRead = Completer<Response<dynamic>>();
+        return delayedActiveRead!.future;
+      }
       if (writes > 0 && reply == _Reply.failedReadback) {
         throw DioException(
             requestOptions: RequestOptions(path: path),
@@ -76,6 +85,7 @@ class _TripApi extends ApiClient {
           type: DioExceptionType.receiveTimeout);
     }
     if (reply == _Reply.cancelled) state = 'CANCELLED';
+    if (reply == _Reply.confirmed) state = 'IN_PROGRESS';
     return Response(
       requestOptions: RequestOptions(path: path),
       data: {
@@ -128,7 +138,7 @@ void main() {
       expect(api.writes, 1);
       expect(api.paths, isNot(contains('/orders/intercity')));
       expect(api.paths, isNot(contains('/orders/intercity/status')));
-      if (reply == _Reply.lostCommitted) {
+      if (reply == _Reply.lostCommitted || reply == _Reply.confirmed) {
         expect(api.activeReads, greaterThan(initialReads));
         expect(api.state, 'IN_PROGRESS');
         expect(find.textContaining('Завершить поездку'), findsOneWidget);
@@ -147,4 +157,31 @@ void main() {
       await tester.pump();
     });
   }
+  testWidgets('old active-trip poll cannot overwrite confirmed transition',
+      (tester) async {
+    final api = _TripApi(_Reply.confirmed);
+    await openTrip(tester, api);
+    final action = find.byKey(const ValueKey('driver-primary-ride-action'));
+    expect(find.textContaining('Начать поездку'), findsOneWidget);
+    api.holdNextActiveRead = true;
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump();
+    expect(api.delayedActiveRead, isNotNull);
+    await tester.tap(action);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(api.writes, 1);
+    expect(api.state, 'IN_PROGRESS');
+    expect(find.textContaining('Завершить поездку'), findsOneWidget);
+    api.delayedActiveRead!.complete(Response(
+        requestOptions: RequestOptions(path: '/driver/intercity/active'),
+        data: [api.delayedSnapshot!]));
+    await tester.pump();
+    expect(find.textContaining('Завершить поездку'), findsOneWidget);
+    expect(find.textContaining('Начать поездку'), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+  });
+
 }
