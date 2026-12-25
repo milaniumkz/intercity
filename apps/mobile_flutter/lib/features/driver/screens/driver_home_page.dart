@@ -94,6 +94,28 @@ class _DriverHomePageState extends State<DriverHomePage>
   bool? _pendingOnlineValue;
   bool _rideStatusBusy = false;
   int _intercityStatusReadEpoch = 0;
+  int _intercityStatusReadSequence = 0;
+  final Map<String, int> _intercityStatusLastAppliedRead = {};
+  final Set<String> _confirmedTerminalIntercity = {};
+
+  String? _intercityTerminalKey(String id) {
+    final driver = _driverProfile?['userId']?.toString();
+    return driver == null || driver.isEmpty ? null : '$driver:$id';
+  }
+
+  bool _isConfirmedTerminalIntercity(String id) {
+    final key = _intercityTerminalKey(id);
+    return key != null && _confirmedTerminalIntercity.contains(key);
+  }
+
+  void _rememberConfirmedTerminalIntercity(String id) {
+    final key = _intercityTerminalKey(id);
+    if (key == null) return;
+    _confirmedTerminalIntercity.add(key);
+    if (_confirmedTerminalIntercity.length > 64) {
+      _confirmedTerminalIntercity.remove(_confirmedTerminalIntercity.first);
+    }
+  }
   String? _rideStatusMessage;
   String? _driverStatus;
   Map<String, dynamic>? _driverProfile;
@@ -852,12 +874,27 @@ class _DriverHomePageState extends State<DriverHomePage>
 
   Future<void> _loadIntercityMainState() async {
     Future<void> loadActive() async {
+      final profileId = _driverProfile?['id']?.toString();
+      final driverUserId = _driverProfile?['userId']?.toString();
       try {
         final response = await _api.get('/driver/intercity/active');
-        if (!mounted) return;
+        if (!mounted ||
+            profileId != _driverProfile?['id']?.toString() ||
+            driverUserId != _driverProfile?['userId']?.toString()) {
+          return;
+        }
         final active = (response.data as List)
             .whereType<Map>()
             .map((item) => Map<String, dynamic>.from(item))
+            .where((item) => !_isConfirmedTerminalIntercity('${item['id']}'))
+            .map((item) {
+              if (_activeOrderIsIntercity &&
+                  _activeOrder?['id'] == item['id'] &&
+                  intercityStatusWouldRegress(_activeOrder?['status'], item['status'])) {
+                return {...item, 'status': _activeOrder?['status']};
+              }
+              return item;
+            })
             .toList();
         final requestedId = Uri.tryParse(currentRouteText(context))
             ?.queryParameters['intercityRequestId'];
@@ -2466,7 +2503,18 @@ class _DriverHomePageState extends State<DriverHomePage>
     bool Function()? selectionStillCurrent,
     String? requestedStatus,
   }) async {
-    final readEpoch = ++_intercityStatusReadEpoch;
+    final readEpoch = _intercityStatusReadEpoch;
+    final readSequence = ++_intercityStatusReadSequence;
+    final profileId = _driverProfile?['id']?.toString();
+    final driverUserId = _driverProfile?['userId']?.toString();
+    final readKey = '${driverUserId ?? profileId ?? ''}:$id';
+    bool canApply() => mounted &&
+        readEpoch == _intercityStatusReadEpoch &&
+        readSequence >= (_intercityStatusLastAppliedRead[readKey] ?? 0) &&
+        profileId == _driverProfile?['id']?.toString() &&
+        driverUserId == _driverProfile?['userId']?.toString() &&
+        !_isConfirmedTerminalIntercity(id) &&
+        (selectionStillCurrent == null || selectionStillCurrent());
     try {
       final res = await _api.get('/driver/intercity/active');
       final active = List<dynamic>.from(res.data as List)
@@ -2477,9 +2525,19 @@ class _DriverHomePageState extends State<DriverHomePage>
         (item) => (item['id'] ?? '').toString() == id,
         orElse: () => <String, dynamic>{},
       );
-      if (!mounted || readEpoch != _intercityStatusReadEpoch ||
-          (selectionStillCurrent != null && !selectionStillCurrent())) {
+      if (!canApply()) return;
+      if (request.isNotEmpty &&
+          _activeOrderIsIntercity &&
+          _activeOrder?['id']?.toString() == id &&
+          intercityStatusWouldRegress(_activeOrder?['status'], request['status'])) {
+        if (requestedStatus != null) {
+          setState(() => _message = 'Статус уточняется. Последнее подтверждённое состояние сохранено.');
+        }
         return;
+      }
+      _intercityStatusLastAppliedRead[readKey] = readSequence;
+      if (_intercityStatusLastAppliedRead.length > 64) {
+        _intercityStatusLastAppliedRead.remove(_intercityStatusLastAppliedRead.keys.first);
       }
       if (requestedStatus != null && request.isEmpty) {
         // The active list cannot distinguish cancellation/completion from an
@@ -2520,10 +2578,7 @@ class _DriverHomePageState extends State<DriverHomePage>
       _openLinkedChatIfNeeded(request);
       unawaited(_syncActiveRoutePolyline(request));
     } catch (e) {
-      if (!mounted || readEpoch != _intercityStatusReadEpoch ||
-          (selectionStillCurrent != null && !selectionStillCurrent())) {
-        return;
-      }
+      if (!canApply()) return;
       setState(() => _message = errorMessageRu(e));
     }
   }
@@ -2792,7 +2847,10 @@ class _DriverHomePageState extends State<DriverHomePage>
         // Use the actual state, not the requested state, including a terminal
         // result returned by an already completed/cancelled request.
         final observedStatus = _activeOrder?['status']?.toString();
-        if (observedStatus != initialStatus && observedStatus != result.status) {
+        final returnedTerminal = result.status == 'COMPLETED' || result.status == 'CANCELLED';
+        if (!returnedTerminal &&
+            (intercityStatusWouldRegress(observedStatus, result.status) ||
+                (observedStatus != initialStatus && observedStatus != result.status))) {
           // A newer poll has already observed a different state while this
           // response was in flight. Reconcile instead of going backwards.
           await _loadActiveIntercityById(id,
@@ -2802,7 +2860,8 @@ class _DriverHomePageState extends State<DriverHomePage>
         }
         _intercityStatusReadEpoch++;
         status = result.status!;
-        if (status == 'COMPLETED' || status == 'CANCELLED') {
+        if (returnedTerminal) {
+          _rememberConfirmedTerminalIntercity(id);
           setState(() {
             _activeOrder = null;
             _activeRoutePolyline = [];
