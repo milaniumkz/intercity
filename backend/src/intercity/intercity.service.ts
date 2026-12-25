@@ -908,7 +908,10 @@ export class IntercityService {
     }
 
     const current = (request.status || "").toString().toUpperCase();
-    if (["COMPLETED", "CANCELLED"].includes(current)) {
+    // A successful write whose response was lost may be retried. Returning
+    // the already-committed same state is not a new transition; ownership and
+    // target validation have already been enforced above.
+    if (current === target || ["COMPLETED", "CANCELLED"].includes(current)) {
       return request;
     }
 
@@ -968,8 +971,14 @@ export class IntercityService {
           throw error;
         }
       }
-      const changed = await tx.intercityRequest.updateMany({ where: { id: requestId, status: current }, data: { status: target } });
-      if (changed.count !== 1) throw new BadRequestException('Request status changed. Refresh the request.');
+      const changed = await tx.intercityRequest.updateMany({ where: { id: requestId, selectedDriverId: driverUserId, status: current }, data: { status: target } });
+      if (changed.count !== 1) {
+        const latest = await tx.intercityRequest.findUniqueOrThrow({where:{id:requestId}});
+        if (latest.selectedDriverId === driverUserId && latest.status === target) {
+          return {request: latest, changed: false};
+        }
+        throw new BadRequestException('Request status changed. Refresh the request.');
+      }
       if (target === 'IN_PROGRESS') {
         const profile = await tx.driverProfile.findUnique({where:{userId:driverUserId}});
         if (profile) await startTripVerification(tx,'INTERCITY',request,profile.id,driverUserId);
@@ -984,10 +993,10 @@ export class IntercityService {
         await this.restoreCancelledRouteSeats(tx, request);
         await tx.tripVerification.updateMany({where:{id:`INTERCITY:${requestId}`,status:'PENDING'},data:{status:'CANCELLED'}});
       }
-      return tx.intercityRequest.findUniqueOrThrow({where:{id:requestId}});
+      return {request: await tx.intercityRequest.findUniqueOrThrow({where:{id:requestId}}), changed: true};
     });
-    void this.push?.sendIntercityStatusToPassenger(requestId, target).catch(() => false);
-    return updated;
+    if (updated.changed) void this.push?.sendIntercityStatusToPassenger(requestId, target).catch(() => false);
+    return updated.request;
   }
 
   private async restoreCancelledRouteSeats(tx: any, request: Record<string, any>) {
