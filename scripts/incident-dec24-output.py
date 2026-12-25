@@ -1,0 +1,27 @@
+import sys,re
+ROUTES={"POST /api/orders":"trips","GET /api/orders/my":"trips","GET /api/orders/active":"trips","GET /api/orders/:id":"trips","POST /api/orders/:id/offers":"trips","POST /api/orders/offers/:offerId/accept":"trip_status","POST /api/orders/:id/cancel":"trip_status","POST /api/orders/:id/status":"trip_status","PATCH /api/orders/:id/status":"trip_status","POST /api/intercity/requests":"trips","GET /api/intercity/requests/open":"trips","GET /api/intercity/requests/my":"trips","GET /api/intercity/requests/:id":"trips","POST /api/intercity/requests/:id/offers":"trips","POST /api/intercity/requests/:id/accept-passenger-price":"trip_status","POST /api/intercity/offers/:offerId/accept":"trip_status","POST /api/intercity/requests/:id/status":"trip_status","POST /api/intercity/requests/:id/cancel":"trip_status","GET /api/driver/intercity/active":"trips","GET /api/driver/orders/nearby":"trips","GET /api/driver/orders/active":"trips","GET /api/driver/orders/auction":"trips","GET /api/driver/intercity/matching":"trips","POST /api/driver/orders/:id/accept":"trip_status","POST /api/driver/orders/:id/reject":"trip_status"}
+REASONS=set(["invalid_status","invalid_transition","concurrent_status","passenger_active","accepted_offer_price","active_driver_order","invalid_route_points","invalid_price","stale_price","stale_time","not_available","driver_guard","insufficient_seats","insufficient_balance","invalid_request","invalid_departure","terminal","duplicate_offer","self_offer","price_rule","top_priority","tariff_configuration","missing_reason","unclassified"])
+WINDOWS={"w1","w2","w3"}
+rows=[]
+try:
+ for line in sys.stdin:
+  p=line.rstrip("\n").split("\t")
+  if p[0]=="G":
+   if len(p)!=11:raise ValueError()
+   _,w,component,route,reason,*values=p
+   if w not in WINDOWS or ROUTES.get(route)!=component or reason not in REASONS:raise ValueError()
+   if not all(re.fullmatch("[0-9]{1,8}",v) for v in values):raise ValueError()
+   n,distinct,linked,prior,aborted,later=map(int,values)
+   if n<1 or distinct>n or linked>n or max(prior,aborted,later)>linked:raise ValueError()
+  elif p[0]=="V":
+   if len(p)!=4 or p[1] not in WINDOWS or not re.fullmatch("(?:[0-9a-f]{40}|unknown)",p[2]) or not re.fullmatch("[0-9]{1,8}",p[3]):raise ValueError()
+  elif p[0]=="R":
+   if len(p)!=3 or p[1] not in {"current","backend"} or not re.fullmatch("(?:[0-9a-f]{40}|unknown)",p[2]):raise ValueError()
+  else:raise ValueError()
+  rows.append(line.rstrip("\n"))
+  if len(rows)>2000:raise ValueError()
+ if {p.split("\t")[1] for p in rows if p.startswith("V\t")}!=WINDOWS:raise ValueError()
+except (ValueError,IndexError):
+ print("Aggregate validation failed",file=sys.stderr)
+ sys.exit(1)
+print("\n".join(rows))
