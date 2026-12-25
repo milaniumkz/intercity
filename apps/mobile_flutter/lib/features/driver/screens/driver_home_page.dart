@@ -2521,7 +2521,9 @@ class _DriverHomePageState extends State<DriverHomePage>
       unawaited(_syncActiveRoutePolyline(request));
     } catch (e) {
       if (!mounted || readEpoch != _intercityStatusReadEpoch ||
-          (selectionStillCurrent != null && !selectionStillCurrent())) return;
+          (selectionStillCurrent != null && !selectionStillCurrent())) {
+        return;
+      }
       setState(() => _message = errorMessageRu(e));
     }
   }
@@ -2729,7 +2731,9 @@ class _DriverHomePageState extends State<DriverHomePage>
       } else {
         await _loadOrderById(id);
       }
-      if (_activeOrder != null && _activeOrder?['id']?.toString() != id) return;
+      if (_activeOrder != null && _activeOrder?['id']?.toString() != id) {
+        return;
+      }
       if (!_activeOrderIsIntercity &&
           _activeOrder?['status'] == 'IN_PROGRESS') {
         unawaited(_loadNearby(silent: true));
