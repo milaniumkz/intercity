@@ -4,6 +4,8 @@ const {matchesIntercityOrigin}=require('../dist/src/common/intercity-origin-expa
 const {IntercityService}=require('../dist/src/intercity/intercity.service');
 test('city-only Novosibirsk pickup resolves locally, unknown and ambiguous cities do not',()=>{
  const p=intercityCityPoint('Новосибирск, Россия');assert(p&&p.lat>54&&p.lat<56&&p.lng>82&&p.lng<84);assert.equal(intercityCityPoint('несуществующий город'),null);assert.equal(intercityCityPoint(''),null);
+ assert(intercityCityPoint('Алматы').lat>43 && intercityCityPoint('Алматы').lat<44);
+ assert.equal(intercityCityPoint('Ивановка'),null);
 });
 test('missing coordinates and stale GPS use the selected city but fresh GPS keeps the radius',()=>{
  const now=new Date();const request={fromCity:'Новосибирск, Россия',toCity:'Усть-Каменогорск',fromLat:55.03,fromLng:82.92};
