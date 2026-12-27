@@ -469,6 +469,8 @@ export class OrdersService {
         if (!isAdmin && !isPassengerOwner && !isAssignedDriver && !isOfferDriver) {
             throw new ForbiddenException('Access denied to this order');
         }
+        if (['CREATED', 'SEARCHING_DRIVER'].includes(order.status) &&
+            await russiaCommissionPromotionActive(this.prisma, order.currency)) order.commissionAmount = 0;
         const details = isPassengerOwner && order.driverId &&
             ['DRIVER_ASSIGNED', 'DRIVER_EN_ROUTE', 'DRIVER_ARRIVED', 'IN_PROGRESS'].includes(order.status) &&
             (directPaymentMethods as readonly string[]).includes(order.paymentMethod)

@@ -35,3 +35,9 @@ test('Russian city online and dispatch minimums are waived, Kazakhstan minimum r
  assert.equal(await driver.getDriverMinOnlineBalance('RUB'),0);assert.equal(await orders.getDriverMinOnlineBalance('RUB'),0);assert.equal((await dispatch.getSettings()).driverMinOnlineBalanceRub,0);
  assert.equal(await driver.getDriverMinOnlineBalance('KZT'),100);
 });
+test('open city order displays zero without persisting a discount beyond the promotion',async()=>{
+ const db=database();const stored={id:'city',passengerId:'owner',driverId:null,status:'CREATED',currency:'RUB',commissionAmount:300,offers:[],passenger:{id:'owner'}};db.order={findUnique:async()=>({...stored})};const service=new OrdersService(db,{}, {},{});
+ assert.equal((await service.getOrder('city',{userId:'owner'})).commissionAmount,0);assert.equal(stored.commissionAmount,300);
+ db.settings[RUSSIA_COMMISSION_PROMOTION_KEY]=JSON.stringify({startsAt:'2020-01-01',endsAt:'2020-01-02'});
+ assert.equal((await service.getOrder('city',{userId:'owner'})).commissionAmount,300);
+});

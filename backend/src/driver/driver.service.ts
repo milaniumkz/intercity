@@ -2,7 +2,7 @@ import { driverReviewDocuments } from '../common/driver-review-documents';
 import { APP_UI_KEY, requireAppBookingEnabled } from '../common/app-ui-settings';
 import { intercityRouteCityFilters, intercityRouteCityKey, intercityRouteEndpointFilters, intercityRouteEndpointsMatch } from '../common/intercity-route-city';
 import { debitOrderCommission } from '../common/order-commission';
-import { russiaCommissionPromotionActive } from '../common/russia-commission-promotion';
+import { RUSSIA_COMMISSION_PROMOTION_KEY, russiaCommissionPromotionActive, russiaCommissionPromotionAt } from '../common/russia-commission-promotion';
 import { CITY_NOTIFICATION_RADIUS_KM, cityOfferDistanceKm } from '../common/city-order-notification';
 import { pendingMarketOfferWhere, requireNoOtherDriverOffer } from '../common/pending-driver-offer';
 import { DRIVER_ORDER_FEED_LATITUDE_RANGE, DRIVER_ORDER_FEED_RADIUS_KM } from '../common/driver-order-feed';
@@ -649,6 +649,7 @@ export class DriverService {
             const rankScore = (ratingAvg * 10) + activityScore - (distanceKm * 5);
             return {
                 ...order,
+                ...(russiaCommissionPromotionAt(settings.find(setting => setting.key === RUSSIA_COMMISSION_PROMOTION_KEY)?.value, order.currency) ? { commissionAmount: 0 } : {}),
                 deliveryRecipientContact: null,
                 hasUnconfirmedLocation: !hasCoords || (order as any).hasUnconfirmedLocation === true,
                 distanceKm,
