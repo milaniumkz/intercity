@@ -18,3 +18,20 @@ test('unknown city with missing coordinates is rejected before a request can be 
  const service=new IntercityService(p,{}, {},{},{});
  await assert.rejects(service.createRequest('fixture',{requestType:'INTERCITY',fromCity:'несуществующий город',toCity:'Омск',date:new Date(Date.now()+86400000),price:1000}),/Выберите город отправления/);
 });
+const database=process.env.DISPATCH_TEST_DATABASE_URL;
+test('driver feed returns all three same-city requests with stale GPS and no active routes',{skip:!database},async()=>{
+ const {PrismaClient}=require('@prisma/client');const {randomUUID}=require('node:crypto');const {DriverService}=require('../dist/src/driver/driver.service');
+ const url=new URL(database);assert.equal(url.hostname,'127.0.0.1');assert.equal(url.pathname,'/dispatch_test');const p=new PrismaClient({datasources:{db:{url:database}}});const rollback=Error('rollback fixture');
+ try{await assert.rejects(p.$transaction(async tx=>{
+ const db=new Proxy(tx,{get:(target,key)=>key==='$transaction'?fn=>fn(db):target[key]});
+ const city=await tx.city.create({data:{name:'QA Новосибирск '+randomUUID(),lat:55.03,lng:82.92}});
+ const user=async role=>{const id=randomUUID();return tx.user.create({data:{phone:'qa:'+id,name:'Fixture',password:'fixture',refCode:id,refLink:'',cityId:city.id,role}})};
+ const driver=await user('DRIVER'),passenger=await user('PASSENGER');const profile=await tx.driverProfile.create({data:{userId:driver.id,status:'ACTIVE',acceptIntercity:true}});
+ await tx.driverOnline.create({data:{driverId:profile.id,cityId:city.id,isOnline:false,lastLat:54.96,lastLng:82.83,lastLocationAt:new Date(Date.now()-20*60000)}});
+ const requests=[];for(const price of [4000,6100,30000])requests.push(await tx.intercityRequest.create({data:{passengerId:passenger.id,fromCity:city.name+', Россия',toCity:'Усть-Каменогорск',fromLat:price===30000?null:55.03,fromLng:price===30000?null:82.92,date:new Date(Date.now()+86400000),price,status:'OPEN',requestType:'INTERCITY'}}));
+ const service=new DriverService(db,{});let feed=await service.getMatchingIntercityRequests(driver.id);assert(requests.every(r=>feed.some(x=>x.id===r.id)));
+ await tx.driverOnline.update({where:{driverId:profile.id},data:{lastLat:60,lastLng:90,lastLocationAt:new Date()}});
+ feed=await service.getMatchingIntercityRequests(driver.id);assert(!feed.some(r=>r.id===requests[0].id));assert(feed.some(r=>r.id===requests[2].id));
+ throw rollback;
+ },{timeout:30000}),e=>e===rollback);}finally{await p.$disconnect()}
+});
