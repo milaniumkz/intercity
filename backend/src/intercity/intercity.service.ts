@@ -11,6 +11,7 @@ import {notifyTripChat} from '../common/trip-chat-notification';
 import {reviseDriverRating,ratingReviewHint} from '../common/driver-rating-review';
 import {routeMatchesRequestSchedule} from '../common/driver-route-schedule';
 import { matchesIntercityOrigin } from '../common/intercity-origin-expansion';
+import { intercityCityPoint } from '../common/intercity-city-point';
 import { bonusPart, lockPassengerBonusWallet, settleBonusRidePayment } from '../common/bonus-ride-payment';
 import { driverPerformance } from '../common/driver-performance';
 import { ensureRouteTopWindow, canSeePriorityRequest } from '../common/driver-route-top';
@@ -242,8 +243,13 @@ export class IntercityService {
       data.paymentMethod,
       requestType,
     );
-    const fromLat = this.coerceNullableNumber(data.fromLat);
-    const fromLng = this.coerceNullableNumber(data.fromLng);
+    const cityPoint = requestType === 'INTERCITY' && (data.fromLat == null || data.fromLng == null)
+      ? intercityCityPoint(data.fromCity) : null;
+    const fromLat = cityPoint?.lat ?? this.coerceNullableNumber(data.fromLat);
+    const fromLng = cityPoint?.lng ?? this.coerceNullableNumber(data.fromLng);
+    if (requestType === 'INTERCITY' && (fromLat == null || fromLng == null)) {
+      throw new BadRequestException('Выберите город отправления из списка или укажите точку подачи на карте');
+    }
     const toLat = this.coerceNullableNumber(data.toLat);
     const toLng = this.coerceNullableNumber(data.toLng);
     const fromAddressLabel =
@@ -278,6 +284,7 @@ export class IntercityService {
       throw new BadRequestException("Delivery item description is required");
     }
     const hasUnconfirmedLocation =
+      cityPoint != null ||
       data.hasUnconfirmedLocation === true ||
       fromSource === "MANUAL" ||
       toSource === "MANUAL" ||
@@ -1100,7 +1107,7 @@ export class IntercityService {
   ) {
     const profile = await db.driverProfile.findUnique({
       where: { userId: driverUserId },
-      select: { id: true, online: true, user: { select: { blockedAt: true } } },
+      select: { id: true, online: { include: { city: true } }, user: { select: { blockedAt: true, city: true } } },
     });
     if (!profile) throw new NotFoundException("Driver profile not found");
     const routes = await db.driverIntercityRoute.findMany({
@@ -1128,7 +1135,7 @@ export class IntercityService {
       if ((alert && !alert.dismissedAt) ||
           matchesIntercityOrigin(request,
             request.originExpandedAt ? routes.filter(route => route.seatsAvailable > 0) : [],
-            profile.online, new Date())) {
+            profile.online, new Date(), profile.online?.city?.name ?? profile.user.city?.name)) {
         return true;
       }
     }

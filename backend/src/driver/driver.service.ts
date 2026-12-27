@@ -745,6 +745,10 @@ export class DriverService {
                 requestType: 'INTERCITY', date: { gt: now },
                 passengerId: { not: driverUserId },
                 OR: [
+                    ...(homeCity ? [{ AND: [
+                        { OR: intercityRouteCityFilters(homeCity).map(fromCity => ({ fromCity })) },
+                        ...(position ? [{ OR: [{ fromLat: null }, { fromLng: null }] }] : []),
+                    ] }] : []),
                     ...(nearbyBounds ? [{ fromLat: nearbyBounds.lat, fromLng: nearbyBounds.lng }] : []),
                     ...(origins.length ? [{ originExpandedAt: { not: null }, OR: origins }] : []),
                     { originAlerts: { some: { driverUserId, dismissedAt: null } } },
@@ -773,7 +777,7 @@ export class DriverService {
             const broadened = request.originExpandedAt != null;
             const expanded = request.requestType === 'INTERCITY' &&
                 request.date > now && request.passengerId !== driverUserId &&
-                (notified || matchesIntercityOrigin(request, broadened ? routes : [], online, now));
+                (notified || matchesIntercityOrigin(request, broadened ? routes : [], online, now, homeCity));
             if (routeTypes.includes(request.requestType)) {
                 const exactRoutes = routes.filter(route => routeMatchesRequestSchedule(route, request) &&
                     intercityRouteEndpointsMatch(route, request));
