@@ -4,6 +4,7 @@ import { CITY_AUCTION_ACCEPT_GRACE_MS, CITY_AUCTION_INVITE_MS } from './city-auc
 import { driverActivityEnabled, driverPriority, DRIVER_ACTIVITY_RULES } from '../common/driver-performance';
 import { applyDriverActivity, driverOfferActivityKey } from '../common/driver-activity';
 import { moneyField } from '../common/currency';
+import { RUSSIA_COMMISSION_PROMOTION_KEY, russiaCommissionPromotionAt } from '../common/russia-commission-promotion';
 import { Injectable, Logger, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
 import { RealtimeService } from '../realtime/realtime.service';
@@ -417,7 +418,7 @@ export class AutoDispatchService implements OnModuleInit, OnModuleDestroy {
             referralPercent: parseFloat(settingsMap['referralPercent'] || '10'),
             cityAutoAssignEnabled: (settingsMap['cityAutoAssignEnabled'] || 'false').toLowerCase() === 'true',
             driverMinOnlineBalance: this.parsePositiveNumber(settingsMap['driverMinOnlineBalance'], 100),
-            driverMinOnlineBalanceRub: this.parsePositiveNumber(settingsMap['driverMinOnlineBalanceRub'], 100),
+            driverMinOnlineBalanceRub: russiaCommissionPromotionAt(settingsMap[RUSSIA_COMMISSION_PROMOTION_KEY], 'RUB') ? 0 : this.parsePositiveNumber(settingsMap['driverMinOnlineBalanceRub'], 100),
         };
     }
 

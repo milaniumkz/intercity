@@ -12,6 +12,7 @@ import {reviseDriverRating,ratingReviewHint} from '../common/driver-rating-revie
 import {routeMatchesRequestSchedule} from '../common/driver-route-schedule';
 import { matchesIntercityOrigin } from '../common/intercity-origin-expansion';
 import { intercityCityPoint } from '../common/intercity-city-point';
+import { russiaCommissionPromotionActive } from '../common/russia-commission-promotion';
 import { bonusPart, lockPassengerBonusWallet, settleBonusRidePayment } from '../common/bonus-ride-payment';
 import { driverPerformance } from '../common/driver-performance';
 import { ensureRouteTopWindow, canSeePriorityRequest } from '../common/driver-route-top';
@@ -1017,6 +1018,7 @@ export class IntercityService {
       select: { amount: true },
     });
     if (debit || request.requestType === 'INTERCITY') return Number(debit?.amount ?? 0);
+    if (await russiaCommissionPromotionActive(tx, request.currency, request.acceptedAt ?? new Date())) return 0;
     const offer = request.selectedOfferId ? await tx.intercityOffer.findUnique({where:{id:request.selectedOfferId}}) : null;
     const price = Number(offer?.price ?? request.price);
     const setting = await tx.appSettings.findUnique({where:{key:'orderCommissionPercent'}});
@@ -1221,6 +1223,7 @@ export class IntercityService {
     request: Record<string, any>,
     db: Pick<PrismaService, 'appSettings'> = this.prisma,
   ) {
+    if (await russiaCommissionPromotionActive(db, request.currency)) return 0;
     const rub = request['currency'] === 'RUB';
     const seats = Math.max(1, Math.trunc(Number(request.seats) || 1));
     const distanceKm = this.haversineKm(

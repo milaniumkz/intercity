@@ -1,4 +1,5 @@
 import { APP_UI_KEY, requireAppBookingEnabled } from '../common/app-ui-settings';
+import { russiaCommissionPromotionActive } from '../common/russia-commission-promotion';
 import { CITY_NOTIFICATION_RADIUS_KM, cityOfferDistanceKm } from '../common/city-order-notification';
 import { requireNoOtherDriverOffer } from '../common/pending-driver-offer';
 import { readPassengerMinPrice, requirePassengerMinPrice } from '../common/passenger-min-price';
@@ -1163,6 +1164,7 @@ export class OrdersService {
     }
 
     private async getDriverMinOnlineBalance(currency = 'KZT'): Promise<number> {
+        if (await russiaCommissionPromotionActive(this.prisma, currency)) return 0;
         const setting = await this.prisma.appSettings.findUnique({
             where: { key: currency === 'RUB' ? 'driverMinOnlineBalanceRub' : 'driverMinOnlineBalance' },
         });

@@ -1,6 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import { Order, Prisma } from '@prisma/client';
 import { consumeLockedBonus, moneyField } from './currency';
+import { russiaCommissionPromotionActive } from './russia-commission-promotion';
 
 export async function debitOrderCommission(
     tx: Prisma.TransactionClient,
@@ -12,6 +13,11 @@ export async function debitOrderCommission(
     await tx.wallet.updateMany({ where: { userId: driverUserId }, data: { [field]: { increment: 0 } } });
     const idempotencyKey = `order-commission:${order.id}:driver:${driverUserId}`;
     if (await tx.walletTransaction.findFirst({ where: { idempotencyKey }, select: { id: true } })) return;
+    if (await russiaCommissionPromotionActive(tx, order.currency)) {
+        if (order.commissionAmount !== 0) await tx.order.update({ where: { id: order.id }, data: { commissionAmount: 0 } });
+        order.commissionAmount = 0;
+        return;
+    }
 
     let amount = order.commissionAmount;
     if (amount == null || amount < 0) {
