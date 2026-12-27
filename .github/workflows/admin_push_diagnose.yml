@@ -1,4 +1,4 @@
-name: Inspect admin push delivery counts
+name: Inspect driver feed visibility
 on:
   push:
     branches: [main]
@@ -38,71 +38,7 @@ jobs:
           ssh "$VPS_USER@$VPS_HOST" bash -s -- "$GITHUB_RUN_ID" <<'REMOTE'
           set -euo pipefail
           docker exec -i intercity-backend node <<'JS'
-          const {PrismaClient}=require('@prisma/client');const db=new PrismaClient();
-          (async () => {
-            const since = new Date(Date.now() - 86400000);
-            const driverAlerts = { category: 'driver', createdAt: { gte: since } };
-            const [web, native, technicalWeb, events, receipts] = await Promise.all([
-              db.adminWebPushSubscription.count({where:{user:{role:'ADMIN',blockedAt:null}}}),
-              db.panelNativePush.groupBy({by:['audience'],_count:true}),
-              db.techPush.count(),
-              db.adminAttention.count({where:driverAlerts}),
-              db.adminAttentionReceipt.findMany({where:{alert:driverAlerts},select:{audience:true,deviceId:true,pushAt:true,lastError:true}}),
-            ]);
-            const nativeDevices = new Set((await db.panelNativePush.findMany({select:{id:true}})).map(device => device.id));
-            const grouped = {};
-            for (const item of receipts) {
-              if (item.deviceId.startsWith('read:')) continue;
-              const key = item.audience + (nativeDevices.has(item.deviceId) ? '_NATIVE' : '_WEB');
-              const stats = grouped[key] ??= { accepted: 0, failed: 0, pending: 0 };
-              stats[item.pushAt ? 'accepted' : item.lastError ? 'failed' : 'pending']++;
-            }
-            console.log('DRIVER_PUSH', JSON.stringify({ web, native, technicalWeb, events, receipts: grouped }));
-          })().catch(() => { console.error('DRIVER_PUSH_DIAGNOSIS_FAILED'); process.exitCode = 1; })
-            .finally(() => db.$disconnect());
-          JS
-          REMOTE
-      - name: Send requested browser push test
-        if: inputs.send_test
-        env:
-          VPS_HOST: ${{ secrets.VPS_HOST }}
-          VPS_USER: ${{ secrets.VPS_USER }}
-        run: |
-          ssh "$VPS_USER@$VPS_HOST" bash -s <<'REMOTE'
-          set -euo pipefail
-          docker exec -i intercity-backend node <<'JS'
-          const { PrismaClient } = require('@prisma/client');
-          const { readFile } = require('node:fs/promises');
-          const { join } = require('node:path');
-          const webpush = require('web-push');
-          const db = new PrismaClient();
-
-          async function run() {
-            const subscriptions = await db.adminWebPushSubscription.findMany({
-              where: { user: { role: 'ADMIN', blockedAt: null } },
-              select: { subscription: true },
-              take: 2,
-            });
-            if (subscriptions.length !== 1) {
-              console.log(subscriptions.length ? 'TEST_MULTIPLE_SUBSCRIPTIONS' : 'TEST_NO_SUBSCRIPTIONS');
-              return;
-            }
-            const keys = JSON.parse(await readFile(join(process.env.TECH_STORAGE_DIR, 'admin-webpush.json'), 'utf8'));
-            const result = await webpush.sendNotification(subscriptions[0].subscription, JSON.stringify({
-              title: 'InterCity — проверка push',
-              body: 'Тестовое уведомление из админки.',
-              url: '/#/attention',
-              tag: 'admin-push-test',
-            }), {
-              vapidDetails: { subject: 'https://admin.intercity.89-207-255-27.sslip.io', ...keys },
-              TTL: 120, urgency: 'high', timeout: 10000,
-            });
-            console.log('TEST_ACCEPTED', result.statusCode);
-          }
-
-          run().catch(error => {
-            console.error('TEST_FAILED', Number.isInteger(error?.statusCode) ? error.statusCode : 'transport');
-            process.exitCode = 1;
-          }).finally(() => db.$disconnect());
+          const {PrismaClient}=require('@prisma/client');const p=new PrismaClient();
+          (async()=>{const u=await p.user.findFirst({where:{phone:{contains:'9939537211'}},select:{id:true,blockedAt:true,city:{select:{name:true}},driverProfile:{include:{online:true,intercityRoutes:true,serviceStats:true}}}});if(!u){console.log('DRIVER_NOT_FOUND');return}const d=u.driverProfile;console.log('DRIVER',JSON.stringify({id:u.id,blocked:!!u.blockedAt,city:u.city,status:d?.status,intercity:d?.acceptIntercity,delivery:d?.acceptDelivery,online:d?.online,routes:d?.intercityRoutes,stats:d?.serviceStats}));const requests=await p.intercityRequest.findMany({where:{status:'OPEN',OR:[{fromCity:{contains:'Новосибирск',mode:'insensitive'}},{passenger:{phone:{contains:'7054171838'}}}]},select:{id:true,fromCity:true,toCity:true,fromLat:true,fromLng:true,date:true,createdAt:true,status:true,requestType:true,seats:true,price:true,originExpandedAt:true,originAlerts:{where:{driverUserId:u.id}},offers:{where:{driverId:u.id},select:{status:true,isDirect:true}}}});console.log('REQUESTS',JSON.stringify(requests));})().catch(e=>{console.error(e.message);process.exitCode=1}).finally(()=>p.$disconnect());
           JS
           REMOTE
