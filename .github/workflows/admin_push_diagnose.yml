@@ -38,15 +38,8 @@ jobs:
           ssh "$VPS_USER@$VPS_HOST" bash -s -- "$GITHUB_RUN_ID" <<'REMOTE'
           set -euo pipefail
           echo "DEPLOYED $(cat /opt/intercity/current_commit)"
-          backup="/opt/intercity/backups/request-origin-$(date -u +%Y%m%d-%H%M%S)"
-          mkdir -p "$backup"; chmod 700 "$backup"
-          docker exec intercity-postgres sh -c 'exec pg_dump -Fc -U "$POSTGRES_USER" -d "$POSTGRES_DB"' > "$backup/database.dump"
-          test -s "$backup/database.dump"
-          docker exec -i intercity-postgres pg_restore --list < "$backup/database.dump" > "$backup/contents.txt"
-          test -s "$backup/contents.txt"
-          echo "DATABASE_BACKUP_VERIFIED"
           docker exec -i intercity-backend node <<'JS'
-          const {PrismaClient}=require('@prisma/client');const fs=require('fs');const {cityCatalog}=require('./dist/src/geo/combined-city-catalog');const p=new PrismaClient();
-          (async()=>{const id='af9ca1d7-0a7a-427c-a748-c4567bc4af26';const before=await p.intercityRequest.findUniqueOrThrow({where:{id}});if(before.status!=='OPEN'||before.price!==30000||before.fromCity!=='Новосибирск, Россия')throw Error('Request changed; stop');const city=cityCatalog.find(c=>c.name==='Новосибирск'&&c.countryCode==='RU');if(!city)throw Error('City missing');fs.writeFileSync('/app/uploads/.request-origin-backup-'+id+'.json',JSON.stringify(before),{mode:0o600});const result=await p.intercityRequest.updateMany({where:{id,status:'OPEN',price:30000,fromLat:null,fromLng:null},data:{fromLat:city.lat,fromLng:city.lng,hasUnconfirmedLocation:true}});const after=await p.intercityRequest.findUniqueOrThrow({where:{id}});if(after.fromLat!==city.lat||after.fromLng!==city.lng)throw Error('Coordinate verification failed');console.log('ORIGIN_FIXED',JSON.stringify({id,changed:result.count,lat:after.fromLat,lng:after.fromLng,approximate:after.hasUnconfirmedLocation}));})().catch(e=>{console.error(e.message);process.exitCode=1}).finally(()=>p.$disconnect());
+          const {PrismaClient}=require('@prisma/client');const fs=require('fs');const {DriverService}=require('./dist/src/driver/driver.service');const p=new PrismaClient();
+          (async()=>{const id='af9ca1d7-0a7a-427c-a748-c4567bc4af26';const old='/app/uploads/.request-origin-backup-'+id+'.json';const dir=process.env.TECH_STORAGE_DIR||'/app/technical-data';if(fs.existsSync(old)){fs.mkdirSync(dir+'/request-backups',{recursive:true,mode:0o700});fs.renameSync(old,dir+'/request-backups/'+id+'.json');console.log('REQUEST_BACKUP_PRIVATE')}const u=await p.user.findFirstOrThrow({where:{phone:{contains:'9939537211'}},select:{id:true}});const request=await p.intercityRequest.findUniqueOrThrow({where:{id},select:{fromLat:true,fromLng:true,status:true,hasUnconfirmedLocation:true}});console.log('REQUEST_ORIGIN',JSON.stringify(request));const service=new DriverService(p,{});const feed=await service.getMatchingIntercityRequests(u.id);const expected=['45c3d8e7-f45e-414f-b184-dc2cf12aa37a','62b82ff6-b7ec-499a-88e0-ce47817111c0',id];console.log('DRIVER_FEED',JSON.stringify(feed.map(r=>({id:r.id,price:r.price,fromCity:r.fromCity}))));console.log('ALL_THREE_VISIBLE',expected.every(id=>feed.some(r=>r.id===id)));})().catch(e=>{console.error(e.message);process.exitCode=1}).finally(()=>p.$disconnect());
           JS
           REMOTE
