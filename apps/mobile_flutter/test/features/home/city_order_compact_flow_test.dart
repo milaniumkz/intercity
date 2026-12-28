@@ -147,6 +147,29 @@ Future<GoRouter> _open(WidgetTester tester, _FlowApi api,
 }
 
 void main() {
+  testWidgets('city booking clears a selected address and has no root back button',
+      (tester) async {
+    final api = _FlowApi();
+    final router = await _open(tester, api, auction: true);
+    expect(find.byTooltip('К выбору режима'), findsNothing);
+
+    final destination = find.byKey(const ValueKey('city-address-to'));
+    expect(tester.widget<TextField>(destination).controller!.text, isNotEmpty);
+    final clear = find.byTooltip('Очистить адрес назначения');
+    await tester.ensureVisible(clear);
+    await tester.tap(clear);
+    await tester.pumpAndSettle();
+
+    expect(tester.widget<TextField>(destination).controller!.text, isEmpty);
+    expect(find.byTooltip('Очистить адрес назначения'), findsNothing);
+    expect(tester.widget<TextField>(find.byKey(const ValueKey('city-address-from')))
+        .controller!.text, isNotEmpty);
+    expect(router.routeInformationProvider.value.uri.path, '/order/auction');
+    expect(api.orders, isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+
   testWidgets(
       'bonus checkbox sends partial bonus payment with a cash remainder',
       (tester) async {

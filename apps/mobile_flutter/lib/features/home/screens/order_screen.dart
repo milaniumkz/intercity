@@ -3400,7 +3400,7 @@ class _OrderScreenState extends State<OrderScreen> {
                     }
                   })
               : null,
-          onBack: () => context.go('/order'),
+          onClearAddress: (from) => _clearAddressField(isFrom: from),
         )));
   }
 
@@ -3628,7 +3628,7 @@ class _OrderScreenState extends State<OrderScreen> {
               padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
               child: Row(
                 children: [
-                  _homeIconButton(Icons.arrow_back_rounded),
+                  if (context.canPop()) _homeIconButton(Icons.arrow_back_rounded),
                   const Expanded(
                     child: Text(
                       'Заказ поездки',
@@ -4344,7 +4344,10 @@ class _OrderScreenState extends State<OrderScreen> {
               children: [
                 Row(
                   children: [
-                    _homeIconButton(Icons.arrow_back_rounded),
+                    if (_routeStage('class'))
+                      _homeIconButton(Icons.arrow_back_rounded)
+                    else
+                      const SizedBox(width: 46),
                     const Expanded(
                       child: Text(
                         'Новый заказ',
@@ -4758,6 +4761,10 @@ class _OrderScreenState extends State<OrderScreen> {
                     suffixIcon: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
+                        _clearAddressButton(_manualAddressController, () {
+                          _manualAddressController.clear();
+                          _clearAddressField(isFrom: _manualAddressForFrom);
+                        }),
                         IconButton(
                           tooltip: 'Указать на карте',
                           onPressed: () => _pickBoardAddressOnMap(
@@ -5709,7 +5716,6 @@ class _OrderScreenState extends State<OrderScreen> {
               children: [
                 Row(
                   children: [
-                    _homeIconButton(Icons.arrow_back_rounded),
                     const Expanded(
                       child: Text(
                         'Межгород',
@@ -5717,7 +5723,6 @@ class _OrderScreenState extends State<OrderScreen> {
                         style: TextStyle(fontWeight: FontWeight.w900),
                       ),
                     ),
-                    const SizedBox(width: 46),
                   ],
                 ),
                 const SizedBox(height: 22),
@@ -6398,10 +6403,9 @@ class _OrderScreenState extends State<OrderScreen> {
                   ),
                 ),
               ),
-              Icon(
-                Icons.cancel_outlined,
-                color: theme.colorScheme.onSurfaceVariant,
-                size: 19,
+              _clearAddressButton(
+                isFrom ? _fromController : _toController,
+                () => _clearAddressField(isFrom: isFrom),
               ),
             ],
           ),
@@ -7862,6 +7866,20 @@ class _OrderScreenState extends State<OrderScreen> {
     );
   }
 
+  Widget _clearAddressButton(
+      TextEditingController controller, VoidCallback onClear) {
+    return ValueListenableBuilder<TextEditingValue>(
+      valueListenable: controller,
+      builder: (context, value, _) => value.text.isEmpty
+          ? const SizedBox.shrink()
+          : IconButton(
+              tooltip: 'Очистить адрес',
+              onPressed: onClear,
+              icon: const Icon(Icons.close_rounded),
+            ),
+    );
+  }
+
   Widget _compactAddressField({
     required String label,
     required TextEditingController controller,
@@ -7895,20 +7913,27 @@ class _OrderScreenState extends State<OrderScreen> {
             ),
             decoration: InputDecoration(
               prefixIcon: Icon(icon, color: AppTheme.primaryColor),
-              suffixIcon: IconButton(
-                tooltip: searching ? 'Идёт поиск' : 'Найти адрес',
-                onPressed: onSearchTap,
-                icon: searching
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(
-                        Icons.arrow_forward_ios_rounded,
-                        color: AppTheme.primaryColor,
-                        size: 16,
-                      ),
+              suffixIcon: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _clearAddressButton(controller,
+                      () => _clearAddressField(isFrom: isFromField)),
+                  IconButton(
+                    tooltip: searching ? 'Идёт поиск' : 'Найти адрес',
+                    onPressed: onSearchTap,
+                    icon: searching
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(
+                            Icons.arrow_forward_ios_rounded,
+                            color: AppTheme.primaryColor,
+                            size: 16,
+                          ),
+                  ),
+                ],
               ),
               labelText: label,
               hintText: label == 'Откуда'

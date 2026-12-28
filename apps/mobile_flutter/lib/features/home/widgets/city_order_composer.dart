@@ -43,6 +43,7 @@ class CityOrderComposer extends StatelessWidget {
       this.onAuctionPriceChanged,
       this.noBargain = false,
       this.onNoBargainChanged,
+      this.onClearAddress,
       this.onBack});
   final TextEditingController? auctionPriceController;
   final String? minimumPriceHint;
@@ -70,6 +71,7 @@ class CityOrderComposer extends StatelessWidget {
   final ValueChanged<String> onPaymentSelected;
   final VoidCallback onOrder, onRetry;
   final VoidCallback? onBack;
+  final void Function(bool isFrom)? onClearAddress;
   final Widget? cardPanel;
 
   @override
@@ -357,9 +359,10 @@ class CityOrderComposer extends StatelessWidget {
 
   Widget _address(BuildContext context, bool from) {
     final active = isFrom == from;
+    final controller = from ? fromController : toController;
     return TextField(
         key: ValueKey(from ? 'city-address-from' : 'city-address-to'),
-        controller: from ? fromController : toController,
+        controller: controller,
         enabled: !busy,
         onTap: () => onFieldSelected(from),
         onChanged: (v) => onAddressChanged(v, from),
@@ -372,6 +375,27 @@ class CityOrderComposer extends StatelessWidget {
             isDense: true,
             contentPadding:
                 const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            suffixIcon: ValueListenableBuilder<TextEditingValue>(
+              valueListenable: controller,
+              builder: (context, value, _) => value.text.isEmpty
+                  ? const SizedBox.shrink()
+                  : IconButton(
+                      tooltip: from
+                          ? 'Очистить адрес подачи'
+                          : 'Очистить адрес назначения',
+                      onPressed: busy ? null : () {
+                        onFieldSelected(from);
+                        final clear = onClearAddress;
+                        if (clear != null) {
+                          clear(from);
+                        } else {
+                          controller.clear();
+                          onAddressChanged('', from);
+                        }
+                      },
+                      icon: const Icon(Icons.close_rounded),
+                    ),
+            ),
             prefixIcon: IconButton(
                 tooltip: from
                     ? 'Выбрать подачу на карте'
