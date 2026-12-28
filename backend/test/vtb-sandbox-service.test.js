@@ -4,7 +4,8 @@ const {VtbSandboxService}=require('../dist/src/wallet/vtb-sandbox.service');
 const database=process.env.VTB_SANDBOX_TEST_DATABASE_URL;
 test('VTB sandbox: Russian RUB only, ownership, concurrent requests, forged callbacks and exactly-once wallet credit',{skip:!database},async()=>{
  const url=new URL(database);assert.ok(['localhost','127.0.0.1'].includes(url.hostname));assert.equal(url.pathname,'/vtb_sandbox_test');
- const p=new PrismaClient({datasources:{db:{url:database}}}),key=randomUUID(),cities=[],users=[],oldEnabled=process.env.VTB_SANDBOX_ENABLED,oldCredits=process.env.VTB_SANDBOX_WALLET_CREDITS_ENABLED;
+ const p=new PrismaClient({datasources:{db:{url:database}}}),key=randomUUID(),cities=[],users=[],oldEnabled=process.env.VTB_SANDBOX_ENABLED,oldCredits=process.env.VTB_SANDBOX_WALLET_CREDITS_ENABLED,oldLive=process.env.VTB_PRODUCTION_ENABLED;
+ delete process.env.VTB_PRODUCTION_ENABLED;
  process.env.VTB_SANDBOX_ENABLED='true';process.env.VTB_SANDBOX_WALLET_CREDITS_ENABLED='true';
  try {
   for(const countryCode of ['RU','KZ'])cities.push(await p.city.create({data:{name:'VTB sandbox '+countryCode+' '+key,countryCode,lat:56.8,lng:60.6}}));
@@ -60,7 +61,28 @@ test('VTB sandbox: Russian RUB only, ownership, concurrent requests, forged call
   assert.equal(uncertain.creditsWallet,true);assert.equal(uncertain.creditedAt,null);
   process.env.VTB_SANDBOX_ENABLED='false';
   await assert.rejects(service.create(users[0].id,{...input,requestKey:'disabled'}),/ещё не настроена/);
+  process.env.VTB_PRODUCTION_ENABLED='true';
+  let liveRegistrations=0;
+  service.productionGateway={
+   configured:true,
+   register:async()=>{liveRegistrations++;return {orderId:randomUUID(),paymentUrl:'https://payment.vtb.kz/payment/checkout'};},
+   status:async()=>liveState,
+  };
+  await assert.rejects(service.create(users[0].id,{...input,requestKey:'old-app'}),/обновите приложение/);
+  await assert.rejects(service.create(users[0].id,{...input,requestKey:'live-demo',paymentMode:'LIVE',purpose:'TRIP_TEST'}),/обновите приложение/);
+  const legacy=await service.create(users[0].id,{...input,paymentMode:'LIVE'});
+  assert.equal(legacy.paymentMode,'TEST');
+  assert.equal(liveRegistrations,0);
+  const live=await service.create(users[0].id,{...input,requestKey:'live-top-up',paymentMode:'LIVE'});
+  assert.equal(live.paymentMode,'LIVE');
+  assert.equal(liveRegistrations,1);
+  const liveState={...valid,orderNumber:live.id,orderStatus:2};
+  await service.check(users[0].id,live.id);
+  await service.check(users[0].id,live.id);
+  assert.equal((await p.wallet.findUnique({where:{id:wallet.id}})).moneyRub,wallet.moneyRub+100);
+  assert.equal((await p.topupRequest.findUnique({where:{id:live.id}})).provider,'VTB_PRODUCTION');
  } finally {
+  if(oldLive===undefined)delete process.env.VTB_PRODUCTION_ENABLED;else process.env.VTB_PRODUCTION_ENABLED=oldLive;
   if(oldEnabled===undefined)delete process.env.VTB_SANDBOX_ENABLED;else process.env.VTB_SANDBOX_ENABLED=oldEnabled;
   if(oldCredits===undefined)delete process.env.VTB_SANDBOX_WALLET_CREDITS_ENABLED;else process.env.VTB_SANDBOX_WALLET_CREDITS_ENABLED=oldCredits;
   for(const u of users){await p.walletTransaction.deleteMany({where:{walletId:u.wallet.id}});await p.topupRequest.deleteMany({where:{walletId:u.wallet.id}});await p.wallet.deleteMany({where:{userId:u.id}});await p.user.delete({where:{id:u.id}})}
