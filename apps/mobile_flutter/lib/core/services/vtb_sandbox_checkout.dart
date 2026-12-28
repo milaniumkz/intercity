@@ -32,13 +32,15 @@ class VtbSandboxCheckout {
     if (info['eligible'] != true || info['available'] != true) {
       throw Exception((info['message'] ?? 'Оплата ВТБ в рублях пока недоступна').toString());
     }
-    final mode = info['paymentMode'];
+    // Older responses may omit the mode. Only an explicit LIVE response can
+    // start a production payment, and the created operation must match.
+    final mode = info['paymentMode'] ?? 'TEST';
     final live = mode == 'LIVE';
     if (mode != 'TEST' && !live) {
       throw const FormatException('Некорректный режим оплаты ВТБ');
     }
     final response = await api.post('/wallet/vtb/sandbox/payments', data: {
-      'amount': amount, 'currency': 'RUB', 'purpose': purpose, 'paymentMode': mode,
+      'amount': amount, 'currency': 'RUB', 'purpose': purpose, if (live) 'paymentMode': mode,
       'requestKey': DateTime.now().microsecondsSinceEpoch.toString(),
     });
     final data = Map<String, dynamic>.from(response.data as Map);
