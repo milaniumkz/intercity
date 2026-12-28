@@ -509,7 +509,12 @@ class _DriverWalletPageState extends State<DriverWalletPage>
     }
     return Card(child: Padding(padding: const EdgeInsets.all(16),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(_vtbPayment?['paymentMode'] == 'TEST' ? 'ВТБ · тестовая оплата в рублях' : 'ВТБ · пополнение в рублях', style: TextStyle(fontWeight: FontWeight.bold)),
+        Text(
+          _vtbPayment?['paymentMode'] == 'TEST'
+              ? 'ВТБ · тестовая оплата в рублях'
+              : 'ВТБ · пополнение в рублях',
+          style: const TextStyle(fontWeight: FontWeight.bold),
+        ),
         const SizedBox(height: 8),
         Text(VtbSandboxCheckout.message(_vtbPayment!)),
         TextButton(onPressed: _checkingVtb ? null : _checkVtb,
