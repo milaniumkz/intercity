@@ -693,11 +693,19 @@ void main() {
     await tapBackAndExpect('/forgot-password', 'Войдите');
     await tapBackAndExpect('/register', 'Войдите');
     await tapBackAndExpect('/intercity/request/active', 'Мои поездки');
-    await tapBackAndExpect('/driver/wallet', 'Показатели водителя');
     await tapBackAndExpect('/driver/trip-create/detail', 'Доступные заказы');
     await tapBackAndExpect('/driver/verification/docs', 'Показатели водителя');
-    await tapBackAndExpect('/driver/profile', 'Показатели водителя');
   });
+  testWidgets('driver tab roots use the bottom navigation without a back arrow',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    for (final route in ['/driver/wallet', '/driver/profile']) {
+      await pumpProductionRoute(tester, route);
+      expect(find.byIcon(Icons.arrow_back_rounded), findsNothing, reason: route);
+    }
+  });
+
 }
 
 class _NoActiveOrderApi extends ApiClient {
