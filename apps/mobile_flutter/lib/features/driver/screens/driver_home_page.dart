@@ -2346,6 +2346,9 @@ class _DriverHomePageState extends State<DriverHomePage>
       if (!mounted) return;
       final message = errorMessageRu(e);
       setState(() => _message = message);
+      if (driverOrderGuardActionLabel(driverOrderGuard(e)) != null) {
+        _showDriverOrderError(e);
+      }
       if (message.contains('недоступ')) {
         await _loadNearby(silent: true);
       }
@@ -2374,6 +2377,9 @@ class _DriverHomePageState extends State<DriverHomePage>
     } catch (e) {
       if (!mounted) return;
       setState(() => _message = errorMessageRu(e));
+      if (driverOrderGuardActionLabel(driverOrderGuard(e)) != null) {
+        _showDriverOrderError(e);
+      }
     }
   }
 
