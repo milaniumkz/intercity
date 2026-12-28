@@ -117,16 +117,20 @@ fi
 if [[ -n "$GEOCODER_CONFIG" && -f "$GEOCODER_CONFIG" ]]; then
   env_changed=1
   python3 - "$GEOCODER_CONFIG" "$SHARED_DIR/.env" <<'PYKEY'
-import json, os, re, sys
+import base64, json, os, re, sys, uuid
 from pathlib import Path
-key = json.loads(Path(sys.argv[1]).read_text()).get('key', '').strip()
+from urllib.parse import urlencode
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+config = json.loads(Path(sys.argv[1]).read_text())
+key = config.get('key', '').strip()
 if key and not re.fullmatch(r'[a-zA-Z0-9._-]{10,250}', key):
     raise SystemExit('Invalid geocoder credential format')
 path = Path(sys.argv[2]); lines = path.read_text().splitlines()
 if key:
     lines = [line for line in lines if not re.match(r'^\s*YANDEX_GEOCODER_API_KEY\s*=', line)]
     lines.append('YANDEX_GEOCODER_API_KEY=' + key)
-firebase = json.loads(Path(sys.argv[1]).read_text()).get('firebase', '').strip()
+firebase = config.get('firebase', '').strip()
 if firebase:
     credentials = json.loads(firebase)
     if not all(credentials.get(field) for field in ('project_id', 'client_email', 'private_key')):
@@ -136,7 +140,7 @@ if firebase:
     if "'" in encoded:
         raise SystemExit('Unsupported Firebase credential quoting')
     lines.append("FIREBASE_SERVICE_ACCOUNT_JSON='" + encoded + "'")
-recovery = json.loads(Path(sys.argv[1]).read_text()).get('recovery', {})
+recovery = config.get('recovery', {})
 allowed = {'GOOGLE_RECOVERY_CLIENT_IDS', 'GOOGLE_RECOVERY_CLIENT_SECRET',
            'APPLE_RECOVERY_CLIENT_IDS', 'APPLE_RECOVERY_PRIVATE_KEY_BASE64',
            'APPLE_RECOVERY_KEY_ID', 'APPLE_RECOVERY_TEAM_ID',
@@ -154,6 +158,39 @@ for name, value in recovery.items():
             raise SystemExit('Recovery encryption key rotation requires a separate migration')
     lines = [line for line in lines if not re.match(r'^\s*' + name + r'\s*=', line)]
     lines.append(name + "='" + value + "'")
+password = config.get('vtb_production_password', '')
+if password:
+    if not isinstance(password, str) or len(password) > 1024 or any(c in password for c in '\r\n\x00'):
+        raise SystemExit('Invalid VTB production password format')
+    username = 'intercity-api'
+    encoded = base64.b64encode(password.encode()).decode()
+    entries = {
+        'VTB_PRODUCTION_USER_NAME': username,
+        'VTB_PRODUCTION_PASSWORD_B64': encoded,
+        'VTB_PRODUCTION_ENABLED': 'true',
+    }
+    current = dict(line.split('=', 1) for line in lines if re.match(r'^VTB_PRODUCTION_[A-Z_0-9]+=', line))
+    if any(current.get(name) != value for name, value in entries.items()) or current.get('VTB_PRODUCTION_PASSWORD'):
+        class NoRedirect(HTTPRedirectHandler):
+            def redirect_request(self, *args, **kwargs):
+                return None
+
+        # A random order must return "order not found"; this endpoint cannot register or charge a payment.
+        body = urlencode({'userName': username, 'password': password, 'orderId': str(uuid.uuid4()), 'language': 'ru'}).encode()
+        probe = Request('https://payment.vtb.kz/payment/rest/getOrderStatusExtended.do', data=body)
+        try:
+            with build_opener(NoRedirect()).open(probe, timeout=20) as response:
+                result = json.loads(response.read(65536))
+            code = str(result.get('errorCode', ''))
+        except Exception:
+            raise SystemExit('VTB production status endpoint could not be verified') from None
+        if code != '6':
+            safe_code = code if re.fullmatch(r'[0-9]{1,3}', code) else 'unknown'
+            raise SystemExit('VTB production credential check failed, bank code: ' + safe_code)
+        print('VTB production credentials verified with a read-only bank request')
+    lines = [line for line in lines if not re.match(r'^\s*VTB_PRODUCTION_(USER_NAME|PASSWORD(?:_B64)?|ENABLED)\s*=', line)]
+    lines.extend(name + '=' + value for name, value in entries.items())
+
 temporary = path.with_suffix('.geocoder.tmp')
 fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
 with os.fdopen(fd, 'w') as file:
@@ -181,6 +218,15 @@ switch_started=1
 compose up -d --no-build identity routing backend caddy
 # Keep the WhatsApp browser and its linked session running during app releases.
 compose --profile whatsapp up -d --no-recreate whatsapp
+
+if grep -qx 'VTB_PRODUCTION_ENABLED=true' "$SHARED_DIR/.env"; then
+  docker exec intercity-backend node -e '
+    if (process.env.VTB_PRODUCTION_ENABLED !== "true" ||
+        process.env.VTB_PRODUCTION_USER_NAME !== "intercity-api" ||
+        !process.env.VTB_PRODUCTION_PASSWORD_B64) process.exit(1);
+    console.log("VTB production is configured in the running backend");
+  '
+fi
 
 # Verify a real private car route before accepting the new release.
 docker exec -i intercity-backend node <<'JSROUTING'

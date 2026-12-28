@@ -56,3 +56,15 @@ test('VTB rejects non-bank redirects, malformed payloads, HTTP failures and miss
     await assert.rejects(new VtbSandboxGateway(options).register({...input,returnUrl:'http://example.test'}));
     await assert.rejects(new VtbSandboxGateway(options).register({...input,amountMinor:100.1}));
 });
+
+test('live VTB keeps requests and checkout links on the production bank host', async () => {
+    let formHost = 'payment.vtb.kz';
+    const gateway = new VtbSandboxGateway({ ...options, production: true }, async (url, init) => {
+        assert.equal(String(url), 'https://payment.vtb.kz/payment/rest/register.do');
+        assert.equal(init.redirect, 'error');
+        return new Response(JSON.stringify({ orderId: id, formUrl: 'https://' + formHost + '/payment/checkout' }));
+    });
+    assert.equal((await gateway.register(input)).paymentUrl, 'https://payment.vtb.kz/payment/checkout');
+    formHost = 'vtbkz.rbsuat.com';
+    await assert.rejects(gateway.register(input), /Недопустимый адрес/);
+});

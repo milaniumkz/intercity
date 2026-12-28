@@ -1,0 +1,1 @@
+ALTER TABLE "VtbSandboxPayment" ADD COLUMN "paymentMode" TEXT NOT NULL DEFAULT 'TEST';

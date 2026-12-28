@@ -8,6 +8,7 @@ export class VtbSandboxPaymentDto {
     @ApiProperty({ example: 100 }) @IsNumber() amount: number;
     @ApiProperty({ enum: ['RUB'] }) @IsIn(['RUB']) currency: 'RUB';
     @ApiPropertyOptional({ enum: ['TOPUP', 'TRIP_TEST'] }) @IsOptional() @IsIn(['TOPUP', 'TRIP_TEST']) purpose?: string;
+    @ApiPropertyOptional({ enum: ['TEST', 'LIVE'] }) @IsOptional() @IsIn(['TEST', 'LIVE']) paymentMode?: string;
     @ApiPropertyOptional() @IsOptional() @IsString() @Matches(/^[A-Za-z0-9_-]{1,80}$/) requestKey?: string;
 }
 
