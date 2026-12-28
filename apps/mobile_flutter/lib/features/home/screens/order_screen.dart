@@ -5714,9 +5714,9 @@ class _OrderScreenState extends State<OrderScreen> {
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
+                const Row(
                   children: [
-                    const Expanded(
+                    Expanded(
                       child: Text(
                         'Межгород',
                         textAlign: TextAlign.center,
