@@ -75,7 +75,7 @@ jobs:
             OR EXISTS (SELECT 1 FROM "DriverIntercityRoute" dr WHERE dr."driverId"=d.id AND dr."fromCity" ~* 'новосибирск|novosibirsk')
           )
           SELECT jsonb_build_object('checkedAt',now(),'targets',coalesce(jsonb_agg(jsonb_build_object(
-            'status',r.status,'date',r.date,'createdAt',r."createdAt",'seats',r.seats,
+            'status',r.status,'date',r.date,'createdAt',r."createdAt",'updatedAt',r."updatedAt",'seats',r.seats,
             'expanded',r."originExpandedAt" IS NOT NULL,'nearbyProcessed',r."nearbyNotifiedAt" IS NOT NULL,
             'pickupKmFromCity',CASE WHEN r."fromLat" IS NOT NULL AND r."fromLng" IS NOT NULL THEN
                 round((12742*asin(sqrt(least(1.0,sin(radians(r."fromLat"-55.03)/2)^2+cos(radians(r."fromLat"))*cos(radians(55.03))*sin(radians(r."fromLng"-82.92)/2)^2))))::numeric,1) END,
@@ -83,10 +83,10 @@ jobs:
               'suffix',right(regexp_replace(d.phone,'[^0-9]','','g'),7),
               'status',d.status,'accepts',d."acceptIntercity",'blocked',d."blockedAt" IS NOT NULL,
               'isPassenger',d."userId"=r."passengerId",'isOnline',d."isOnline",
-              'gpsAgeMinutes',round(extract(epoch FROM now()-d."lastLocationAt")/60),
+              'gpsAgeMinutes',round(extract(epoch FROM now()-d."lastLocationAt")/60),'lastGpsAt',d."lastLocationAt",
               'pickupKm',CASE WHEN d."lastLat" IS NOT NULL AND d."lastLng" IS NOT NULL AND r."fromLat" IS NOT NULL AND r."fromLng" IS NOT NULL THEN
                   round((12742*asin(sqrt(least(1.0,sin(radians(r."fromLat"-d."lastLat")/2)^2+cos(radians(r."fromLat"))*cos(radians(d."lastLat"))*sin(radians(r."fromLng"-d."lastLng")/2)^2))))::numeric,1) END,
-              'offered',EXISTS (SELECT 1 FROM "IntercityOffer" o WHERE o."requestId"=r.id AND o."driverId"=d."userId"),
+              'offers',(SELECT coalesce(jsonb_agg(jsonb_build_object('status',o.status,'at',o."createdAt",'updatedAt',o."updatedAt",'direct',o."isDirect") ORDER BY o."createdAt"),'[]'::jsonb) FROM "IntercityOffer" o WHERE o."requestId"=r.id AND o."driverId"=d."userId"),
               'alert',EXISTS (SELECT 1 FROM "IntercityOriginAlert" a WHERE a."requestId"=r.id AND a."driverUserId"=d."userId" AND a."dismissedAt" IS NULL),
               'priorityUntil',(SELECT w."expiresAt" FROM "IntercityRoutePriorityWindow" w WHERE w."requestId"=r.id),
               'routes', (SELECT coalesce(jsonb_agg(jsonb_build_object(
