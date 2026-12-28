@@ -25,26 +25,79 @@ jobs:
           ssh-add - <<< "$VPS_SSH_PRIVATE_KEY"
           echo "SSH_AUTH_SOCK=$SSH_AUTH_SOCK" >> "$GITHUB_ENV"
           echo "SSH_AGENT_PID=$SSH_AGENT_PID" >> "$GITHUB_ENV"
-      - name: Read aggregate referral integrity without personal data
+      - name: Read route matching evidence with encrypted output
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
         run: |
-          ssh "$VPS_USER@$VPS_HOST" 'bash -s' <<'REMOTE'
           set -euo pipefail
-          cat /opt/intercity/current_commit
-          docker exec -i intercity-postgres sh -c 'exec psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+          cat > "$RUNNER_TEMP/route-recipient.pem" <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIDKzCCAhOgAwIBAgIUTi5yfs3nXVmVluCwuL72k4zFetwwDQYJKoZIhvcNAQEL
+          BQAwJTEjMCEGA1UEAwwaSW50ZXJDaXR5IFJvdXRlIERpYWdub3N0aWMwHhcNMjYx
+          MjI4MDgzOTM4WhcNMjYxMjI5MDgzOTM4WjAlMSMwIQYDVQQDDBpJbnRlckNpdHkg
+          Um91dGUgRGlhZ25vc3RpYzCCASIwDQYJKoZIhvcNAQEBBQADggEPADCCAQoCggEB
+          AKKcqogv6GmZNb7sGkcOPefMkilK5fpwAtZ7zyFzCZh/QVplLkGW9Dna6mILsrvO
+          g083vnbpAxYJm/WwdT5cFXOHRBR2FiGO6YQwPxrh5TM5ajSHup6JZcA3Sp8gLAk/
+          a79aZBnQe/ZXoR3kAsDkpB2L+uGCMYXo/b+yqhd6ORa/2hx3g8CotycVDRNnT7RT
+          cedgUY5/wRLeZ6SsYKXymbc2Ig85jV2W8uopjqlhH/kZdD6eZX9VM3Ef2G9LsSES
+          rajC7ngbahc7ScZaIBZsxcutU0oD42kpYRWQBNLUvWau9BSYQxRdmbKA/3th5qc7
+          CywBMKPZopbrmLmxv3ALug0CAwEAAaNTMFEwHQYDVR0OBBYEFOPG5Wkv7NxEMipq
+          Y9qJodJN5I4hMB8GA1UdIwQYMBaAFOPG5Wkv7NxEMipqY9qJodJN5I4hMA8GA1Ud
+          EwEB/wQFMAMBAf8wDQYJKoZIhvcNAQELBQADggEBAJQAfDXXgqfxDJgtnLD6brKX
+          Glo4/4zZdMJ44J+4mo6fetY786P2UMXPFBWK1+C1cNsnJOIC6LAbFpMi5x/ksjox
+          IPrks1yZoGo+J0qu5YmnVrlcWJg+GmTgjRfYPMA55s+h9qUHaoN+gMJbStcnuulD
+          syQgRwutSM0QqASblbXq6xq01oE4ozlO1kFFSA+7gbZ041sjPJpdwrqppU9eTarb
+          0Q5NQvYAKLEWZwhiKXQnUagiPX3w4PuH3hsyjXc42XTdJ1aTMn/IDu/vDpeRfyci
+          2XVdRnhoqzBWM9q6+O8sJDJlq8+6warif7b1irFW5O3VvjNu48xdZ7vt30OPCTE=
+          -----END CERTIFICATE-----
+          CERT
+          ssh "$VPS_USER@$VPS_HOST" 'bash -s' <<'REMOTE' | openssl cms -encrypt -binary -aes256 -outform DER "$RUNNER_TEMP/route-recipient.pem" | base64 -w 0
+          set -euo pipefail
+          docker exec -i intercity-postgres sh -c 'exec psql -qAtX -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
           BEGIN TRANSACTION READ ONLY;
           SET LOCAL statement_timeout = '10s';
-          SELECT json_build_object(
-            'invitedAccounts', (SELECT count(*) FROM "User" WHERE "referredBy" IS NOT NULL),
-            'selfInvitations', (SELECT count(*) FROM "User" WHERE "referredBy" = "refCode"),
-            'missingInviters', (SELECT count(*) FROM "User" child LEFT JOIN "User" parent ON parent."refCode" = child."referredBy" WHERE child."referredBy" IS NOT NULL AND parent.id IS NULL),
-            'erasedInviters', (SELECT count(*) FROM "User" child JOIN "User" parent ON parent."refCode" = child."referredBy" WHERE parent.phone LIKE 'erased:%'),
-            'referralCredits', (SELECT count(*) FROM "WalletTransaction" WHERE type IN ('REFERRAL_ORDER_BONUS', 'REFERRAL_INCOME') AND direction = 'CREDIT'),
-            'duplicateReferralKeys', (SELECT count(*) FROM (SELECT "idempotencyKey" FROM "WalletTransaction" WHERE "idempotencyKey" LIKE 'referral:%' GROUP BY "idempotencyKey" HAVING count(*) > 1) duplicates),
-            'invalidReferralCredits', (SELECT count(*) FROM "WalletTransaction" WHERE type IN ('REFERRAL_ORDER_BONUS', 'REFERRAL_INCOME') AND direction = 'CREDIT' AND (amount <= 0 OR currency NOT IN ('KZT', 'RUB')))
-          );
+          WITH target AS (
+            SELECT * FROM "IntercityRequest" r
+              WHERE r."requestType"='INTERCITY' AND r.currency='RUB' AND r.price=30000
+                AND r."fromCity" ~* 'новосибирск|novosibirsk'
+                AND r."toCity" ~* 'каменогорск|оскемен|oskemen|kamenogorsk'
+                AND r.date BETWEEN '2026-12-27 00:00' AND '2026-12-29 00:00'
+              ORDER BY r."createdAt" DESC LIMIT 5
+          ), relevant_drivers AS (
+            SELECT d.*, u.phone, u."blockedAt", l."lastLat", l."lastLng", l."lastLocationAt", l."isOnline"
+            FROM "DriverProfile" d JOIN "User" u ON u.id=d."userId"
+            LEFT JOIN "DriverOnline" l ON l."driverId"=d.id
+            LEFT JOIN "City" loc ON loc.id=l."cityId"
+            LEFT JOIN "City" home ON home.id=u."cityId"
+            WHERE COALESCE(loc.name, home.name, '') ~* 'новосибирск|novosibirsk'
+            OR (l."lastLat" BETWEEN 54 AND 56 AND l."lastLng" BETWEEN 81 AND 85)
+            OR EXISTS (SELECT 1 FROM "DriverIntercityRoute" dr WHERE dr."driverId"=d.id AND dr."fromCity" ~* 'новосибирск|novosibirsk')
+          )
+          SELECT jsonb_build_object('checkedAt',now(),'targets',coalesce(jsonb_agg(jsonb_build_object(
+            'status',r.status,'date',r.date,'createdAt',r."createdAt",'seats',r.seats,
+            'expanded',r."originExpandedAt" IS NOT NULL,'nearbyProcessed',r."nearbyNotifiedAt" IS NOT NULL,
+            'pickupKmFromCity',CASE WHEN r."fromLat" IS NOT NULL AND r."fromLng" IS NOT NULL THEN
+                round((12742*asin(sqrt(least(1.0,sin(radians(r."fromLat"-55.03)/2)^2+cos(radians(r."fromLat"))*cos(radians(55.03))*sin(radians(r."fromLng"-82.92)/2)^2))))::numeric,1) END,
+            'driverMatches', (SELECT coalesce(jsonb_agg(jsonb_build_object(
+              'suffix',right(regexp_replace(d.phone,'[^0-9]','','g'),7),
+              'status',d.status,'accepts',d."acceptIntercity",'blocked',d."blockedAt" IS NOT NULL,
+              'isPassenger',d."userId"=r."passengerId",'isOnline',d."isOnline",
+              'gpsAgeMinutes',round(extract(epoch FROM now()-d."lastLocationAt")/60),
+              'pickupKm',CASE WHEN d."lastLat" IS NOT NULL AND d."lastLng" IS NOT NULL AND r."fromLat" IS NOT NULL AND r."fromLng" IS NOT NULL THEN
+                  round((12742*asin(sqrt(least(1.0,sin(radians(r."fromLat"-d."lastLat")/2)^2+cos(radians(r."fromLat"))*cos(radians(d."lastLat"))*sin(radians(r."fromLng"-d."lastLng")/2)^2))))::numeric,1) END,
+              'offered',EXISTS (SELECT 1 FROM "IntercityOffer" o WHERE o."requestId"=r.id AND o."driverId"=d."userId"),
+              'alert',EXISTS (SELECT 1 FROM "IntercityOriginAlert" a WHERE a."requestId"=r.id AND a."driverUserId"=d."userId" AND a."dismissedAt" IS NULL),
+              'priorityUntil',(SELECT w."expiresAt" FROM "IntercityRoutePriorityWindow" w WHERE w."requestId"=r.id),
+              'routes', (SELECT coalesce(jsonb_agg(jsonb_build_object(
+                'active',dr."isActive",'seats',dr."seatsAvailable",'date',dr."departureAt",
+                'sameDay',(dr."departureAt"+dr."departureOffsetMinutes"*interval '1 minute')::date=(r.date+dr."departureOffsetMinutes"*interval '1 minute')::date,
+                'sameOrigin',dr."fromCity" ~* 'новосибирск|novosibirsk',
+                'sameDestination',dr."toCity" ~* 'каменогорск|оскемен|oskemen|kamenogorsk'
+              )), '[]'::jsonb) FROM "DriverIntercityRoute" dr WHERE dr."driverId"=d.id AND dr."departureAt" BETWEEN '2026-12-26' AND '2026-12-30')
+            )), '[]'::jsonb) FROM relevant_drivers d)
+          )), '[]'::jsonb)) FROM target r;
           ROLLBACK;
           SQL
           REMOTE
+          printf '\n'
