@@ -900,6 +900,21 @@ class _DriverTripCreatePageState extends State<DriverTripCreatePage> {
                         decoration: _inputDecoration(
                           label: 'Поиск города',
                           icon: Icons.search_rounded,
+                        ).copyWith(
+                          suffixIcon: ValueListenableBuilder<TextEditingValue>(
+                            valueListenable: controller,
+                            builder: (context, value, _) => value.text.isEmpty
+                                ? const SizedBox.shrink()
+                                : IconButton(
+                                    tooltip: 'Очистить поиск города',
+                                    onPressed: () {
+                                      debounce?.cancel();
+                                      controller.clear();
+                                      unawaited(runSearch('', setSheetState));
+                                    },
+                                    icon: const Icon(Icons.close_rounded),
+                                  ),
+                          ),
                         ),
                         onChanged: (value) =>
                             scheduleSearch(value, setSheetState),
