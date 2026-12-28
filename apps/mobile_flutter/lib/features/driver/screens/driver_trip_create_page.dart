@@ -996,6 +996,32 @@ class _DriverTripCreatePageState extends State<DriverTripCreatePage> {
     controller.dispose();
   }
 
+  void _driverOrderGuardAction(DriverOrderGuard guard) {
+    if (!mounted) return;
+    if (guard == DriverOrderGuard.balance) {
+      context.push('/driver/wallet');
+    } else if (guard == DriverOrderGuard.pendingOffer) {
+      context.go('/driver/home');
+    }
+  }
+
+  void _showDriverOrderError(Object error) {
+    if (!mounted) return;
+    final guard = driverOrderGuard(error);
+    final label = driverOrderGuardActionLabel(guard);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(errorMessageRu(error)),
+        action: label == null
+            ? null
+            : SnackBarAction(
+                label: label,
+                onPressed: () => _driverOrderGuardAction(guard!),
+              ),
+      ),
+    );
+  }
+
   Future<void> _showOfferDialog(Map<String, dynamic> request) async {
     if (request['noBargain'] == true) {
       if (request['requestType'] == requestTypeIntercity) {
@@ -1003,6 +1029,7 @@ class _DriverTripCreatePageState extends State<DriverTripCreatePage> {
           context: context,
           builder: (_) => IntercityPriceProposalDialog(
             request: request,
+            onGuardAction: _driverOrderGuardAction,
             onSubmit: (price, departureAt) async {
               await _api
                   .post('/intercity/requests/${request['id']}/offers', data: {
@@ -1027,10 +1054,7 @@ class _DriverTripCreatePageState extends State<DriverTripCreatePage> {
               const SnackBar(content: Text('Согласие отправлено пассажиру')));
         }
       } catch (error) {
-        if (mounted) {
-          ScaffoldMessenger.of(context)
-              .showSnackBar(SnackBar(content: Text(errorMessageRu(error))));
-        }
+        _showDriverOrderError(error);
       }
       return;
     }
@@ -1051,6 +1075,7 @@ class _DriverTripCreatePageState extends State<DriverTripCreatePage> {
     int seats = requiredSeats;
     DateTime? departureAt;
     String? priceError, sendError;
+    DriverOrderGuard? guard;
     bool sending = false;
     BuildContext? offerContext;
 
@@ -1070,6 +1095,7 @@ class _DriverTripCreatePageState extends State<DriverTripCreatePage> {
                 ? 'Введите вашу цену за поездку'
                 : 'Введите сумму от 0,01 до 10 000 000, не более двух знаков после запятой';
         sendError = null;
+        guard = null;
       });
       if (!valid) return;
       setDialogState(() => sending = true);
@@ -1088,7 +1114,10 @@ class _DriverTripCreatePageState extends State<DriverTripCreatePage> {
         await _loadDriverIntercityData(silent: true);
       } catch (e) {
         if (offerContext?.mounted == true) {
-          setDialogState(() => sendError = errorMessageRu(e));
+          setDialogState(() {
+            sendError = errorMessageRu(e);
+            guard = driverOrderGuard(e);
+          });
         }
       } finally {
         if (offerContext?.mounted == true) {
@@ -1392,6 +1421,16 @@ class _DriverTripCreatePageState extends State<DriverTripCreatePage> {
                                           color: Theme.of(context)
                                               .colorScheme
                                               .error))),
+                            if (sendError != null &&
+                                driverOrderGuardActionLabel(guard) != null)
+                              TextButton(
+                                onPressed: sending ? null : () {
+                                  final action = guard!;
+                                  Navigator.of(context).pop();
+                                  _driverOrderGuardAction(action);
+                                },
+                                child: Text(driverOrderGuardActionLabel(guard)!),
+                              ),
                             const SizedBox(height: 16),
                             Row(
                               children: [
@@ -3855,6 +3894,7 @@ class _DriverTripCreatePageState extends State<DriverTripCreatePage> {
       await _loadDriverIntercityData(silent: true);
     } catch (error) {
       if (mounted) setState(() => _message = errorMessageRu(error));
+      _showDriverOrderError(error);
       await _loadDriverIntercityData(silent: true);
     } finally {
       if (mounted) setState(() => _loading = false);

@@ -27,9 +27,10 @@ Future<DateTime?> pickIntercityDepartureTime(
 
 class IntercityPriceProposalDialog extends StatefulWidget {
   const IntercityPriceProposalDialog(
-      {super.key, required this.request, required this.onSubmit});
+      {super.key, required this.request, required this.onSubmit, this.onGuardAction});
   final Map<String, dynamic> request;
   final Future<void> Function(double price, DateTime? departureAt) onSubmit;
+  final ValueChanged<DriverOrderGuard>? onGuardAction;
   @override
   State<IntercityPriceProposalDialog> createState() =>
       _IntercityPriceProposalDialogState();
@@ -49,6 +50,7 @@ class _IntercityPriceProposalDialogState
 
   bool _saving = false;
   String _error = '';
+  DriverOrderGuard? _guard;
   DateTime? _departureAt;
   bool get _isIntercity => widget.request['requestType'] == 'INTERCITY';
   int get _departureOffset =>
@@ -71,6 +73,7 @@ class _IntercityPriceProposalDialogState
   }
 
   Future<void> _submit() async {
+    if (_saving) return;
     final price = double.tryParse(_price.text.trim().replaceAll(',', '.'));
     if (price == null || !price.isFinite || price <= 0) {
       setState(() => _error = 'Укажите цену больше нуля');
@@ -83,6 +86,7 @@ class _IntercityPriceProposalDialogState
     setState(() {
       _saving = true;
       _error = '';
+      _guard = null;
     });
     try {
       await widget.onSubmit(price, _departureAt);
@@ -92,6 +96,7 @@ class _IntercityPriceProposalDialogState
         setState(() {
           _saving = false;
           _error = errorMessageRu(error);
+          _guard = driverOrderGuard(error);
         });
       }
     }
@@ -153,6 +158,16 @@ class _IntercityPriceProposalDialogState
                             color: Theme.of(context).colorScheme.error))),
             ])),
         actions: [
+          if (widget.onGuardAction != null &&
+              driverOrderGuardActionLabel(_guard) != null)
+            TextButton(
+              onPressed: _saving ? null : () {
+                final guard = _guard!;
+                Navigator.pop(context);
+                widget.onGuardAction!(guard);
+              },
+              child: Text(driverOrderGuardActionLabel(_guard)!),
+            ),
           TextButton(
               onPressed: _saving ? null : () => Navigator.pop(context),
               child: const Text('Отмена')),
