@@ -9,7 +9,9 @@ enum DriverOrderGuard { balance, pendingOffer, offline, activity }
 DriverOrderGuard? driverOrderGuard(Object error) {
   if (error is! DioException ||
       error.type != DioExceptionType.badResponse ||
-      error.response?.statusCode != 400) return null;
+      error.response?.statusCode != 400) {
+    return null;
+  }
   final message = _extractServerMessage(error.response?.data)?.trim();
   switch (message) {
     case 'Недостаточно средств на балансе для отклика на межгород. Пополните кошелёк.':
