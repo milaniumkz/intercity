@@ -140,11 +140,15 @@ void main() {
     expect(find.textContaining('У вас уже есть предложение'), findsOneWidget);
     expect(api.writes.where((p) => p.contains('/offers')),
         ['/intercity/requests/new-request/offers']);
+    final onlineLabel = find.descendant(
+        of: find.byKey(const ValueKey('driver-online-toggle')),
+        matching: find.byType(Text));
+    final labelBefore = tester.widget<Text>(onlineLabel).data;
     api.failProfile = true;
     await tester.tap(find.text('К моему предложению'));
     await tester.pumpAndSettle();
     expect(find.text('Повторить загрузку'), findsOneWidget);
-    expect(find.text('Онлайн'), findsOneWidget);
+    expect(tester.widget<Text>(onlineLabel).data, labelBefore);
     expect(api.writes.where((p) => p.endsWith('/withdraw')), isEmpty);
     api.failProfile = false;
     await tester.tap(find.text('Повторить загрузку'));
