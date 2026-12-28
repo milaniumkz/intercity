@@ -1026,11 +1026,12 @@ class _DriverWalletPageState extends State<DriverWalletPage>
             children: [
               Row(
                 children: [
-                  IconButton(
-                    onPressed: () =>
-                        goBackOr(context, fallback: '/driver/home'),
-                    icon: const Icon(Icons.arrow_back_rounded),
-                  ),
+                  if (Navigator.canPop(context))
+                    IconButton(
+                      onPressed: () =>
+                          goBackOr(context, fallback: '/driver/home'),
+                      icon: const Icon(Icons.arrow_back_rounded),
+                    ),
                   const Expanded(
                     child: ICBrandHeader(
                       compact: true,
@@ -1131,11 +1132,12 @@ class _DriverWalletPageState extends State<DriverWalletPage>
             children: [
               Row(
                 children: [
-                  IconButton(
-                    onPressed: () =>
-                        goBackOr(context, fallback: '/driver/home'),
-                    icon: const Icon(Icons.arrow_back_rounded),
-                  ),
+                  if (Navigator.canPop(context))
+                    IconButton(
+                      onPressed: () =>
+                          goBackOr(context, fallback: '/driver/home'),
+                      icon: const Icon(Icons.arrow_back_rounded),
+                    ),
                   Expanded(
                     child: Text(
                       'Кошелёк',

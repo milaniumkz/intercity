@@ -407,10 +407,11 @@ class _DriverProfilePageState extends State<DriverProfilePage> {
   Widget _header(BuildContext context) {
     return Row(
       children: [
-        IconButton(
-          onPressed: _closeProfile,
-          icon: const Icon(Icons.arrow_back_rounded),
-        ),
+        if (Navigator.canPop(context))
+          IconButton(
+            onPressed: _closeProfile,
+            icon: const Icon(Icons.arrow_back_rounded),
+          ),
         const Expanded(
           child: ICBrandHeader(
             compact: true,
@@ -695,10 +696,11 @@ class _DriverProfilePageState extends State<DriverProfilePage> {
               const SizedBox(height: 12),
               Row(
                 children: [
-                  IconButton(
-                    onPressed: _closeProfile,
-                    icon: const Icon(Icons.arrow_back_rounded),
-                  ),
+                  if (Navigator.canPop(context))
+                    IconButton(
+                      onPressed: _closeProfile,
+                      icon: const Icon(Icons.arrow_back_rounded),
+                    ),
                   Expanded(
                     child: Text(
                       'Профиль',
