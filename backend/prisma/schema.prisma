@@ -1367,6 +1367,7 @@ model VtbSandboxPayment {
   bankAmountMinor Int
   conversionRate Int @default(7)
   purpose String @default("TOPUP")
+  paymentMode String @default("TEST")
   status String @default("CREATED")
   bankOrderId String? @unique
   paymentUrl String?

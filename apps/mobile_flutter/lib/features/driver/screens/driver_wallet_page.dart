@@ -228,14 +228,14 @@ class _DriverWalletPageState extends State<DriverWalletPage>
     }
   }
 
-  Future<bool> _askTopupAmount({bool vtb = false}) async {
+  Future<bool> _askTopupAmount({bool vtb = false, bool live = false}) async {
     _topupCtrl.clear();
     final form = GlobalKey<FormState>();
     return await showDialog<bool>(
             context: context,
             builder: (ctx) => AlertDialog(
                   title: Text(
-                      vtb ? 'Тестовая оплата ВТБ · RUB' : 'Пополнить баланс'),
+                      vtb && !live ? 'Тестовая оплата ВТБ · RUB' : 'Пополнить баланс'),
                   content: SingleChildScrollView(
                       child: Form(
                           key: form,
@@ -252,7 +252,7 @@ class _DriverWalletPageState extends State<DriverWalletPage>
                                 decoration: InputDecoration(
                                     labelText: 'Сумма пополнения',
                                     suffixText: _currencySymbol,
-                                    helperText: vtb
+                                    helperText: vtb && !live
                                         ? 'Тестовая операция не пополняет настоящий баланс'
                                         : 'Укажите сумму, которую хотите внести'),
                                 validator: (value) {
@@ -434,7 +434,7 @@ class _DriverWalletPageState extends State<DriverWalletPage>
         final info = await VtbSandboxCheckout.instructions(_api);
         if (!mounted) return;
         if (info['available'] != true) throw Exception((info['message'] ?? 'ВТБ в рублях пока недоступен').toString());
-        if (!await _askTopupAmount(vtb: true) || !mounted) return;
+        if (!await _askTopupAmount(vtb: true, live: info['paymentMode'] == 'LIVE') || !mounted) return;
         final result = await VtbSandboxCheckout.pay(context, _api,
             amount: double.parse(_topupCtrl.text.replaceAll(',', '.')),
             purpose: 'TOPUP', opener: widget.paymentOpener);
@@ -509,7 +509,7 @@ class _DriverWalletPageState extends State<DriverWalletPage>
     }
     return Card(child: Padding(padding: const EdgeInsets.all(16),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const Text('ВТБ · тестовая оплата в рублях', style: TextStyle(fontWeight: FontWeight.bold)),
+        Text(_vtbPayment?['paymentMode'] == 'TEST' ? 'ВТБ · тестовая оплата в рублях' : 'ВТБ · пополнение в рублях', style: TextStyle(fontWeight: FontWeight.bold)),
         const SizedBox(height: 8),
         Text(VtbSandboxCheckout.message(_vtbPayment!)),
         TextButton(onPressed: _checkingVtb ? null : _checkVtb,
