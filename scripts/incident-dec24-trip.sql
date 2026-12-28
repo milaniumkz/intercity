@@ -53,6 +53,7 @@ WHEN e.message IN ('Нельзя откликнуться на свой зака
 WHEN e.message IN ('Без торга: укажите цену пассажира','Пассажир не указал цену. Отправьте своё предложение','Для приглашения нужна открытая заявка с вашей ценой') THEN 'price_rule'
 WHEN e.message IN ('Заказ сначала предложен водителю в топе. Повторите после окончания первого доступа') THEN 'top_priority'
 WHEN e.message IN ('Некорректная настройка комиссии. Обратитесь в поддержку','Для города не настроен тариф','Грузовой тариф для страны отправления не настроен. Обратитесь в поддержку','Грузовой тариф настроен некорректно. Обратитесь в поддержку') THEN 'tariff_configuration'
+WHEN e.action='POST /api/intercity/requests/:id/offers' AND e.message='Дождитесь ответа на предыдущее предложение или отзовите его' THEN 'driver_guard'
 WHEN e.message IS NULL THEN 'missing_reason' ELSE 'unclassified' END reason
 FROM windows w JOIN public."TechEvent" e ON e.at>=w.lo AND e.at<w.hi
 JOIN routes r ON r.action=e.action
