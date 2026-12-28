@@ -3,6 +3,43 @@ import 'package:intercity_shared/intercity_shared.dart';
 
 import 'localization_service.dart';
 
+enum DriverOrderGuard { balance, pendingOffer, offline, activity }
+
+/// Only recognize explicit HTTP 400 business rules, never transport/auth errors.
+DriverOrderGuard? driverOrderGuard(Object error) {
+  if (error is! DioException ||
+      error.type != DioExceptionType.badResponse ||
+      error.response?.statusCode != 400) return null;
+  final message = _extractServerMessage(error.response?.data)?.trim();
+  switch (message) {
+    case 'Недостаточно средств на балансе для отклика на межгород. Пополните кошелёк.':
+    case 'Недостаточно средств на балансе для комиссии':
+    case 'Insufficient balance to respond to intercity request. Please top up wallet.':
+      return DriverOrderGuard.balance;
+    case 'Дождитесь ответа на предыдущее предложение или отзовите его':
+      return DriverOrderGuard.pendingOffer;
+    case 'Driver is not online':
+      return DriverOrderGuard.offline;
+    case 'Driver temporarily blocked due to low activity':
+    case 'Driver activity is zero':
+      return DriverOrderGuard.activity;
+    default:
+      return null;
+  }
+}
+
+String? driverOrderGuardActionLabel(DriverOrderGuard? guard) => switch (guard) {
+      DriverOrderGuard.balance => LocalizationService.translate(
+          'Открыть кошелёк',
+          'Әмиянды ашу',
+        ),
+      DriverOrderGuard.pendingOffer => LocalizationService.translate(
+          'К моему предложению',
+          'Менің ұсынысыма өту',
+        ),
+      _ => null,
+    };
+
 String errorMessage(Object error) {
   String t(String russianText, String kazakhText) {
     return LocalizationService.translate(russianText, kazakhText);
@@ -141,6 +178,20 @@ String? _translateServerMessage(String? message) {
     return LocalizationService.translate(russianText, kazakhText);
   }
 
+  if (lower == 'дождитесь ответа на предыдущее предложение или отзовите его') {
+    return t(
+      'У вас уже есть предложение, которое ждёт ответа. Откройте его на главном экране водителя: дождитесь ответа или отзовите сами.',
+      'Жауап күтіп тұрған ұсынысыңыз бар. Оны жүргізушінің басты экранынан ашыңыз: жауапты күтіңіз немесе өзіңіз қайтарып алыңыз.',
+    );
+  }
+  if (lower ==
+          'недостаточно средств на балансе для отклика на межгород. пополните кошелёк.' ||
+      lower == 'недостаточно средств на балансе для комиссии') {
+    return t(
+      'Недостаточно средств на балансе для комиссии. Откройте кошелёк и пополните нужную валюту. Затем повторите действие.',
+      'Комиссияға теңгерімде қаражат жеткіліксіз. Әмиянды ашып, қажетті валютада толтырыңыз. Содан кейін әрекетті қайталаңыз.',
+    );
+  }
   if (lower.contains('city tariff is not configured')) {
     return t(
         'В этом городе ещё не настроен тариф. Выберите другой город или обратитесь в поддержку.',
