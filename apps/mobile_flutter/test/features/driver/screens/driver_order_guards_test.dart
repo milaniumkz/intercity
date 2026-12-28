@@ -39,10 +39,11 @@ class GuardApi extends ApiClient {
       {Map<String, dynamic>? queryParameters, Options? options}) async {
     dynamic payload = <dynamic>[];
     if (path == '/driver/profile') {
-      if (failProfile)
+      if (failProfile) {
         throw DioException(
             requestOptions: RequestOptions(path: path),
             type: DioExceptionType.connectionError);
+      }
       payload = {
         'id': 'synthetic-driver',
         'status': 'APPROVED',
@@ -176,7 +177,7 @@ void main() {
                     onPressed: () => showDialog<void>(
                         context: context,
                         builder: (_) => IntercityPriceProposalDialog(
-                                request: {
+                                request: const {
                                   'requestType': 'INTERCITY',
                                   'fromCity': 'А',
                                   'toCity': 'Б',
