@@ -1,0 +1,63 @@
+name: Verify native session lifecycle
+on:
+  pull_request:
+    paths:
+      - 'apps/mobile_flutter/lib/core/api/api_client.dart'
+      - 'apps/mobile_flutter/android/**'
+      - 'apps/mobile_flutter/ios/**'
+      - 'apps/mobile_flutter/integration_test/session_install_device_probe.dart'
+      - 'scripts/verify_native_session_lifecycle.sh'
+      - '.github/workflows/native_session_lifecycle.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.41.1'
+          channel: stable
+          cache: true
+      - name: Use hosted Java and allow emulator acceleration
+        run: |
+          sed -i '/^org.gradle.java.home=/d' apps/mobile_flutter/android/gradle.properties
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: bash scripts/verify_native_session_lifecycle.sh android
+  ios:
+    runs-on: macos-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.41.1'
+          channel: stable
+          cache: true
+      - name: Boot one isolated hosted iPhone simulator
+        run: |
+          device="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=[x for r,devices in json.load(sys.stdin)["devices"].items() if "iOS" in r for x in devices if x["name"].startswith("iPhone")]; assert d; print(d[-1]["udid"])')"
+          xcrun simctl boot "$device" || true
+          xcrun simctl bootstatus "$device" -b
+          echo "IOS_SESSION_QA_DEVICE=$device" >> "$GITHUB_ENV"
+      - name: Verify real Keychain and app container deletion
+        run: bash scripts/verify_native_session_lifecycle.sh ios

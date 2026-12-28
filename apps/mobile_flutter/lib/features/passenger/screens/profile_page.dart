@@ -538,7 +538,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage>
 
   Future<void> _logout() async {
     await AppModeManager.rememberPassengerMode();
-    await _api.clearTokens();
+    await _api.logout();
     if (!mounted) return;
     context.go('/login');
   }

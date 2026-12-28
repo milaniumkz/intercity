@@ -945,8 +945,11 @@ model RefreshToken {
   createdAt DateTime @default(now())
   rotatedAt DateTime?
   replacementId String?
+  sessionId String?
+  retryHash String?
 
   @@index([userId])
+  @@index([userId, sessionId, rotatedAt])
 }
 
 model WalletTransaction {

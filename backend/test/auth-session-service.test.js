@@ -1,6 +1,6 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const {randomUUID} = require('node:crypto');
+const {randomUUID, randomBytes} = require('node:crypto');
 const bcrypt = require('bcrypt');
 const {PrismaClient} = require('@prisma/client');
 const {JwtService} = require('@nestjs/jwt');
@@ -31,7 +31,7 @@ test('durable refresh sessions, concurrent devices and revocation against Postgr
     users.push(user.id);
     return user;
   }
-  const login = user => auth.login({phone:user.phone,password});
+  const login = user => auth.login({phone:user.phone,password}, user.role==='ADMIN');
   const unauthorized = error => error?.getStatus?.() === 401;
   const verify = pair => {
     const access = jwt.verify(pair.accessToken,{secret:accessSecret});
@@ -50,6 +50,63 @@ test('durable refresh sessions, concurrent devices and revocation against Postgr
       assert.equal(verify(next).sub,user.id);
       assert.notEqual(next.refreshToken,first.refreshToken);
       assert(await db.refreshToken.findUnique({where:{token:next.refreshToken}}));
+    });
+
+    await t.test('ordinary sessions have no calendar expiry; admin remains finite', async()=>{
+      for (const role of ['PASSENGER','DRIVER','ADMIN']) {
+        const user=await account(role), pair=await login(user);
+        const refresh=jwt.verify(pair.refreshToken,{secret:refreshSecret});
+        if(role==='ADMIN') {
+          assert.equal(refresh.exp-refresh.iat,90*86400);
+        } else {
+          assert.equal(refresh.exp,undefined);
+          jwt.verify(pair.refreshToken,{secret:refreshSecret,clockTimestamp:refresh.iat+365*86400*20});
+          const stored=await db.refreshToken.findUnique({where:{token:pair.refreshToken}});
+          assert(stored.expiresAt.getUTCFullYear()>=9999);
+        }
+        assert.equal(verify(pair).exp-verify(pair).iat,86400);
+      }
+    });
+
+    await t.test('a response lost after commit is recoverable after a year, only with the original retry proof', async()=>{
+      const user=await account(), first=await login(user);
+      const secretNonce=randomBytes(32).toString('hex');
+      const next=await auth.refreshToken(first.refreshToken,secretNonce);
+      await db.refreshToken.update({where:{token:first.refreshToken},
+        data:{rotatedAt:new Date(Date.now()-365*86400000)}});
+      await assert.rejects(auth.refreshToken(first.refreshToken),unauthorized);
+      await assert.rejects(auth.refreshToken(first.refreshToken,randomBytes(32).toString('hex')),unauthorized);
+      const recovered=await auth.refreshToken(first.refreshToken,secretNonce);
+      assert.equal(recovered.refreshToken,next.refreshToken);
+      const third=await auth.refreshToken(next.refreshToken,randomBytes(32).toString('hex'));
+      await assert.rejects(auth.refreshToken(first.refreshToken,secretNonce),unauthorized);
+      assert(await auth.isSessionActive(user.id,verify(third).sid));
+    });
+
+    await t.test('online logout revokes this device, not another phone, including a pending rotation', async()=>{
+      const user=await account(), first=await login(user), other=await login(user);
+      const secretNonce=randomBytes(32).toString('hex');
+      const next=await auth.refreshToken(first.refreshToken,secretNonce);
+      assert.equal(verify(first).sid,verify(next).sid);
+      assert.notEqual(verify(next).sid,verify(other).sid);
+      await auth.logout(first.refreshToken,secretNonce);
+      assert.equal(await auth.isSessionActive(user.id,verify(next).sid),false);
+      await assert.rejects(auth.refreshToken(next.refreshToken),unauthorized);
+      await assert.rejects(auth.refreshToken(first.refreshToken,secretNonce),unauthorized);
+      assert(await auth.isSessionActive(user.id,verify(other).sid));
+      assert.equal(verify(await auth.refreshToken(other.refreshToken)).sub,user.id);
+    });
+
+    await t.test('legacy bounded tokens migrate only on a valid rotation; expired unrotated tokens never revive', async()=>{
+      const user=await account();
+      const expired=jwt.sign({sub:user.id,ver:0,type:'refresh',jti:randomUUID()},{secret:refreshSecret,expiresIn:-1});
+      await db.refreshToken.create({data:{userId:user.id,token:expired,expiresAt:new Date(Date.now()+10000)}});
+      await assert.rejects(auth.refreshToken(expired),unauthorized);
+      const valid=jwt.sign({sub:user.id,ver:0,type:'refresh',jti:randomUUID()},{secret:refreshSecret,expiresIn:'7d'});
+      await db.refreshToken.create({data:{userId:user.id,token:valid,expiresAt:new Date(Date.now()+604800000)}});
+      const migrated=await auth.refreshToken(valid,randomBytes(32).toString('hex'));
+      assert.equal(jwt.verify(migrated.refreshToken,{secret:refreshSecret}).exp,undefined);
+      assert(await auth.isSessionActive(user.id,verify(migrated).sid));
     });
 
     await t.test('two phones keep separate sessions through twenty rotations each', async()=>{

@@ -54,7 +54,13 @@ export function legacyFilesGuard(tech: TechnicalService, jwt: JwtService) {
                         mustChangePassword: true,
                     },
                 });
+                const activeSession = payload.type !== 'refresh' && (payload.sid === undefined ||
+                    (typeof payload.sid === 'string' && !!await tech.prisma.refreshToken.findFirst({
+                        where: { userId: payload.sub, sessionId: payload.sid, rotatedAt: null, expiresAt: { gt: new Date() } },
+                        select: { id: true },
+                    })));
                 if (
+                    activeSession &&
                     user &&
                     !user.blockedAt &&
                     !user.mustChangePassword &&
@@ -62,6 +68,7 @@ export function legacyFilesGuard(tech: TechnicalService, jwt: JwtService) {
                 )
                     req.techUserId = user.id;
                 if (
+                    activeSession &&
                     user &&
                     !user.blockedAt &&
                     !user.mustChangePassword &&

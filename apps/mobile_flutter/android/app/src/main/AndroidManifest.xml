@@ -13,7 +13,9 @@
     <application
         android:label="InterCity"
         android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher">
+        android:icon="@mipmap/ic_launcher"
+        android:fullBackupContent="@xml/secure_session_backup_rules"
+        android:dataExtractionRules="@xml/secure_session_data_extraction_rules">
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_channel_id"
             android:value="intercity_default_channel" />

@@ -467,6 +467,115 @@ void main() {
       });
     }
 
+    test('rotation retry proof survives a new client after a lost response', () async {
+      final store = _MemoryTokenStore()
+        ..values[AppConstants.accessTokenKey] = 'stale-access'
+        ..values[AppConstants.refreshTokenKey] = 'old-refresh';
+      String? nonce;
+      var calls = 0;
+      Dio transport() => _buildMockDio((options) async =>
+          options.headers['Authorization'] == 'Bearer new-access'
+              ? _jsonBody({'id': 'account'})
+              : _jsonBody({}, statusCode: 401));
+      final refresh = _buildMockDio((options) async {
+        calls++;
+        final incoming = options.data['retryToken'] as String;
+        expect(incoming, matches(RegExp(r'^[0-9a-f]{64}$')));
+        if (calls == 1) {
+          nonce = incoming;
+          throw DioException(requestOptions: options,
+              type: DioExceptionType.receiveTimeout);
+        }
+        expect(incoming, nonce);
+        return _jsonBody({'accessToken':'new-access','refreshToken':'new-refresh'});
+      });
+      ApiClient client() => ApiClient(dio: transport(), refreshDio: refresh,
+          tokenStore: store, baseUrl:'https://api.example.com/api');
+      await expectLater(client().get('/me'), throwsA(isA<DioException>()));
+      expect((await client().get('/me')).data['id'], 'account');
+      expect(calls, 2);
+      expect(store.values[AppConstants.refreshTokenKey], 'new-refresh');
+    });
+
+    test('an invalid refresh response and forbidden gateway preserve the session',
+        () async {
+      final store = _MemoryTokenStore()
+        ..values[AppConstants.accessTokenKey] = 'stale-access'
+        ..values[AppConstants.refreshTokenKey] = 'old-refresh';
+      var calls=0;
+      final client = ApiClient(
+          dio: _buildMockDio((options) async =>
+              options.headers['Authorization'] == 'Bearer fresh'
+                  ? _jsonBody({'id':'account'})
+                  : _jsonBody({},statusCode:401)),
+          refreshDio: _buildMockDio((options) async {
+            calls++;
+            if(calls==1) return _jsonBody({},statusCode:403);
+            if(calls==2) return _jsonBody({'unexpected':'response'});
+            return _jsonBody({'accessToken':'fresh','refreshToken':'rotated'});
+          }),
+          tokenStore:store, baseUrl:'https://api.example.com/api');
+      for(var i=0;i<2;i++) {
+        await expectLater(client.get('/me'), throwsA(isA<DioException>()
+            .having((e)=>e.error,'cause',isNot(isA<AuthSessionExpiredException>()))));
+        expect(store.values[AppConstants.refreshTokenKey], 'old-refresh');
+      }
+      expect((await client.get('/me')).data['id'], 'account');
+    });
+
+    test('old refresh rejection cannot log out a newly signed-in account', () async {
+      final store = _MemoryTokenStore()
+        ..values[AppConstants.accessTokenKey] = 'old-access'
+        ..values[AppConstants.refreshTokenKey] = 'old-refresh';
+      final started = Completer<void>();
+      final respond = Completer<void>();
+      final client = ApiClient(
+          dio: _buildMockDio((_) async => _jsonBody({},statusCode:401)),
+          refreshDio: _buildMockDio((_) async {
+            started.complete();
+            await respond.future;
+            return _jsonBody({'message':'Invalid refresh token'},statusCode:401);
+          }),
+          tokenStore:store, baseUrl:'https://api.example.com/api');
+      final request=expectLater(client.get('/me'),throwsA(isA<DioException>()
+          .having((e)=>e.error,'cause',isNot(isA<AuthSessionExpiredException>()))));
+      await started.future;
+      await client.setTokens('another-user-access','another-user-refresh');
+      respond.complete();
+      await request;
+      expect(await client.getAccessToken(),'another-user-access');
+      expect(store.values[AppConstants.refreshTokenKey],'another-user-refresh');
+    });
+
+    test('manual logout during rotation cannot resurrect saved tokens', () async {
+      final store = _MemoryTokenStore()
+        ..values[AppConstants.accessTokenKey] = 'stale-access'
+        ..values[AppConstants.refreshTokenKey] = 'old-refresh';
+      final started=Completer<void>();
+      final respond=Completer<void>();
+      String? retryToken;
+      final refresh = _buildMockDio((options) async {
+        if(options.path=='/auth/logout') {
+          expect(options.data['refreshToken'],'old-refresh');
+          expect(options.data['retryToken'],retryToken);
+          return _jsonBody({'success':true});
+        }
+        retryToken=options.data['retryToken'] as String;
+        started.complete();
+        await respond.future;
+        return _jsonBody({'accessToken':'stale-successor','refreshToken':'rotated'});
+      });
+      final client=ApiClient(dio:_buildMockDio((_) async=>_jsonBody({},statusCode:401)),
+          refreshDio:refresh, tokenStore:store, baseUrl:'https://api.example.com/api');
+      final request=expectLater(client.get('/me'),throwsA(isA<DioException>()));
+      await started.future;
+      await client.logout();
+      respond.complete();
+      await request;
+      expect(await client.getAccessToken(),isNull);
+      expect(store.values[AppConstants.refreshTokenKey],isNull);
+    });
+
     test('identity video multipart is rebuilt after access token refresh',
         () async {
       final store = _MemoryTokenStore()

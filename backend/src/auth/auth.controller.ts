@@ -40,7 +40,13 @@ export class AuthController {
     @Post('refresh')
     @ApiOperation({ summary: 'Refresh access token' })
     async refresh(@Body() dto: RefreshTokenDto) {
-        return this.authService.refreshToken(dto.refreshToken);
+        return this.authService.refreshToken(dto.refreshToken, dto.retryToken);
+    }
+
+    @Post('logout')
+    @ApiOperation({ summary: 'Revoke this device session' })
+    async logout(@Body() dto: RefreshTokenDto) {
+        return this.authService.logout(dto.refreshToken, dto.retryToken);
     }
 
     @UseGuards(JwtAuthGuard)

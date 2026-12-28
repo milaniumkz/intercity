@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:intercity_shared/intercity_shared.dart';
 import 'package:intercity_mobile/core/api/api_client.dart';
 import 'package:intercity_mobile/features/auth/screens/startup_screen.dart';
 
@@ -26,6 +27,7 @@ class _StartupApi extends ApiClient {
       throw DioException(
           requestOptions: request,
           type: DioExceptionType.badResponse,
+          error: const AuthSessionExpiredException(),
           response: Response(requestOptions: request, statusCode: 401));
     }
     if (!online) {

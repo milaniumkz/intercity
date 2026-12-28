@@ -304,7 +304,7 @@ class _DriverProfilePageState extends State<DriverProfilePage> {
 
   Future<void> _logout() async {
     await AppModeManager.rememberDriverMode();
-    await ApiClient().clearTokens();
+    await _api.logout();
     if (!mounted) return;
     context.go('/login');
   }
