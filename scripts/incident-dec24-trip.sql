@@ -1,9 +1,9 @@
 BEGIN READ ONLY;
 SET LOCAL statement_timeout='15s';
 SET LOCAL TIME ZONE 'UTC';
-WITH windows(w,lo,hi) AS (VALUES ('w1',timestamp '2026-12-24 05:00:00',timestamp '2026-12-24 06:00:00'),
-('w2',timestamp '2026-12-24 19:00:00',timestamp '2026-12-24 20:00:00'),
-('w3',timestamp '2026-12-24 20:00:00',timestamp '2026-12-24 21:00:00')),
+WITH windows(w,lo,hi) AS (VALUES ('w1',timestamp '2026-12-27 08:00:00',timestamp '2026-12-27 11:00:00'),
+('w2',timestamp '2026-12-27 20:00:00',timestamp '2026-12-27 21:00:00'),
+('w3',timestamp '2026-12-28 01:00:00',timestamp '2026-12-28 02:00:00')),
 routes(action,component) AS (VALUES ('POST /api/orders','trips'),
 ('GET /api/orders/my','trips'),
 ('GET /api/orders/active','trips'),
@@ -69,9 +69,9 @@ SELECT 'G',w,component,action,reason,count(*),count(DISTINCT obj),
 count(*) FILTER (WHERE actor IS NOT NULL AND obj IS NOT NULL),
 count(*) FILTER (WHERE prior_success),count(*) FILTER (WHERE prior_aborted),count(*) FILTER (WHERE later_success)
 FROM lineage GROUP BY w,component,action,reason ORDER BY w,component,action,reason;
-WITH windows(w,lo,hi) AS (VALUES ('w1',timestamp '2026-12-24 05:00:00',timestamp '2026-12-24 06:00:00'),
-('w2',timestamp '2026-12-24 19:00:00',timestamp '2026-12-24 20:00:00'),
-('w3',timestamp '2026-12-24 20:00:00',timestamp '2026-12-24 21:00:00'))
+WITH windows(w,lo,hi) AS (VALUES ('w1',timestamp '2026-12-27 08:00:00',timestamp '2026-12-27 11:00:00'),
+('w2',timestamp '2026-12-27 20:00:00',timestamp '2026-12-27 21:00:00'),
+('w3',timestamp '2026-12-28 01:00:00',timestamp '2026-12-28 02:00:00'))
 SELECT 'V',w,COALESCE((SELECT CASE WHEN version ~ '^[0-9a-f]{40}$' THEN version ELSE 'unknown' END FROM public."TechReport" WHERE kind='DEPLOYMENT' AND status='SUCCESS' AND at<=lo ORDER BY at DESC LIMIT 1),'unknown'),
 (SELECT count(*) FROM public."TechReport" WHERE kind='DEPLOYMENT' AND status='SUCCESS' AND at>lo AND at<hi)
 FROM windows ORDER BY w;
