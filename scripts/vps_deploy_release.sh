@@ -162,7 +162,9 @@ password = config.get('vtb_production_password', '')
 if password:
     if not isinstance(password, str) or len(password) > 1024 or any(c in password for c in '\r\n\x00'):
         raise SystemExit('Invalid VTB production password format')
-    username = 'intercity-api'
+    username = config.get('vtb_production_username', '')
+    if not isinstance(username, str) or not re.fullmatch(r'[A-Za-z0-9_.@-]{1,128}', username):
+        raise SystemExit('Missing or invalid VTB production API username')
     encoded = base64.b64encode(password.encode()).decode()
     entries = {
         'VTB_PRODUCTION_USER_NAME': username,
@@ -222,7 +224,7 @@ compose --profile whatsapp up -d --no-recreate whatsapp
 if grep -qx 'VTB_PRODUCTION_ENABLED=true' "$SHARED_DIR/.env"; then
   docker exec intercity-backend node -e '
     if (process.env.VTB_PRODUCTION_ENABLED !== "true" ||
-        process.env.VTB_PRODUCTION_USER_NAME !== "intercity-api" ||
+        !process.env.VTB_PRODUCTION_USER_NAME ||
         !process.env.VTB_PRODUCTION_PASSWORD_B64) process.exit(1);
     console.log("VTB production is configured in the running backend");
   '
