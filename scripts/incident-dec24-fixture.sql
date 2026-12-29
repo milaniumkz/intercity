@@ -12,3 +12,4 @@ INSERT INTO "TechEvent" VALUES
  ('2026-12-29 02:16','POST /api/unknown/fixture-secret','FINISH',400,'fixture-secret',null,'synthetic-actor'),
  ('2026-12-28 16:10','POST /api/orders','FINISH',400,'fixture-secret',null,null),
  ('2026-12-29 03:00','POST /api/orders','FINISH',400,'fixture-secret',null,null);
+ALTER TABLE public."TechEvent" ADD COLUMN "actorId" text;

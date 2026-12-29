@@ -42,6 +42,9 @@ WHEN e.message IN ('Offer price must be valid','Укажите корректн�
 WHEN e.message IN ('Цена или условия заказа изменились. Обновите заявку','Цена предложения изменилась. Обновите заказ','Цена пассажира изменилась','Цена этой заявки уже не может быть изменена','Цена этого заказа уже не может быть изменена') THEN 'stale_price'
 WHEN e.message IN ('Время отправления изменилось. Обновите предложение','Время предложения истекло. Выберите актуальное предложение','Время предложения истекло','Время отправления уже прошло','Время ответа истекло или заказ предложен другому водителю','Время ответа истекло') THEN 'stale_time'
 WHEN e.message IN ('Этот заказ уже принят другим водителем или закрыт','Заявка уже закрыта','Заказ уже принят или закрыт','Предложение уже отклонено или недоступно','Предложение уже недоступно','Аукционная заявка недоступна','Заказ уже недоступен','Order not available','Order already assigned','Водитель уже недоступен','Водитель уже недоступен для следующего заказа','Маршрут водителя больше не подходит к заявке','Это предложение больше не в радиусе 1 км') THEN 'not_available'
+WHEN e.action='GET /api/driver/orders/nearby' AND e.message='Driver is not online' THEN 'driver_offline'
+WHEN e.action='GET /api/driver/orders/nearby' AND e.message='Driver temporarily blocked due to low activity' THEN 'driver_activity_blocked'
+WHEN e.action='GET /api/driver/orders/nearby' AND e.message='Driver activity is zero' THEN 'driver_activity_zero'
 WHEN e.message IN ('Водителю нужен активный одобренный профиль и включённый режим этого заказа','Водитель больше не принимает этот тип заказа','Driver profile not approved','Профиль водителя заблокирован','Driver temporarily blocked due to low activity','Driver is not online','Driver activity is zero','Включите нужный режим приёма заказов в профиле','Выйдите на линию для отправки предложения','Для аукциона отправьте своё предложение цены','Для работы в Казахстане подтвердите налоговый статус в профиле') THEN 'driver_guard'
 WHEN e.message IN ('Seats must be valid','Недостаточно свободных мест на этом маршруте','Нет подходящего маршрута на выбранную дату отправления','Нет подходящего маршрута со свободными местами') THEN 'insufficient_seats'
 WHEN e.message IN ('Недостаточно средств на балансе для комиссии','Недостаточно средств на балансе для отклика на межгород. Пополните кошелёк.','У выбранного водителя недостаточно средств на балансе для принятия межгородской заявки.','Пополните основной баланс для удержания социальных платежей за прошлые поездки') THEN 'insufficient_balance'
@@ -76,4 +79,58 @@ WITH windows(w,lo,hi) AS (VALUES ('w1',timestamp '2026-12-28 15:00:00',timestamp
 SELECT 'V',w,COALESCE((SELECT CASE WHEN version ~ '^[0-9a-f]{40}$' THEN version ELSE 'unknown' END FROM public."TechReport" WHERE kind='DEPLOYMENT' AND status='SUCCESS' AND at<=lo ORDER BY at DESC LIMIT 1),'unknown'),
 (SELECT count(*) FROM public."TechReport" WHERE kind='DEPLOYMENT' AND status='SUCCESS' AND at>lo AND at<hi)
 FROM windows ORDER BY w;
+-- Only the six notification routes used by the approved morning report.
+-- Authenticated user or technical account linkage stays inside PostgreSQL.
+WITH windows(w,lo,hi) AS (VALUES
+('n1',timestamp '2026-12-28 09:00:00',timestamp '2026-12-28 10:00:00'),
+('n2',timestamp '2026-12-28 17:00:00',timestamp '2026-12-28 18:00:00'),
+('n3',timestamp '2026-12-28 18:00:00',timestamp '2026-12-28 19:00:00'),
+('n4',timestamp '2026-12-28 20:00:00',timestamp '2026-12-28 21:00:00'),
+('n5',timestamp '2026-12-29 02:00:00',timestamp '2026-12-29 03:00:00')),
+routes(action) AS (VALUES
+('POST /api/auth/push-token'),
+('POST /api/admin/attention/push-subscribe'),
+('POST /api/admin/attention/native-push'),
+('POST /api/technical/native-push'),
+('POST /api/technical/push'),
+('GET /api/technical/notifications')),
+failures AS (
+SELECT w.w,e.at,e.action,e."userId" AS uid,e."actorId" AS aid,
+CASE WHEN e.message='Войдите в техническую панель' THEN 'technical_session_required'
+WHEN e.message='Срок временного пароля истёк' THEN 'temporary_password_expired'
+WHEN e.message='Unauthorized' THEN 'auth_rejected'
+WHEN e.message IS NULL THEN 'missing_reason'
+ELSE 'unclassified' END AS reason
+FROM windows w JOIN public."TechEvent" e ON e.at>=w.lo AND e.at<w.hi
+JOIN routes r ON r.action=e.action
+WHERE e.stage='FINISH' AND e.status=401
+),
+lineage AS (
+SELECT f.*,
+EXISTS (SELECT 1 FROM public."TechEvent" p
+WHERE ((f.uid IS NOT NULL AND p."userId"=f.uid) OR
+(f.aid IS NOT NULL AND p."actorId"=f.aid))
+AND p.action=f.action AND p.stage='FINISH' AND p.status BETWEEN 200 AND 299
+AND p.at<f.at AND p.at>=f.at-interval '30 minutes') prior_success,
+EXISTS (SELECT 1 FROM public."TechEvent" p
+WHERE ((f.uid IS NOT NULL AND p."userId"=f.uid) OR
+(f.aid IS NOT NULL AND p."actorId"=f.aid))
+AND p.action=f.action AND p.stage='FINISH' AND p.status BETWEEN 200 AND 299
+AND p.at>f.at AND p.at<=f.at+interval '30 minutes') later_success,
+EXISTS (SELECT 1 FROM public."TechEvent" p
+WHERE f.uid IS NOT NULL AND p."userId"=f.uid
+AND p.action='POST /api/auth/refresh' AND p.stage='FINISH' AND p.status BETWEEN 200 AND 299
+AND p.at>f.at AND p.at<=f.at+interval '30 minutes') linked_refresh,
+EXISTS (SELECT 1 FROM public."TechEvent" p
+WHERE p.action=f.action AND p.stage='FINISH' AND p.status BETWEEN 200 AND 299
+AND p.at>f.at AND p.at<=f.at+interval '30 minutes') any_route_success,
+EXISTS (SELECT 1 FROM public."TechEvent" p
+WHERE p.action='POST /api/auth/refresh' AND p.stage='FINISH' AND p.status BETWEEN 200 AND 299
+AND p.at>f.at AND p.at<=f.at+interval '30 minutes') any_refresh
+FROM failures f)
+SELECT 'N',w,action,reason,count(*),count(*) FILTER (WHERE uid IS NOT NULL OR aid IS NOT NULL),
+count(*) FILTER (WHERE prior_success),count(*) FILTER (WHERE later_success),
+count(*) FILTER (WHERE linked_refresh),count(*) FILTER (WHERE any_route_success),
+count(*) FILTER (WHERE any_refresh)
+FROM lineage GROUP BY w,action,reason ORDER BY w,action,reason;
 COMMIT;
