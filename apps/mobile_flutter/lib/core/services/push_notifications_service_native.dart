@@ -10,6 +10,7 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import '../api/api_client.dart';
 import 'driver_offer_launch.dart';
 import 'push_notification_payloads.dart';
+import 'push_token_registration.dart';
 import 'trip_status_sound.dart';
 
 @pragma('vm:entry-point')
@@ -59,6 +60,12 @@ class PushNotificationsService {
 
   bool _initialized = false;
   bool _firebaseReady = false;
+  late final _registration = PushTokenRegistration(
+    session: ApiClient.sharedSessionSignals,
+    canRegister: _canRegisterPush,
+    send: (token, platform, generation) => ApiClient().registerPushToken(
+        token: token, platform: platform, generation: generation),
+  );
   Future<void>? _firebaseInitialization;
   late final _initialDriverOffers = InitialDriverOfferReader(
     readLocal: _readLocalLaunchPayload,
@@ -115,7 +122,8 @@ class PushNotificationsService {
       _payloadStreamController.add(Map<String, dynamic>.from(message.data));
     });
     FirebaseMessaging.instance.onTokenRefresh.listen((token) async {
-      await _sendTokenToBackend(token);
+      final generation = ApiClient.sharedSessionSignals.generation;
+      await _sendTokenToBackend(token, generation);
     });
     await messaging.requestPermission(alert: true, badge: true, sound: true);
     await messaging.setAutoInitEnabled(true);
@@ -131,6 +139,7 @@ class PushNotificationsService {
 
   Future<void> syncTokenIfAuthorized() async {
     if (!_firebaseReady) return;
+    final generation = ApiClient.sharedSessionSignals.generation;
     try {
       final messaging = FirebaseMessaging.instance;
       final settings = await messaging.getNotificationSettings();
@@ -141,7 +150,7 @@ class PushNotificationsService {
       if (Platform.isIOS && await messaging.getAPNSToken() == null) return;
       final token = await messaging.getToken();
       if (token != null && token.isNotEmpty) {
-        await _sendTokenToBackend(token);
+        await _sendTokenToBackend(token, generation);
       }
     } catch (_) {
       // Optional: app should work even if FCM token sync fails
@@ -338,17 +347,19 @@ class PushNotificationsService {
     }
   }
 
-  Future<void> _sendTokenToBackend(String token) async {
-    try {
-      final accessToken = await ApiClient().getAccessToken();
-      if (accessToken == null || accessToken.isEmpty) return;
-      await ApiClient().post('/auth/push-token', data: <String, dynamic>{
-        'token': token,
-        'platform': _platformName(),
-      });
-    } catch (_) {
-      // Ignore until backend endpoint/config is available.
+  Future<bool> _canRegisterPush() async {
+    if (!_firebaseReady) return false;
+    final messaging = FirebaseMessaging.instance;
+    final settings = await messaging.getNotificationSettings();
+    if (settings.authorizationStatus != AuthorizationStatus.authorized &&
+        settings.authorizationStatus != AuthorizationStatus.provisional) {
+      return false;
     }
+    return !Platform.isIOS || await messaging.getAPNSToken() != null;
+  }
+
+  Future<void> _sendTokenToBackend(String token, int generation) async {
+    await _registration.register(token, _platformName(), generation);
   }
 
   String _platformName() {
