@@ -181,8 +181,13 @@ jobs:
           YANDEX_GEOCODER_API_KEY: ${{ secrets.YANDEX_GEOCODER_API_KEY }}
           FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
           RECOVERY_PROVIDER_CONFIG_JSON: ${{ secrets.RECOVERY_PROVIDER_CONFIG_JSON }}
+          VTB_PRODUCTION_USER_NAME: ${{ secrets.VTB_PRODUCTION_USER_NAME }}
           VTB_PRODUCTION_PASSWORD: ${{ secrets.VTB_PRODUCTION_PASSWORD }}
         run: |
+          if [[ -n "$VTB_PRODUCTION_PASSWORD" && -z "$VTB_PRODUCTION_USER_NAME" ]]; then
+            echo 'VTB_PRODUCTION_USER_NAME secret is required when configuring VTB' >&2
+            exit 1
+          fi
           bundle="output/intercity-vps-${GITHUB_SHA}.tar.gz"
           bundle_bytes="$(stat -c %s "$bundle")"
           [[ "$bundle_bytes" =~ ^[1-9][0-9]*$ ]]
@@ -218,7 +223,7 @@ jobs:
           import json, os, sys
           fd = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
           with os.fdopen(fd, 'w') as file:
-              json.dump({'key': os.environ.get('YANDEX_GEOCODER_API_KEY', ''), 'firebase': os.environ.get('FIREBASE_SERVICE_ACCOUNT_JSON', ''), 'recovery': json.loads(os.environ.get('RECOVERY_PROVIDER_CONFIG_JSON') or '{}'), 'vtb_production_password': os.environ.get('VTB_PRODUCTION_PASSWORD', '')}, file)
+              json.dump({'key': os.environ.get('YANDEX_GEOCODER_API_KEY', ''), 'firebase': os.environ.get('FIREBASE_SERVICE_ACCOUNT_JSON', ''), 'recovery': json.loads(os.environ.get('RECOVERY_PROVIDER_CONFIG_JSON') or '{}'), 'vtb_production_username': os.environ.get('VTB_PRODUCTION_USER_NAME', ''), 'vtb_production_password': os.environ.get('VTB_PRODUCTION_PASSWORD', '')}, file)
           PYKEY
             scp -p "$key_file" "$VPS_USER@$VPS_HOST:/tmp/intercity-yandex-$GITHUB_SHA.json"
           fi
