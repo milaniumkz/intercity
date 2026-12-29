@@ -3793,21 +3793,13 @@ class _DriverTripCreatePageState extends State<DriverTripCreatePage> {
       final typeOk = _boardTypeFilter == 'Все' ||
           (_boardTypeFilter == 'Межгород' && isIntercity) ||
           (_boardTypeFilter == 'По городу' && !isIntercity);
+      final transfer = payment == paymentMethodCardTransfer ||
+          bankTransferNames.containsKey(payment);
       final paymentOk = _boardPaymentFilter == 'Все' ||
           (_boardPaymentFilter == 'Наличные' &&
               [paymentMethodCash, paymentMethodCashBonus].contains(payment)) ||
-          (_boardPaymentFilter == 'Карта' &&
-              [
-                paymentMethodCardTransfer,
-                paymentMethodKaspi,
-                paymentMethodHalyk
-              ].contains(payment)) ||
-          (_boardPaymentFilter == 'Безнал' &&
-              [
-                paymentMethodCardTransfer,
-                paymentMethodKaspi,
-                paymentMethodHalyk
-              ].contains(payment));
+          (const {'Карта', 'Безнал'}.contains(_boardPaymentFilter) &&
+              (transfer || payment == paymentMethodCard));
       return typeOk && paymentOk;
     }).toList();
   }

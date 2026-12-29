@@ -123,10 +123,15 @@ export class DriverService {
     async getPaymentDetails(userId: string) {
         const profile = await this.prisma.driverProfile.findUnique({
             where: { userId },
-            select: { paymentDetails: { select: directPaymentSelect } },
+            select: { paymentDetails: { select: directPaymentSelect }, user: { select: { city: { select: { countryCode: true } } } } },
         });
         if (!profile) throw new NotFoundException('Анкета водителя не найдена');
-        return profile.paymentDetails ?? { kaspiPhone: null, halykPhone: null, kaspiPayUrl: null };
+        return {
+            kaspiPhone: null, halykPhone: null, kaspiPayUrl: null,
+            tbankPhone: null, sberPhone: null, vtbPhone: null,
+            ...profile.paymentDetails,
+            countryCode: profile.user.city?.countryCode ?? null,
+        };
     }
 
     async updatePaymentDetails(userId: string, dto: DriverPaymentDetailsDto) {
@@ -135,6 +140,9 @@ export class DriverService {
         const data = {
             ...(dto.kaspiPhone !== undefined ? { kaspiPhone: transferPhone(dto.kaspiPhone) } : {}),
             ...(dto.halykPhone !== undefined ? { halykPhone: transferPhone(dto.halykPhone) } : {}),
+            ...(dto.tbankPhone !== undefined ? { tbankPhone: transferPhone(dto.tbankPhone) } : {}),
+            ...(dto.sberPhone !== undefined ? { sberPhone: transferPhone(dto.sberPhone) } : {}),
+            ...(dto.vtbPhone !== undefined ? { vtbPhone: transferPhone(dto.vtbPhone) } : {}),
             ...(dto.kaspiPayUrl !== undefined ? { kaspiPayUrl: kaspiPayLink(dto.kaspiPayUrl) } : {}),
         };
         return this.prisma.driverPaymentDetails.upsert({

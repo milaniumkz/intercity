@@ -1,8 +1,33 @@
 import { BadRequestException } from '@nestjs/common';
 
-export const directPaymentMethods = ['KASPI_TRANSFER', 'HALYK_TRANSFER'] as const;
-export const directPaymentSelect = { kaspiPhone: true, halykPhone: true, kaspiPayUrl: true } as const;
-type Details = { kaspiPhone?: string | null; halykPhone?: string | null; kaspiPayUrl?: string | null };
+const transferBanks = {
+    KASPI_TRANSFER: { bank: 'Kaspi', phoneField: 'kaspiPhone', currency: 'KZT' },
+    HALYK_TRANSFER: { bank: 'Halyk', phoneField: 'halykPhone', currency: 'KZT' },
+    TBANK_TRANSFER: { bank: 'Т-Банк', phoneField: 'tbankPhone', currency: 'RUB' },
+    SBER_TRANSFER: { bank: 'Сбер', phoneField: 'sberPhone', currency: 'RUB' },
+    VTB_TRANSFER: { bank: 'ВТБ', phoneField: 'vtbPhone', currency: 'RUB' },
+} as const;
+
+type DirectMethod = keyof typeof transferBanks;
+export const directPaymentMethods = Object.keys(transferBanks) as DirectMethod[];
+export const directPaymentSelect = {
+    kaspiPhone: true, halykPhone: true, kaspiPayUrl: true,
+    tbankPhone: true, sberPhone: true, vtbPhone: true,
+} as const;
+type Details = Partial<Record<keyof typeof directPaymentSelect, string | null>>;
+
+function transferBank(method: string) {
+    return Object.prototype.hasOwnProperty.call(transferBanks, method)
+        ? transferBanks[method as DirectMethod] : undefined;
+}
+
+export function requireDirectPaymentCurrency(method: string, currency: string) {
+    const bank = transferBank(method);
+    if (bank && bank.currency !== currency) {
+        const currencyName = bank.currency === 'RUB' ? 'рублях' : 'тенге';
+        throw new BadRequestException('Перевод через ' + bank.bank + ' доступен для заказов в ' + currencyName);
+    }
+}
 
 export function transferPhone(value?: string) {
     const input = value?.trim();
@@ -26,7 +51,11 @@ export function kaspiPayLink(value?: string) {
 }
 
 export function directPaymentFor(method: string, details?: Details | null) {
-    if (method === 'KASPI_TRANSFER') return { bank: 'Kaspi', phone: details?.kaspiPhone ?? null, url: details?.kaspiPayUrl ?? null };
-    if (method === 'HALYK_TRANSFER') return { bank: 'Halyk', phone: details?.halykPhone ?? null, url: null };
-    return null;
+    const bank = transferBank(method);
+    if (!bank) return null;
+    return {
+        bank: bank.bank,
+        phone: details?.[bank.phoneField] ?? null,
+        url: method === 'KASPI_TRANSFER' ? details?.kaspiPayUrl ?? null : null,
+    };
 }

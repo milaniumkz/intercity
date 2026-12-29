@@ -13,6 +13,8 @@ import {
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
+import { directPaymentMethods } from '../../common/direct-ride-payment';
+
 export class CreateOrderDto {
     @IsOptional()
     @IsBoolean()
@@ -116,9 +118,9 @@ export class CreateOrderDto {
     @IsBoolean()
     useBonus?: boolean;
 
-    @ApiPropertyOptional({ enum: ['CASH', 'CARD', 'CARD_TRANSFER', 'KASPI_TRANSFER', 'HALYK_TRANSFER', 'CASH_BONUS', 'BONUS', 'BONUSES'] })
+    @ApiPropertyOptional({ enum: ['CASH', 'CARD', 'CARD_TRANSFER', ...directPaymentMethods, 'CASH_BONUS', 'BONUS', 'BONUSES'] })
     @IsOptional()
-    @IsIn(['CASH', 'CARD', 'CARD_TRANSFER', 'KASPI_TRANSFER', 'HALYK_TRANSFER', 'CASH_BONUS', 'BONUS', 'BONUSES'])
+    @IsIn(['CASH', 'CARD', 'CARD_TRANSFER', ...directPaymentMethods, 'CASH_BONUS', 'BONUS', 'BONUSES'])
     paymentMethod?: string;
 
     @ApiPropertyOptional({ enum: ['ECONOMY', 'OPTIMAL', 'COMFORT', 'BUSINESS'] })

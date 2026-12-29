@@ -46,12 +46,26 @@ void main() {
           const [
             paymentMethodCash,
             paymentMethodCard,
-            paymentMethodCardTransfer,
             paymentMethodKaspi,
             paymentMethodHalyk,
           ],
         );
       }
+    });
+
+    test('Russian rides show only Russian banks for direct transfer', () {
+      expect(
+        paymentMethodsForRequestType(requestTypeIntercity, currency: 'RUB'),
+        const [
+          paymentMethodCash,
+          paymentMethodCard,
+          paymentMethodTbank,
+          paymentMethodSber,
+          paymentMethodVtb,
+          paymentMethodBonus,
+          paymentMethodCashBonus,
+        ],
+      );
     });
 
     test('labels stay user-facing and stable', () {

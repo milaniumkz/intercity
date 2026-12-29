@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { PrismaClient } = require('@prisma/client');
 const { bonusPart, settleBonusRidePayment } = require('../dist/src/common/bonus-ride-payment');
-const { transferPhone, kaspiPayLink } = require('../dist/src/common/direct-ride-payment');
+const { transferPhone, kaspiPayLink, requireDirectPaymentCurrency } = require('../dist/src/common/direct-ride-payment');
 const { driverDailyBonusProgress } = require('../dist/src/common/driver-daily-bonus');
 const { DriverService } = require('../dist/src/driver/driver.service');
 const { OrdersService } = require('../dist/src/orders/orders.service');
@@ -17,6 +17,17 @@ test('direct payments accept bank phone details and official Kaspi Pay links', (
     assert.equal(bonusPart('CASH_BONUS', 5000, 6000), 5000);
     assert.equal(bonusPart('CASH_BONUS', 5000, 0), 0);
     assert.throws(() => bonusPart('BONUSES', 5000, 1800), /Insufficient/);
+});
+
+test('bank transfers are validated against the currency of the order', () => {
+    for (const method of ['TBANK_TRANSFER', 'SBER_TRANSFER', 'VTB_TRANSFER']) {
+        assert.doesNotThrow(() => requireDirectPaymentCurrency(method, 'RUB'));
+        assert.throws(() => requireDirectPaymentCurrency(method, 'KZT'), /рублях/);
+    }
+    for (const method of ['KASPI_TRANSFER', 'HALYK_TRANSFER']) {
+        assert.doesNotThrow(() => requireDirectPaymentCurrency(method, 'KZT'));
+        assert.throws(() => requireDirectPaymentCurrency(method, 'RUB'), /тенге/);
+    }
 });
 
 const database = process.env.DISPATCH_TEST_DATABASE_URL;
@@ -57,6 +68,13 @@ test('only the assigned passenger sees bank details and split credit is not dupl
             await tx.order.update({ where: { id: ride.id }, data: { paymentMethod: 'HALYK_TRANSFER' } });
             assert.deepEqual((await orders.getOrder(ride.id, { userId: passenger.id })).directPayment,
                 { bank: 'Halyk', phone: '+77023456789', url: null });
+
+            await drivers.updatePaymentDetails(driver.id, { tbankPhone: '+79123456789' });
+            assert.equal((await drivers.getPaymentDetails(driver.id)).halykPhone, '+77023456789');
+            await tx.order.update({ where: { id: ride.id }, data: { currency: 'RUB', paymentMethod: 'TBANK_TRANSFER' } });
+            assert.deepEqual((await orders.getOrder(ride.id, { userId: passenger.id })).directPayment,
+                { bank: 'Т-Банк', phone: '+79123456789', url: null });
+            assert.equal((await orders.getOrder(ride.id, { userId: driver.id })).directPayment, null);
 
             await tx.walletTransaction.create({ data: {
                 walletId: passenger.wallet.id, orderId: ride.id, currency: 'KZT', type: 'ORDER_BONUS_USED',
