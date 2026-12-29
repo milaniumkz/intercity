@@ -3,7 +3,7 @@ import { intercityRouteEndpointFilters, intercityRouteEndpointsMatch } from '../
 import { INTERCITY_OFFER_WINDOW_MS, requireNoOtherDriverOffer } from '../common/pending-driver-offer';
 import type { IntercityRequest, Prisma } from '@prisma/client';
 import { readPassengerMinPrice, requirePassengerMinPrice } from '../common/passenger-min-price';
-import { directPaymentFor, directPaymentMethods, directPaymentSelect } from '../common/direct-ride-payment';
+import { directPaymentFor, directPaymentMethods, directPaymentSelect, requireDirectPaymentCurrency } from '../common/direct-ride-payment';
 import { requireNoDuplicateDeparture, departureDay } from '../common/intercity-departure-duplicate';
 import {notifyDeliveryDrivers} from '../common/delivery-notification';
 import { notifyCityMarketDrivers } from '../common/driver-market-push';
@@ -315,9 +315,7 @@ export class IntercityService {
     } else if (price <= 0) {
       throw new BadRequestException('Укажите желаемую цену заказа');
     }
-    if (currency !== 'KZT' && (directPaymentMethods as readonly string[]).includes(paymentMethod)) {
-      throw new BadRequestException('Переводы Kaspi и Halyk доступны для поездок в тенге');
-    }
+    requireDirectPaymentCurrency(paymentMethod, currency);
     const paymentCardId = paymentMethod === 'CARD' ? await this.cardPayments.cardForOrder(userId, currency) : null;
     const createdRequest = await this.prisma.$transaction(async (tx) => {
       if (requestType === 'INTERCITY') await requireNoDuplicateDeparture(tx,userId,'PASSENGER',{

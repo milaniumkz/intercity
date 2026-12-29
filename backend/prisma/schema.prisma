@@ -339,6 +339,9 @@ model DriverPaymentDetails {
   kaspiPhone  String?
   halykPhone  String?
   kaspiPayUrl String?
+  tbankPhone  String?
+  sberPhone   String?
+  vtbPhone    String?
 }
 
 model DriverIntercityRoute {

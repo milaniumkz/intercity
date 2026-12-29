@@ -204,5 +204,17 @@ export class DriverPaymentDetailsDto {
 
     @IsOptional()
     @IsString()
+    tbankPhone?: string;
+
+    @IsOptional()
+    @IsString()
+    sberPhone?: string;
+
+    @IsOptional()
+    @IsString()
+    vtbPhone?: string;
+
+    @IsOptional()
+    @IsString()
     kaspiPayUrl?: string;
 }

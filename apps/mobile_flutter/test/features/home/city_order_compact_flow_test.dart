@@ -19,6 +19,7 @@ class _FlowApi extends ApiClient {
   final reverses = <double, Completer<Response<dynamic>>>{};
   bool delayReverse = false;
   num bonus = 0;
+  String currency = 'KZT';
   Completer<Response<dynamic>>? create;
   @override
   Future<Response<dynamic>> get(String path,
@@ -87,7 +88,7 @@ class _FlowApi extends ApiClient {
       previews.add(body);
       return Response(requestOptions: RequestOptions(path: path), data: {
         'price': 700,
-        'currency': 'KZT',
+        'currency': currency,
         'distance': 2.1,
         'duration': 4
       });
@@ -119,7 +120,7 @@ Future<GoRouter> _open(WidgetTester tester, _FlowApi api,
       'toAddress': 'Серикбаева 8/1А',
       'boardPrice': 700
     },
-    'rideCurrency': 'KZT',
+    'rideCurrency': api.currency,
     'cityModeIndex': auction ? 1 : 0,
     'modeIndex': 0,
     'paymentMethod': payment,
@@ -242,6 +243,26 @@ void main() {
     expect(find.text('Оплата'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+  testWidgets('Russian city order can be published with a T-Bank transfer',
+      (tester) async {
+    final api = _FlowApi()..currency = 'RUB';
+    await _open(tester, api);
+    expect(find.byKey(const ValueKey('city-payment-KASPI_TRANSFER')), findsNothing);
+    expect(find.byKey(const ValueKey('city-payment-HALYK_TRANSFER')), findsNothing);
+    expect(find.byKey(const ValueKey('city-payment-SBER_TRANSFER')), findsOneWidget);
+    expect(find.byKey(const ValueKey('city-payment-VTB_TRANSFER')), findsOneWidget);
+    final transfer = find.byKey(const ValueKey('city-payment-TBANK_TRANSFER'));
+    await tester.ensureVisible(transfer);
+    await tester.tap(transfer);
+    await tester.pumpAndSettle();
+    final submit = find.byKey(const ValueKey('city-order-submit'));
+    await tester.ensureVisible(submit);
+    await tester.tap(submit);
+    await tester.pumpAndSettle();
+    expect(api.orders.single['paymentMethod'], 'TBANK_TRANSFER');
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('city booking has one fare and duplicate submission is disabled',
       (tester) async {
     final api = _FlowApi();

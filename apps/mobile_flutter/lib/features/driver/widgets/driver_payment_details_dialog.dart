@@ -21,11 +21,21 @@ class _DriverPaymentDetailsDialog extends StatefulWidget {
 
 class _DriverPaymentDetailsDialogState
     extends State<_DriverPaymentDetailsDialog> {
-  final _fields = {
-    'kaspiPhone': TextEditingController(),
-    'halykPhone': TextEditingController(),
-    'kaspiPayUrl': TextEditingController(),
+  static const _kazakhstanFields = {
+    'kaspiPhone': 'Номер телефона Kaspi',
+    'halykPhone': 'Номер телефона Halyk',
+    'kaspiPayUrl': 'Ссылка Kaspi Pay',
   };
+  static const _russiaFields = {
+    'tbankPhone': 'Номер телефона Т-Банка',
+    'sberPhone': 'Номер телефона Сбера',
+    'vtbPhone': 'Номер телефона ВТБ',
+  };
+  final _fields = {
+    for (final key in [..._kazakhstanFields.keys, ..._russiaFields.keys])
+      key: TextEditingController(),
+  };
+  Map<String, String> _visibleFields = _kazakhstanFields;
   bool _working = true;
   bool _loaded = false;
   String? _error;
@@ -46,6 +56,12 @@ class _DriverPaymentDetailsDialogState
         field.value.text = '${data[field.key] ?? ''}';
       }
       setState(() {
+        _visibleFields =
+            switch (data['countryCode']?.toString().toUpperCase()) {
+          'RU' => _russiaFields,
+          'KZ' => _kazakhstanFields,
+          _ => {..._kazakhstanFields, ..._russiaFields},
+        };
         _loaded = true;
         _error = null;
       });
@@ -62,8 +78,9 @@ class _DriverPaymentDetailsDialogState
       _error = null;
     });
     try {
-      await widget.api.post('/driver/profile/payment-details',
-          data: _fields.map((key, value) => MapEntry(key, value.text.trim())));
+      await widget.api.post('/driver/profile/payment-details', data: {
+        for (final key in _visibleFields.keys) key: _fields[key]!.text.trim(),
+      });
       if (mounted) Navigator.of(context).pop();
     } catch (error) {
       if (mounted) setState(() => _error = errorMessageRu(error));
@@ -89,11 +106,7 @@ class _DriverPaymentDetailsDialogState
             if (_loaded) ...[
               const Text(
                   'Реквизиты видит пассажир после назначения на поездку.'),
-              for (final field in const {
-                'kaspiPhone': 'Номер телефона Kaspi',
-                'halykPhone': 'Номер телефона Halyk',
-                'kaspiPayUrl': 'Ссылка Kaspi Pay',
-              }.entries)
+              for (final field in _visibleFields.entries)
                 TextField(
                   controller: _fields[field.key],
                   enabled: !_working,

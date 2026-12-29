@@ -3,7 +3,7 @@ import { russiaCommissionPromotionActive } from '../common/russia-commission-pro
 import { CITY_NOTIFICATION_RADIUS_KM, cityOfferDistanceKm } from '../common/city-order-notification';
 import { requireNoOtherDriverOffer } from '../common/pending-driver-offer';
 import { readPassengerMinPrice, requirePassengerMinPrice } from '../common/passenger-min-price';
-import { directPaymentFor, directPaymentMethods, directPaymentSelect } from '../common/direct-ride-payment';
+import { directPaymentFor, directPaymentMethods, directPaymentSelect, requireDirectPaymentCurrency } from '../common/direct-ride-payment';
 import { CITY_AUCTION_PRICE_MS } from './city-auction-timing';
 import {notifyTripChat} from '../common/trip-chat-notification';
 import { bonusPart, lockPassengerBonusWallet, settleBonusRidePayment } from '../common/bonus-ride-payment';
@@ -172,9 +172,7 @@ export class OrdersService {
         if (!isCityAuction && (!Number.isFinite(preview.price) || preview.price <= 0)) {
             throw new BadRequestException('Unable to calculate order price');
         }
-        if (preview.currency !== 'KZT' && (directPaymentMethods as readonly string[]).includes(paymentMethod)) {
-            throw new BadRequestException('Переводы Kaspi и Halyk доступны для поездок в тенге');
-        }
+        requireDirectPaymentCurrency(paymentMethod, preview.currency);
         if (paymentMethod === 'CARD' && preview.currency === 'RUB' && useBonus) throw new BadRequestException('Для оплаты ВТБ отключите оплату бонусами');
         const paymentCardId = paymentMethod === 'CARD' ? await this.cardPayments.cardForOrder(userId, preview.currency) : null;
         const settings = await this.prisma.appSettings.findMany({

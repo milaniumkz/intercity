@@ -1091,7 +1091,7 @@ class _OrderScreenState extends State<OrderScreen> {
               LatLng(intercityToCityLat, intercityToCityLng);
         }
         _boardPrice = (draft['boardPrice'] as num?)?.toDouble();
-        _rideCurrency = rideCurrencyCode({'currency': draft['rideCurrency']});
+        _setRideCurrency(rideCurrencyCode({'currency': draft['rideCurrency']}));
         _boardDistance = (draft['boardDistance'] as num?)?.toDouble();
         _boardDuration = (draft['boardDuration'] as num?)?.toInt();
         if (_routeStage('intercity_options') &&
@@ -1132,7 +1132,7 @@ class _OrderScreenState extends State<OrderScreen> {
       _boardPrice = null;
       _boardDistance = null;
       _boardDuration = null;
-      if (!paymentMethodsForRequestType(_requestType())
+      if (!paymentMethodsForRequestType(_requestType(), currency: _rideCurrency)
           .contains(_paymentMethod)) {
         _paymentMethod = paymentMethodCash;
       }
@@ -1159,7 +1159,7 @@ class _OrderScreenState extends State<OrderScreen> {
       _boardPrice = null;
       _boardDistance = null;
       _boardDuration = null;
-      if (!paymentMethodsForRequestType(_requestType())
+      if (!paymentMethodsForRequestType(_requestType(), currency: _rideCurrency)
           .contains(_paymentMethod)) {
         _paymentMethod = paymentMethodCash;
       }
@@ -1449,6 +1449,14 @@ class _OrderScreenState extends State<OrderScreen> {
     return parts.isEmpty ? 'После выбора точек' : parts.join(' · ');
   }
 
+  void _setRideCurrency(String currency) {
+    _rideCurrency = currency;
+    if (bankTransferNames.containsKey(_paymentMethod) &&
+        !bankTransferMethods(currency).contains(_paymentMethod)) {
+      _paymentMethod = paymentMethodCash;
+    }
+  }
+
   void _selectPaymentAndContinue(String value) {
     if (value == paymentMethodCard && _rideCurrency == 'RUB') {
       unawaited(_selectVtbTripCard());
@@ -1473,7 +1481,7 @@ class _OrderScreenState extends State<OrderScreen> {
           _currentCityName =
               (selected['name'] ?? _cityTitleFromGeo(selected)).toString();
           _currentCityId = selected['id']?.toString();
-          _rideCurrency = rideCurrencyCode(selected);
+          _setRideCurrency(rideCurrencyCode(selected));
         });
         return;
       }
@@ -1485,7 +1493,7 @@ class _OrderScreenState extends State<OrderScreen> {
           _confirmedCityPoint = LatLng(
               (city['lat'] as num).toDouble(), (city['lng'] as num).toDouble());
           _mapCenter = _confirmedCityPoint!;
-          _rideCurrency = rideCurrencyCode(city);
+          _setRideCurrency(rideCurrencyCode(city));
         });
       }
     } catch (_) {
@@ -1553,8 +1561,7 @@ class _OrderScreenState extends State<OrderScreen> {
       setState(() {
         _currentCityId = cityId.isEmpty ? null : cityId;
         _currentCityName = cityName;
-        _rideCurrency =
-            rideCurrencyCode(Map<String, dynamic>.from(data as Map));
+        _setRideCurrency(rideCurrencyCode(Map<String, dynamic>.from(data as Map)));
         _intercityFromCityId ??= cityId;
         if (_intercityFromCityName.trim().isEmpty) {
           _intercityFromCityName = cityName;
@@ -3572,7 +3579,7 @@ class _OrderScreenState extends State<OrderScreen> {
       setState(() {
         if (isFrom) {
           _fromAddress = address;
-          _rideCurrency = rideCurrencyCode(data);
+          _setRideCurrency(rideCurrencyCode(data));
         } else {
           _toAddress = address;
         }
@@ -4004,11 +4011,7 @@ class _OrderScreenState extends State<OrderScreen> {
                   const SizedBox(height: 12),
                 ],
                 for (final method in [
-                  if (_rideCurrency == 'KZT') ...[
-                    paymentMethodKaspi,
-                    paymentMethodHalyk
-                  ] else
-                    paymentMethodCardTransfer,
+                  ...bankTransferMethods(_rideCurrency),
                   if (_canPayFullBonus) paymentMethodBonus,
                   if (_canPayWithBonus) paymentMethodCashBonus,
                 ]) ...[
@@ -8544,7 +8547,7 @@ class _OrderScreenState extends State<OrderScreen> {
         _userLocation = null;
         _currentCityId = selected['id']?.toString();
         _currentCityName = (selected['name'] ?? name).toString();
-        _rideCurrency = rideCurrencyCode(selected);
+        _setRideCurrency(rideCurrencyCode(selected));
       });
       await AppPreferences.setOrderCity(selected);
       await AppPreferences.setCurrentCityName(_currentCityName);
@@ -8561,7 +8564,7 @@ class _OrderScreenState extends State<OrderScreen> {
       if (isFrom) {
         _intercityFromCityId = null;
         _intercityFromCityName = name;
-        _rideCurrency = rideCurrencyCode(selected);
+        _setRideCurrency(rideCurrencyCode(selected));
         if (!_paymentMethodEnabled(_paymentMethod)) {
           _paymentMethod = paymentMethodCash;
         }
@@ -9480,6 +9483,7 @@ class _OrderScreenState extends State<OrderScreen> {
                       _boardDuration = null;
                       if (!paymentMethodsForRequestType(
                         _requestType(),
+                        currency: _rideCurrency,
                       ).contains(_paymentMethod)) {
                         _paymentMethod = paymentMethodCash;
                       }
@@ -10072,7 +10076,7 @@ class _OrderScreenState extends State<OrderScreen> {
   }
 
   Widget _paymentMethodCard() {
-    final supportsBonus = paymentMethodsForRequestType(_requestType())
+    final supportsBonus = paymentMethodsForRequestType(_requestType(), currency: _rideCurrency)
         .contains(paymentMethodCashBonus);
     return _surfaceCard(
       padding: const EdgeInsets.all(10),
@@ -10084,11 +10088,7 @@ class _OrderScreenState extends State<OrderScreen> {
           PassengerPaymentRow(
             methods: [
               paymentMethodCash,
-              if (_rideCurrency == 'KZT') ...[
-                paymentMethodKaspi,
-                paymentMethodHalyk,
-              ] else
-                paymentMethodCardTransfer,
+              ...bankTransferMethods(_rideCurrency),
             ],
             paymentMethod: _paymentMethod,
             allowBonus: supportsBonus ? _canPayWithBonus : null,
@@ -10112,16 +10112,17 @@ class _OrderScreenState extends State<OrderScreen> {
     await Future.wait(
         [_loadSavedCardAvailability(), _loadPassengerPaymentBalances()]);
     if (!mounted) return;
-    final methods = paymentMethodsForRequestType(_requestType())
+    final methods = paymentMethodsForRequestType(_requestType(), currency: _rideCurrency)
         .where(_paymentMethodEnabled)
         .toList();
     await showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
+      isScrollControlled: true,
       builder: (sheetContext) {
         final theme = Theme.of(sheetContext);
         return SafeArea(
-          child: Padding(
+          child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -10246,19 +10247,16 @@ class _OrderScreenState extends State<OrderScreen> {
   }
 
   bool _paymentMethodEnabled(String method) =>
-      paymentMethodsForRequestType(_requestType()).contains(method) &&
+      paymentMethodsForRequestType(_requestType(), currency: _rideCurrency).contains(method) &&
       (method != paymentMethodBonus || _canPayFullBonus) &&
       (method != paymentMethodCashBonus || _canPayWithBonus) &&
-      (method != paymentMethodCardTransfer || _rideCurrency != 'KZT') &&
-      ((method != paymentMethodKaspi && method != paymentMethodHalyk) ||
-          _rideCurrency == 'KZT') &&
       (method != paymentMethodCard ||
           (_showOnlineCards &&
               ((_rideCurrency == 'KZT' && _savedCardReady) ||
                   (_rideCurrency == 'RUB' && _vtbTripAvailable))));
 
   String _nextPaymentMethod(String current) {
-    final methods = paymentMethodsForRequestType(_requestType())
+    final methods = paymentMethodsForRequestType(_requestType(), currency: _rideCurrency)
         .where(_paymentMethodEnabled)
         .toList();
     final index = methods.indexOf(current);
@@ -10271,6 +10269,9 @@ class _OrderScreenState extends State<OrderScreen> {
       case paymentMethodCardTransfer:
       case paymentMethodKaspi:
       case paymentMethodHalyk:
+      case paymentMethodTbank:
+      case paymentMethodSber:
+      case paymentMethodVtb:
         return Icons.credit_card_rounded;
       case paymentMethodCashBonus:
       case paymentMethodBonus:
@@ -10291,6 +10292,9 @@ class _OrderScreenState extends State<OrderScreen> {
       case paymentMethodKaspi:
         return 'Перевод по номеру или оплата по ссылке Kaspi Pay';
       case paymentMethodHalyk:
+      case paymentMethodTbank:
+      case paymentMethodSber:
+      case paymentMethodVtb:
         return 'Перевод водителю по номеру телефона';
       case paymentMethodCardTransfer:
         return 'Перевод водителю по реквизитам';
@@ -10673,7 +10677,7 @@ class _OrderScreenState extends State<OrderScreen> {
             if (_mode() == 'DELIVERY') ...[
               const SizedBox(height: 6),
               Text(
-                'Доступно: ${paymentMethodsForRequestType(_requestType()).map(paymentMethodLabel).join(', ')}.',
+                'Доступно: ${paymentMethodsForRequestType(_requestType(), currency: _rideCurrency).map(paymentMethodLabel).join(', ')}.',
                 style: TextStyle(color: muted),
               ),
             ],
@@ -12208,7 +12212,7 @@ class _OrderScreenState extends State<OrderScreen> {
       setState(() {
         if (isFrom) {
           _fromAddress = compactAddress;
-          _rideCurrency = rideCurrencyCode(data);
+          _setRideCurrency(rideCurrencyCode(data));
           if (!_paymentMethodEnabled(_paymentMethod)) {
             _paymentMethod = paymentMethodCash;
           }
@@ -13397,7 +13401,7 @@ class _OrderScreenState extends State<OrderScreen> {
         _boardDistance = (data['distance'] as num?)?.toDouble();
         _boardDuration = (data['duration'] as num?)?.toInt();
         _boardPrice = _roundRidePrice((data['price'] as num?)?.toDouble());
-        _rideCurrency = rideCurrencyCode(data);
+        _setRideCurrency(rideCurrencyCode(data));
         if (!_paymentMethodEnabled(_paymentMethod)) {
           _paymentMethod = paymentMethodCash;
         }

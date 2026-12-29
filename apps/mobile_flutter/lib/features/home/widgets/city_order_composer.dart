@@ -248,10 +248,7 @@ class CityOrderComposer extends StatelessWidget {
                           PassengerPaymentRow(
                             methods: [
                               paymentMethodCash,
-                              if (currency == 'KZT') ...[
-                                paymentMethodKaspi,
-                                paymentMethodHalyk,
-                              ],
+                              ...bankTransferMethods(currency),
                             ],
                             paymentMethod: paymentMethod,
                             allowBonus: allowBonus,
@@ -485,10 +482,8 @@ class PassengerPaymentRow extends StatelessWidget {
       {required bool selected, required VoidCallback? onTap}) {
     final colors = Theme.of(context).colorScheme;
     final bonus = method == paymentMethodBonus;
-    final label = switch (method) {
+    final label = bankTransferNames[method] ?? switch (method) {
       paymentMethodCash => 'Наличные',
-      paymentMethodKaspi => 'Kaspi',
-      paymentMethodHalyk => 'Halyk',
       paymentMethodCardTransfer => 'Перевод',
       _ => 'Бонусы',
     };

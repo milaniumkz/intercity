@@ -28,39 +28,40 @@ const String paymentMethodCashBonus = 'CASH_BONUS';
 const String paymentMethodKaspi = 'KASPI_TRANSFER';
 const String paymentMethodHalyk = 'HALYK_TRANSFER';
 
-List<String> paymentMethodsForRequestType(String requestType) {
-  switch (requestType) {
-    case requestTypeCityFixed:
-    case requestTypeCityAuction:
-    case requestTypeIntercity:
-      return const [
-        paymentMethodCash,
-        paymentMethodCard,
-        paymentMethodCardTransfer,
-        paymentMethodKaspi,
-        paymentMethodHalyk,
-        paymentMethodBonus,
-        paymentMethodCashBonus,
-      ];
-    case requestTypeDeliveryCity:
-    case requestTypeDeliveryIntercity:
-    case requestTypeDeliveryRf:
-      return const [
-        paymentMethodCash,
-        paymentMethodCard,
-        paymentMethodCardTransfer,
-        paymentMethodKaspi,
-        paymentMethodHalyk,
-      ];
-    default:
-      return const [
-        paymentMethodCash,
-        paymentMethodCard,
-        paymentMethodCardTransfer,
-        paymentMethodKaspi,
-        paymentMethodHalyk,
-      ];
-  }
+const String paymentMethodTbank = 'TBANK_TRANSFER';
+const String paymentMethodSber = 'SBER_TRANSFER';
+const String paymentMethodVtb = 'VTB_TRANSFER';
+
+const kazakhstanBankTransfers = {
+  paymentMethodKaspi: 'Kaspi',
+  paymentMethodHalyk: 'Halyk',
+};
+const russianBankTransfers = {
+  paymentMethodTbank: 'Т-Банк',
+  paymentMethodSber: 'Сбер',
+  paymentMethodVtb: 'ВТБ',
+};
+const bankTransferNames = {...kazakhstanBankTransfers, ...russianBankTransfers};
+
+Iterable<String> bankTransferMethods(String currency) => currency == 'RUB'
+    ? russianBankTransfers.keys
+    : kazakhstanBankTransfers.keys;
+
+List<String> paymentMethodsForRequestType(String requestType,
+    {String currency = 'KZT'}) {
+  return [
+    paymentMethodCash,
+    paymentMethodCard,
+    ...bankTransferMethods(currency),
+    if (const {
+      requestTypeCityFixed,
+      requestTypeCityAuction,
+      requestTypeIntercity
+    }.contains(requestType)) ...[
+      paymentMethodBonus,
+      paymentMethodCashBonus,
+    ],
+  ];
 }
 
 bool supportsManualAddressForRequestType(String requestType) {
@@ -113,16 +114,15 @@ String requestTypeLabel(String requestType) {
 }
 
 String paymentMethodLabel(String? paymentMethod) {
-  switch ((paymentMethod ?? '').toUpperCase()) {
+  final method = (paymentMethod ?? '').toUpperCase();
+  final bank = bankTransferNames[method];
+  if (bank != null) return 'Перевод на $bank';
+  switch (method) {
     case paymentMethodCard:
       return LocalizationService.translate(
           'банковской картой', 'банк картасымен');
     case paymentMethodCardTransfer:
       return LocalizationService.translate('переводом', 'аударыммен');
-    case paymentMethodKaspi:
-      return 'Перевод на Kaspi';
-    case paymentMethodHalyk:
-      return 'Перевод на Halyk';
     case paymentMethodCashBonus:
       return 'Бонусы + наличные';
     case 'BONUSES':
