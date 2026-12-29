@@ -29,7 +29,18 @@ jobs:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
         run: |
-          ssh "$VPS_USER@$VPS_HOST" 'readlink -f /opt/intercity/current'
+          ssh "$VPS_USER@$VPS_HOST" 'bash -s' <<'BACKUP'
+          set -euo pipefail
+          expected=8fcb7b5ff874612392437980fc131cdfbde8501b
+          test "$(basename "$(readlink -f /opt/intercity/current)")" = "$expected"
+          backup="/opt/intercity/backups/vtb-online-enable-$(date -u +%Y%m%dT%H%M%SZ)"
+          mkdir -p "$backup"; chmod 700 "$backup"
+          docker exec intercity-postgres sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB" -Fc' > "$backup/database.dump"
+          test -s "$backup/database.dump"
+          docker exec -i intercity-postgres pg_restore --list < "$backup/database.dump" > "$backup/database.list"
+          test -s "$backup/database.list"; chmod 600 "$backup"/*
+          echo 'Production revision compared; database backup verified'
+          BACKUP
           ssh "$VPS_USER@$VPS_HOST" 'docker exec -i intercity-backend node' <<'JS'
           const assert=require('node:assert/strict'),{randomUUID}=require('node:crypto');
           const {PrismaClient}=require('@prisma/client');
@@ -44,11 +55,16 @@ jobs:
             assert(username&&password,'Missing live credentials');
             phase="bank";const response=await fetch('https://payment.vtb.kz/payment/rest/getOrderStatusExtended.do',{method:'POST',redirect:'error',headers:{'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams({userName:username,password,orderId:randomUUID(),language:'ru'}),signal:AbortSignal.timeout(20000)});
             assert(response.ok);const bank=await response.json();console.log(JSON.stringify({bankCode:String(bank.errorCode)}));assert.equal(String(bank.errorCode),'6','Live bank credentials rejected');
-            phase="onlineCards";const modes=await paymentModes(p);assert(modes.onlineCardPaymentsEnabled,'Online cards disabled');
+            phase="onlineCards";
+            const fs=require('node:fs');const backupDir='/app/technical-data/settings-backups';fs.mkdirSync(backupDir,{recursive:true});
+            const previous=await p.appSettings.findUnique({where:{key:'onlineCardPaymentsEnabled'}});
+            fs.writeFileSync(backupDir+'/vtb-online-enable-'+Date.now()+'.json',JSON.stringify({key:'onlineCardPaymentsEnabled',previous}),{mode:0o600});
+            await p.appSettings.upsert({where:{key:'onlineCardPaymentsEnabled'},create:{key:'onlineCardPaymentsEnabled',value:'true'},update:{value:'true'}});
+            const modes=await paymentModes(p);assert(modes.onlineCardPaymentsEnabled,'Online cards disabled');
             phase="driver";const user=await p.user.findFirst({where:{city:{countryCode:'RU'},driverProfile:{isNot:null}},select:{id:true}});assert(user,'No RU driver for read-only instructions');
             phase="instructions";const result=await new VtbSandboxService(p).instructions(user.id);
             console.log(JSON.stringify({mode:result.paymentMode,available:result.available,configured:result.configured,creditsWallet:result.creditsWallet}));assert.equal(result.paymentMode,'LIVE');assert.equal(result.available,true);assert.equal(result.creditsWallet,true);assert.equal(result.configured,true);
             phase="schema";await p.vtbSandboxPayment.count({where:{paymentMode:'LIVE'}});
-            console.log(JSON.stringify({liveEnabled:true,bankCredentialsVerified:true,bankHost:'payment.vtb.kz',walletAvailable:true,creditsWallet:true,schemaReady:true,financialWrites:false}));
+            console.log(JSON.stringify({liveEnabled:true,bankCredentialsVerified:true,bankHost:'payment.vtb.kz',walletAvailable:true,creditsWallet:true,schemaReady:true,financialWrites:false,onlineCardSwitchEnabled:true}));
           })().catch(()=>{console.error('Live VTB verification failed at '+phase);process.exitCode=1}).finally(()=>p.$disconnect());
           JS
