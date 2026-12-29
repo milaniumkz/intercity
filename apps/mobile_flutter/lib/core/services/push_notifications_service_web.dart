@@ -11,6 +11,7 @@ import '../api/api_client.dart';
 import 'push_notification_payloads.dart';
 import 'trip_status_sound.dart';
 import 'push_notifications_startup_policy.dart';
+import 'push_token_registration.dart';
 
 @JS('window.intercityRequestWebPush')
 external set _requestWebPush(JSFunction callback);
@@ -36,6 +37,18 @@ class PushNotificationsService {
   bool _initialized = false;
   bool _firebaseReady = false;
   bool _registered = false;
+  int? _registeredGeneration;
+  late final _registration = PushTokenRegistration(
+    session: ApiClient.sharedSessionSignals,
+    canRegister: () async => _firebaseReady && _isPermissionGranted,
+    send: (token, platform, generation) => ApiClient().registerPushToken(
+        token: token, platform: platform, generation: generation),
+    onResult: (success, generation) {
+      _registered = success;
+      _registeredGeneration = generation;
+      web.window.dispatchEvent(web.Event('intercity-push-ready'));
+    },
+  );
   bool _foregroundBound = false;
 
   Stream<Map<String, dynamic>> get onNotificationPayload =>
@@ -98,7 +111,8 @@ class PushNotificationsService {
     return {
       'signedIn': signedIn,
       'permission': _notificationPermission,
-      'registered': signedIn && _registered && _isPermissionGranted
+      'registered': signedIn && _registered && _isPermissionGranted &&
+          _registeredGeneration == ApiClient.sharedSessionSignals.generation
     };
   }
 
@@ -106,6 +120,7 @@ class PushNotificationsService {
     // This call must start synchronously from a click. No network/storage await
     // may precede the iOS permission request.
     final permission = _notificationPermission;
+    final generation = ApiClient.sharedSessionSignals.generation;
     if (permission == 'unsupported' || permission == 'denied') return false;
     try {
       if (permission != 'granted') {
@@ -131,7 +146,7 @@ class PushNotificationsService {
       final token = await FirebaseMessaging.instance
           .getToken(vapidKey: _webVapidKey.isEmpty ? null : _webVapidKey);
       if (token == null || token.isEmpty) return false;
-      return await _sendTokenToBackend(token);
+      return await _sendTokenToBackend(token, generation);
     } catch (_) {
       return false;
     }
@@ -139,12 +154,13 @@ class PushNotificationsService {
 
   Future<void> syncTokenIfAuthorized() async {
     if (!_firebaseReady || !_isPermissionGranted) return;
+    final generation = ApiClient.sharedSessionSignals.generation;
     try {
       final token = await FirebaseMessaging.instance.getToken(
         vapidKey: _webVapidKey.isEmpty ? null : _webVapidKey,
       );
       if (token != null && token.isNotEmpty) {
-        await _sendTokenToBackend(token);
+        await _sendTokenToBackend(token, generation);
       }
     } catch (_) {
       // Browser notifications should keep working even if FCM token sync fails.
@@ -412,24 +428,6 @@ class PushNotificationsService {
     }
   }
 
-  Future<bool> _sendTokenToBackend(String token) async {
-    try {
-      final accessToken = await ApiClient().getAccessToken();
-      if (accessToken == null || accessToken.isEmpty) return false;
-      await ApiClient().post(
-        '/auth/push-token',
-        data: <String, dynamic>{
-          'token': token,
-          'platform': 'WEB',
-        },
-      );
-      _registered = true;
-      return true;
-    } catch (_) {
-      _registered = false;
-      return false;
-    } finally {
-      web.window.dispatchEvent(web.Event('intercity-push-ready'));
-    }
-  }
+  Future<bool> _sendTokenToBackend(String token, int generation) =>
+      _registration.register(token, 'WEB', generation);
 }
