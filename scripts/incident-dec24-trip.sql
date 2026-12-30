@@ -174,10 +174,13 @@ lineage AS (
 SELECT f.*,
 EXISTS(SELECT 1 FROM public."TechEvent" p WHERE f.actor IS NOT NULL AND p."userId"=f.actor AND p.action=f.action AND p.stage='FINISH' AND p.status BETWEEN 200 AND 299 AND p.at<f.at AND p.at>=f.at-interval '30 minutes') prior_success,
 EXISTS(SELECT 1 FROM public."TechEvent" p WHERE f.actor IS NOT NULL AND p."userId"=f.actor AND p.action=f.action AND p.stage='FINISH' AND p.status BETWEEN 200 AND 299 AND p.at>f.at AND p.at<=f.at+interval '30 minutes') later_success,
-EXISTS(SELECT 1 FROM public."TechEvent" p WHERE f.actor IS NOT NULL AND f.obj IS NOT NULL AND p."userId"=f.actor AND p."objectId"=f.obj AND p.action=f.action AND p.stage='FINISH' AND p.status BETWEEN 200 AND 299 AND p.at>f.at AND p.at<=f.at+interval '30 minutes') later_same_obj
+EXISTS(SELECT 1 FROM public."TechEvent" p WHERE f.actor IS NOT NULL AND f.obj IS NOT NULL AND p."userId"=f.actor AND p."objectId"=f.obj AND p.action=f.action AND p.stage='FINISH' AND p.status BETWEEN 200 AND 299 AND p.at>f.at AND p.at<=f.at+interval '30 minutes') later_same_obj,
+EXISTS(SELECT 1 FROM public."TechEvent" p WHERE f.actor IS NOT NULL AND p."userId"=f.actor AND p.action='GET /api/orders/:id' AND p.stage='FINISH' AND (p.status BETWEEN 200 AND 299 OR p.status=304) AND p.at>f.at AND p.at<=f.at+interval '5 minutes') later_city_detail,
+EXISTS(SELECT 1 FROM public."TechEvent" p WHERE f.actor IS NOT NULL AND p."userId"=f.actor AND p.action='GET /api/intercity/requests/:id' AND p.stage='FINISH' AND (p.status BETWEEN 200 AND 299 OR p.status=304) AND p.at>f.at AND p.at<=f.at+interval '5 minutes') later_intercity_detail
 FROM failures f)
 SELECT 'C',w,component,action,reason,count(*),count(*) FILTER(WHERE actor IS NOT NULL),
 count(*) FILTER(WHERE actor IS NOT NULL AND obj IS NOT NULL),count(*) FILTER(WHERE prior_success),
-count(*) FILTER(WHERE later_success),count(*) FILTER(WHERE later_same_obj)
+count(*) FILTER(WHERE later_success),count(*) FILTER(WHERE later_same_obj),
+count(*) FILTER(WHERE later_city_detail),count(*) FILTER(WHERE later_intercity_detail)
 FROM lineage GROUP BY w,component,action,reason ORDER BY w,component,action,reason;
 COMMIT;

@@ -17,12 +17,12 @@ try:
    n,distinct,linked,prior,aborted,later=map(int,values)
    if n<1 or distinct>n or linked>n or max(prior,aborted,later)>linked:raise ValueError()
   elif p[0]=="C":
-   if len(p)!=11:raise ValueError()
+   if len(p)!=13:raise ValueError()
    _,w,component,route,reason,*values=p
    if w!="w1" or ROUTES.get(route)!=component or reason not in {"active_order_exists","duplicate_intercity_departure","missing_reason","unclassified"}:raise ValueError()
    if not all(re.fullmatch("[0-9]{1,8}",v) for v in values):raise ValueError()
-   n,linked,object_linked,prior,later,later_obj=map(int,values)
-   if n<1 or linked>n or object_linked>linked or max(prior,later)>linked or later_obj>min(later,object_linked):raise ValueError()
+   n,linked,object_linked,prior,later,later_obj,city_detail,intercity_detail=map(int,values)
+   if n<1 or linked>n or object_linked>linked or max(prior,later,city_detail,intercity_detail)>linked or later_obj>min(later,object_linked):raise ValueError()
   elif p[0]=="N":
    if len(p)!=11:raise ValueError()
    _,w,route,reason,*values=p
