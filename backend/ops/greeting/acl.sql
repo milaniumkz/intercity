@@ -1,0 +1,14 @@
+GRANT USAGE ON SCHEMA public TO ny2027_issue,ny2027_worker,ny2027_inspect;
+GRANT SELECT(id,role,phone,"blockedAt","cityId","pushToken") ON "User" TO ny2027_issue,ny2027_worker,ny2027_inspect;
+GRANT SELECT(id,"countryCode",name,lat,lng) ON "City" TO ny2027_issue,ny2027_worker,ny2027_inspect;
+GRANT SELECT(id,"userId") ON "DriverProfile" TO ny2027_issue,ny2027_worker,ny2027_inspect;
+GRANT SELECT("driverId") ON "DriverOnline" TO ny2027_issue,ny2027_worker,ny2027_inspect;
+GRANT SELECT ON "NotificationDispatchJob" TO ny2027_issue;
+GRANT SELECT,INSERT ON "NotificationCampaign","GreetingAuthorization","GreetingWindow" TO ny2027_issue;
+GRANT SELECT,INSERT ON "GreetingOperatorLog" TO ny2027_issue,ny2027_worker;
+GRANT SELECT ON "NotificationDispatchJob","NotificationCampaign","GreetingWindow","GreetingAttempt","GreetingOperatorLog" TO ny2027_inspect;
+GRANT SELECT ON "NotificationCampaign","GreetingAuthorization","GreetingWindow" TO ny2027_worker;
+GRANT SELECT,INSERT ON "GreetingAttempt" TO ny2027_worker;
+GRANT UPDATE ("isSent","sentAt","updatedAt") ON "NotificationCampaign" TO ny2027_worker;
+GRANT UPDATE ("closedAt") ON "GreetingWindow" TO ny2027_worker;
+GRANT UPDATE ("state","finishedAt") ON "GreetingAttempt" TO ny2027_worker;

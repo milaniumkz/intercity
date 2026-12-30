@@ -5,8 +5,8 @@ import { messages } from './greeting-plan';
 
 const issuer='https://token.actions.githubusercontent.com';
 const repo='milaniumkz/intercity';
-const ref='refs/heads/feature/ny2027-push-isolated';
-const env='intercity-ny2027';
+const ref='refs/heads/ops/ny2027-launch-01';
+const env='production';
 const hash=(value:string)=>createHash('sha256').update(value).digest('hex');
 export const greetingScope=hash(JSON.stringify(['ny2027/v1',messages,['RU','KZ'],['DRIVER','PASSENGER'],
     'valid-city-only','2026-12-30 immediate','2026-12-31T10:00Z','2027-01-01T00:00 local']));
@@ -37,10 +37,10 @@ export async function verifyActivation(token:string,now:Date){
     const seconds=Math.floor(+now/1000);
     const c=jwt.verify(token,{publicKey:key.export({type:'spki',format:'pem'}),algorithms:['RS256'],
         issuer,audience,clockTimestamp:seconds,maxAge:90});
-    const expected={aud:audience,sub:'repo:'+repo+':environment:'+env,environment:env,
+    const expected={aud:audience,sub:'repo:milaniumkz@'+p.actor_id+'/intercity@'+p.repository_id+':environment:'+env,environment:env,repository_owner_id:p.actor_id,
         repository:repo,repository_id:p.repository_id,actor_id:p.actor_id,run_id:p.run_id,
-        run_attempt:'1',sha:p.sha,workflow_sha:p.sha,ref,event_name:'workflow_dispatch',
-        workflow_ref:repo+'/.github/workflows/ny2027-activate.yml@'+ref};
+        run_attempt:'1',sha:p.sha,workflow_sha:p.sha,ref,event_name:'push',
+        workflow_ref:repo+'/.github/workflows/ny2027-operation.yml@'+ref};
     requireClaim(Object.entries(expected).every(([k,v])=>c[k]===v));
     requireClaim(typeof c.jti==='string'&&c.jti.length>=16&&c.jti.length<=200&&
         Number.isSafeInteger(c.iat)&&Number.isSafeInteger(c.exp)&&c.iat<=seconds&&c.exp>seconds&&c.exp-c.iat<=600);

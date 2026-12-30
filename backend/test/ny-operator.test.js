@@ -47,13 +47,13 @@ test('isolated operator, no user session, single-use authorization and irreversi
     await assert.rejects(inspect.greetingAttempt.deleteMany({where:{id:'never'}}),/denied/i);
     const {revision}=await reader.operatorReport();
     const iat=+now/1000;
-    const repo='milaniumkz/intercity',ref='refs/heads/feature/ny2027-push-isolated';
-    const sha='e'.repeat(40),environment='intercity-ny2027';
-    const claims={iss:'https://token.actions.githubusercontent.com',sub:'repo:'+repo+':environment:'+environment,
+    const repo='milaniumkz/intercity',ref='refs/heads/ops/ny2027-launch-01';
+    const sha='e'.repeat(40),environment='production';
+    const claims={iss:'https://token.actions.githubusercontent.com',sub:'repo:milaniumkz@456/intercity@123:environment:'+environment,repository_owner_id:'456',
         aud:'intercity:ny2027:activate:'+greetingScope+':'+revision,
         iat,exp:iat+300,nbf:iat-10,jti:randomUUID(),repository:repo,repository_id:'123',
-        actor_id:'456',run_id:'789',run_attempt:'1',workflow_ref:repo+'/.github/workflows/ny2027-activate.yml@'+ref,
-        workflow_sha:sha,sha,ref,event_name:'workflow_dispatch',environment};
+        actor_id:'456',run_id:'789',run_attempt:'1',workflow_ref:repo+'/.github/workflows/ny2027-operation.yml@'+ref,
+        workflow_sha:sha,sha,ref,event_name:'push',environment};
     const sign=(fields={})=>new JwtService().sign({...claims,...fields},{algorithm:'RS256',privateKey,keyid:'local'});
     const proof=sign();
     Object.assign(process.env,{NY_RELEASE:sha,NY_REPO_ID:'123',NY_ACTOR_ID:'456',NY_RUN_ID:'789',NY_REVISION:revision});
@@ -61,7 +61,7 @@ test('isolated operator, no user session, single-use authorization and irreversi
     await assert.rejects(service.activateOperator(proof));
     process.env.NY2027_ENABLED='1';
     for(const bad of [{aud:'admin'},{repository:'other'},{repository_id:'999'},{actor_id:'2'},{ref:'refs/heads/main'},
-        {environment:'production'},{run_id:'5'},{run_attempt:'2'},{workflow_ref:'other'},{workflow_sha:'f'.repeat(40)},
+        {environment:'other'},{repository_owner_id:'789'},{run_id:'5'},{run_attempt:'2'},{workflow_ref:'other'},{workflow_sha:'f'.repeat(40)},
         {event_name:'pull_request'},{sha:'a'.repeat(40)},{iat:iat-91},{exp:iat-1},{iss:'other'},{jti:'short'}])
         await assert.rejects(service.activateOperator(sign(bad)));
     await assert.rejects(verifyActivation(proof.slice(0,-10)+'AAAAAAAAAA',now));

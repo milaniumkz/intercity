@@ -47,3 +47,18 @@ jobs:
         env:
           NY_TEST_CONTAINER: ${{ job.services.postgres.id }}
         run: bash ops/greeting/bench.sh
+      - name: Package only the additional backend worker
+        run: |
+          bash -n ops/greeting/sidecar.sh
+          bash -n ops/greeting/remote.sh
+          node --check ops/greeting/attest.cjs
+          node --check ops/greeting/boot.cjs
+          python3 -m py_compile ops/greeting/runner.py
+          bash ops/greeting/pack.sh "$RUNNER_TEMP/bundle"
+          tar -czf "$RUNNER_TEMP/archive.tgz" -C "$RUNNER_TEMP/bundle" .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ny2027-component
+          path: ${{ runner.temp }}/archive.tgz
+          retention-days: 3
+          if-no-files-found: error

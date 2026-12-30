@@ -1,0 +1,81 @@
+name: InterCity restricted greeting operation
+on:
+  push:
+    branches: ['ops/ny2027-rehearse-*','ops/ny2027-stage-01','ops/ny2027-launch-01','ops/ny2027-report-*','ops/ny2027-stop-01']
+permissions:
+  actions: read
+  contents: read
+  id-token: write
+concurrency:
+  group: intercity-production-vps
+  cancel-in-progress: false
+jobs:
+  operation:
+    if: github.repository == 'milaniumkz/intercity' && github.actor_id == github.repository_owner_id && github.run_attempt == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require the tested SHA and matching base
+        id: tested
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/milaniumkz/intercity/commits/main --jq .sha)" = 50e4728150e4dc9460913f56da4936dab184f5e8
+          id=$(gh api "repos/milaniumkz/intercity/actions/workflows/ny2027-isolated.yml/runs?head_sha=$GITHUB_SHA&branch=feature%2Fny2027-push-isolated&status=success" --jq '.workflow_runs[0].id')
+          [[ "$id" =~ ^[0-9]+$ ]]
+          echo "run=$id" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.tested.outputs.run }}
+          name: ny2027-component
+          path: ${{ runner.temp }}
+      - name: Require owner OIDC and pinned SSH
+        working-directory: backend/ops/greeting
+        env:
+          OWNER_ID: ${{ github.repository_owner_id }}
+          VPS_SSH_PRIVATE_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          set -euo pipefail
+          umask 077
+          known_hosts=$(mktemp)
+          trap 'rm -f "$known_hosts"; if [[ -n "${SSH_AGENT_PID:-}" ]]; then ssh-agent -k >/dev/null 2>&1; fi' EXIT
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$known_hosts"
+          eval "$(ssh-agent -s)" >/dev/null
+          ssh-add - <<< "$VPS_SSH_PRIVATE_KEY" >/dev/null 2>&1
+          cat > "$RUNNER_TEMP/public.pem" <<'KEY'
+          -----BEGIN CERTIFICATE-----
+          MIIEAzCCAmugAwIBAgIUXeAEv2OVEhvcVjoaer7hwQgwRukwDQYJKoZIhvcNAQEL
+          BQAwETEPMA0GA1UEAwwGcmVwb3J0MB4XDTI2MTIzMDEyNDIzOFoXDTI3MDEwMTEy
+          NDIzOFowETEPMA0GA1UEAwwGcmVwb3J0MIIBojANBgkqhkiG9w0BAQEFAAOCAY8A
+          MIIBigKCAYEAnsSwPkLDLuctuHCukvM7kAgPLYb3i9lUVK/FIW2XzZL4XN8d4/zf
+          DJ4wvDKXPC0Fb7E0o7Iq7FZLPgc83NLUG3PM8k/btpt19Qokkwmw76Db6JOokj9q
+          VGtenMqT2BQNibvnR2+6ubO+JvShQx3iRoysNL2fkwdEL8XzMvvWMq24nIBMdWLH
+          feLOIfZBALMYa4j5FGzkIro1JDiezCNvlWOdb1XlU0I7z2ovC8xhxlx5mtMYWN1N
+          IBqt/1nBQXZcOho1VbwTKmXwooNsLMbhPNOrqfbPFnMhCirNJxGpb6eUyQAI6Ser
+          iNgPp/i/B0wcgRsy5fr+kHFiheE9f6DcVRx4AgLsZ48knPZ0PCDB63B7D8krpuQm
+          V5PALEwEIi2VwkBsX1qof/SvKDC2X77aR/wZ413wIiUuZfnErpsVPPVX9Cg4QQtI
+          WWAQWW31y/0AYbpjRTGdncMRzXxMpPOb6PQA2dctAGBKQGdNfOBp8D+bZJXl89YO
+          QCdpAyWy4JLrAgMBAAGjUzBRMB0GA1UdDgQWBBRZBoHJjDOsSJmqJ90CHWIwDUsj
+          YTAfBgNVHSMEGDAWgBRZBoHJjDOsSJmqJ90CHWIwDUsjYTAPBgNVHRMBAf8EBTAD
+          AQH/MA0GCSqGSIb3DQEBCwUAA4IBgQCBnejD89uztBk0H5mi5p/CVZIPk8MJUuCo
+          JbIDBGjN679X7yRLqMe4H7oiNMNXTt3oJofqXYcaLUi8FApY8eqHWC2sVF9KSVyO
+          XKlPYm5obOb08iULgdGUqweh96iCqgVXhQLIkoie1rNz1QzsDvaVnCInWtsMKRLL
+          cID68RKXaS2/PUHWdKEAnWCncprBgUKHOQr0UODNqe22bmk58NtsvWcKgkl/B++a
+          HAunHV8yqQWoIVWqSA9YYrpUm9OpMBhUDfqsyaTiKGJvvLITnBOoQfDqeJ3LIkgT
+          gJC5JLNj2vxbEUzoTmsbZOZeeDN9oZaB3FbLgZvh14pC6WGVrSdleMvQSiSYKkld
+          45eQ+jO7CdJ4LHQKp9Rqpc3SUMPxyKz1d1uBVRcOn3VhlVc+Qdzq/5YJK4NgpQDG
+          hVWyDgofqrT6eJ6i4Efv1UjarWTemvejfLZHiYZ16zk45HY6YYDT6Y0MypPUB0Qh
+          jc2DazRq8IZ10Fwx2KDUOiASHJ6ogFY=
+          -----END CERTIFICATE-----
+          KEY
+          export PIN_FILE="$known_hosts"
+          python3 runner.py | openssl cms -encrypt -aes256 -binary -outform DER -recip "$RUNNER_TEMP/public.pem" -keyopt rsa_padding_mode:oaep | base64 | sed 's/^/RESULT /'
