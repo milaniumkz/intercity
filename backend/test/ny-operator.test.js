@@ -17,8 +17,8 @@ function client(user){
     return new PrismaClient({datasources:{db:{url:local.toString()}}});
 }
 test('isolated operator, no user session, single-use authorization and irreversible receipt retention',async t=>{
-    const seed=client('postgres'),issue=client('ny_fixture'),worker=client('ny_worker');
-    t.after(()=>Promise.all([seed,issue,worker].map(db=>db.$disconnect())));
+    const inspect=client('ny2027_inspect'),seed=client('postgres'),issue=client('ny_fixture'),worker=client('ny_worker');
+    t.after(()=>Promise.all([seed,issue,worker,inspect].map(db=>db.$disconnect())));
     assert.equal(await seed.user.count(),0);
     const city=await seed.city.create({data:{name:'Самара',countryCode:'RU',lat:53.19,lng:50.13}});
     await seed.user.create({data:{name:'fixture',role:'PASSENGER',phone:'fixture',password:'fixture',refCode:'fixture',refLink:'fixture',cityId:city.id,pushToken:'synthetic'}});
@@ -41,7 +41,11 @@ test('isolated operator, no user session, single-use authorization and irreversi
         sent.push([title,body]);return 'ACCEPTED';
     }});
     service.clock=poll.clock=async()=>now;
-    const {revision}=await service.snapshot(issue);
+    const reader=new GreetingService(inspect,null,null);
+    reader.clock=async()=>now;
+    await assert.rejects(service.operatorReport());
+    await assert.rejects(inspect.greetingAttempt.deleteMany({where:{id:'never'}}),/denied/i);
+    const {revision}=await reader.operatorReport();
     const iat=+now/1000;
     const repo='milaniumkz/intercity',ref='refs/heads/feature/ny2027-push-isolated';
     const sha='e'.repeat(40),environment='intercity-ny2027';
@@ -82,4 +86,9 @@ test('isolated operator, no user session, single-use authorization and irreversi
     assert.deepEqual(sent,[messages[0]]);
     assert.equal(await seed.greetingAttempt.count(),1);
     assert.equal(await seed.greetingOperatorLog.count(),3);
+    const final=await reader.operatorReport();
+    assert.equal(final.operatorAudit.length,3);
+    assert.equal(final.saved.length,13);
+    assert.deepEqual(final.totals,[{slot:'pre-30',state:'ACCEPTED',_count:1}]);
+    assert.ok(!JSON.stringify(final).includes('synthetic'));
 });

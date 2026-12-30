@@ -68,8 +68,24 @@ export class GreetingService implements OnApplicationBootstrap,OnModuleDestroy {
     }
     async report(actor:string){
         if(!await this.permitted(actor,false))throw new ForbiddenException();
+        return this.readReport(false);
+    }
+    // Local reporting process, authenticated by its own read-only PostgreSQL login.
+    async operatorReport(){
+        if(this.admin||this.dispatch)throw new ForbiddenException();
+        return this.readReport(true);
+    }
+    private async readReport(operator:boolean){
         return this.db.$transaction(async tx=>{
             await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+            if(operator){
+                const [row]=await tx.$queryRaw<{ok:boolean}[]>`SELECT
+                    current_user='ny2027_inspect' AND session_user=current_user
+                    AND NOT rolsuper AND NOT rolcreaterole AND NOT rolcreatedb
+                    AND current_setting('transaction_read_only')='on' AS ok
+                    FROM pg_roles WHERE rolname=current_user`;
+                if(!row?.ok)throw new ForbiddenException();
+            }
             const snapshot=await this.snapshot(tx);
             const rows=await tx.greetingWindow.findMany({orderBy:{due:'asc'}});
             const people=rows.length?await this.people(tx):[];
@@ -77,7 +93,7 @@ export class GreetingService implements OnApplicationBootstrap,OnModuleDestroy {
                 status:w.closedAt?'CLOSED':+snapshot.now<+w.due?'PLANNED':+snapshot.now<deadline(w)?'OPEN':'EXPIRED',
                 expiresAt:new Date(deadline(w))}));
             const totals=await tx.greetingAttempt.groupBy({by:['slot','state'],_count:true});
-            const observed=await tx.adminAuditLog.findMany({where:{action:'notification.greeting.open',targetId:{in:rows.map(x=>x.campaignId)}},
+            const observed=operator?[]:await tx.adminAuditLog.findMany({where:{action:'notification.greeting.open',targetId:{in:rows.map(x=>x.campaignId)}},
                 select:{targetId:true,createdAt:true,details:true}});
             const operatorAudit=await tx.greetingOperatorLog.findMany({select:{action:true,target:true,details:true,createdAt:true}});
             return {...snapshot,observed,operatorAudit,slots:saved.length?[]:snapshot.slots,saved,totals};
