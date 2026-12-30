@@ -1,0 +1,85 @@
+name: InterCity notification read-only check
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: production
+    steps:
+      - name: Read exact runtime markers and allowlisted event aggregates through SSH stdin
+        env:
+          VPS_SSH_PRIVATE_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          set -euo pipefail
+          umask 077
+          known_hosts=$(mktemp)
+          trap 'rm -f "$known_hosts"; if [[ -n "${SSH_AGENT_PID:-}" ]]; then ssh-agent -k >/dev/null 2>&1; fi' EXIT
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$known_hosts"
+          eval "$(ssh-agent -s)" >/dev/null
+          ssh-add - <<< "$VPS_SSH_PRIVATE_KEY" >/dev/null 2>&1
+          cat > "$RUNNER_TEMP/public.pem" <<'KEY'
+          -----BEGIN CERTIFICATE-----
+          MIIEAzCCAmugAwIBAgIUXeAEv2OVEhvcVjoaer7hwQgwRukwDQYJKoZIhvcNAQEL
+          BQAwETEPMA0GA1UEAwwGcmVwb3J0MB4XDTI2MTIzMDEyNDIzOFoXDTI3MDEwMTEy
+          NDIzOFowETEPMA0GA1UEAwwGcmVwb3J0MIIBojANBgkqhkiG9w0BAQEFAAOCAY8A
+          MIIBigKCAYEAnsSwPkLDLuctuHCukvM7kAgPLYb3i9lUVK/FIW2XzZL4XN8d4/zf
+          DJ4wvDKXPC0Fb7E0o7Iq7FZLPgc83NLUG3PM8k/btpt19Qokkwmw76Db6JOokj9q
+          VGtenMqT2BQNibvnR2+6ubO+JvShQx3iRoysNL2fkwdEL8XzMvvWMq24nIBMdWLH
+          feLOIfZBALMYa4j5FGzkIro1JDiezCNvlWOdb1XlU0I7z2ovC8xhxlx5mtMYWN1N
+          IBqt/1nBQXZcOho1VbwTKmXwooNsLMbhPNOrqfbPFnMhCirNJxGpb6eUyQAI6Ser
+          iNgPp/i/B0wcgRsy5fr+kHFiheE9f6DcVRx4AgLsZ48knPZ0PCDB63B7D8krpuQm
+          V5PALEwEIi2VwkBsX1qof/SvKDC2X77aR/wZ413wIiUuZfnErpsVPPVX9Cg4QQtI
+          WWAQWW31y/0AYbpjRTGdncMRzXxMpPOb6PQA2dctAGBKQGdNfOBp8D+bZJXl89YO
+          QCdpAyWy4JLrAgMBAAGjUzBRMB0GA1UdDgQWBBRZBoHJjDOsSJmqJ90CHWIwDUsj
+          YTAfBgNVHSMEGDAWgBRZBoHJjDOsSJmqJ90CHWIwDUsjYTAPBgNVHRMBAf8EBTAD
+          AQH/MA0GCSqGSIb3DQEBCwUAA4IBgQCBnejD89uztBk0H5mi5p/CVZIPk8MJUuCo
+          JbIDBGjN679X7yRLqMe4H7oiNMNXTt3oJofqXYcaLUi8FApY8eqHWC2sVF9KSVyO
+          XKlPYm5obOb08iULgdGUqweh96iCqgVXhQLIkoie1rNz1QzsDvaVnCInWtsMKRLL
+          cID68RKXaS2/PUHWdKEAnWCncprBgUKHOQr0UODNqe22bmk58NtsvWcKgkl/B++a
+          HAunHV8yqQWoIVWqSA9YYrpUm9OpMBhUDfqsyaTiKGJvvLITnBOoQfDqeJ3LIkgT
+          gJC5JLNj2vxbEUzoTmsbZOZeeDN9oZaB3FbLgZvh14pC6WGVrSdleMvQSiSYKkld
+          45eQ+jO7CdJ4LHQKp9Rqpc3SUMPxyKz1d1uBVRcOn3VhlVc+Qdzq/5YJK4NgpQDG
+          hVWyDgofqrT6eJ6i4Efv1UjarWTemvejfLZHiYZ16zk45HY6YYDT6Y0MypPUB0Qh
+          jc2DazRq8IZ10Fwx2KDUOiASHJ6ogFY=
+          -----END CERTIFICATE-----
+          KEY
+          {
+            cat <<'REMOTE'
+          set -euo pipefail
+          current=$(cat /opt/intercity/current_commit 2>/dev/null || true)
+          backend=$(docker exec intercity-backend printenv RELEASE_SHA 2>/dev/null || true)
+          [[ "$current" =~ ^[0-9a-f]{40}$ ]] || current=unknown
+          [[ "$backend" =~ ^[0-9a-f]{40}$ ]] || backend=unknown
+          printf 'R\tcurrent\t%s\nR\tbackend\t%s\n' "$current" "$backend"
+          docker exec -i intercity-postgres sh -c 'exec psql -X -U "$POSTGRES_USER" -d "$POSTGRES_DB" -qAt -F "$(printf "\t")" -v ON_ERROR_STOP=1' 2>/dev/null <<'TELEMETRY_SQL'
+          REMOTE
+            cat <<'REMOTE'
+          BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
+          SET LOCAL statement_timeout='15s';
+          SELECT json_build_array('clock',clock_timestamp(),current_setting('transaction_read_only'),(SELECT count(*) FROM "NotificationCampaign"));
+          SELECT json_build_array('history',c.id,c."createdAt",c."sentAt",c."isSent",c.audience,c."cityId" IS NOT NULL,c.targeting IS NOT NULL,CASE WHEN sha256(convert_to(c.title||c.body,'UTF8'))=decode('0757198c36d41970eaac21eefd2ce3ef26ac2f0129d0ab2fbc13ec564bb860f2','hex') THEN 1 WHEN sha256(convert_to(c.title||c.body,'UTF8'))=decode('2584e3fdd0cad97c00c85a341d0a5fc53b4c19349bb8f9af8d0e9420efb848b6','hex') THEN 2 ELSE 0 END,j.status,j."queuedAt",j."finishedAt",j."successCount",j."failCount")
+          FROM "NotificationCampaign" c LEFT JOIN "NotificationDispatchJob" j ON c.id=j."campaignId"
+          WHERE c.title ~* '2027|наступающ|новым годом' OR c.body ~* '2027|наступающ|новым годом' OR c."createdAt">='2026-12-29 19:00' OR j."queuedAt">='2026-12-29 19:00';
+          SELECT json_build_array('audit',action,status,count(*)) FROM "AdminAuditLog" WHERE action LIKE 'notification.%' AND "createdAt">='2026-12-29 19:00' GROUP BY action,status;
+          WITH profiles AS (SELECT u.id, u.role, d.id IS NOT NULL AS driver, NULLIF(trim(u."pushToken"),'') AS device,c."countryCode" AS cc,c.name,c.region,c.lat,c.lng,c."isActive" AS active
+          FROM "User" u LEFT JOIN "City" c ON c.id=u."cityId" LEFT JOIN "DriverProfile" d ON d."userId"=u.id
+          WHERE u.role IN ('DRIVER','PASSENGER') AND u."blockedAt" IS NULL AND u.phone NOT LIKE 'erased:%')
+          SELECT json_build_array('groups',cc,name,region,lat,lng,active,count(*),count(DISTINCT id),count(*) FILTER (WHERE role='PASSENGER'),count(*) FILTER (WHERE driver OR role='DRIVER'),count(*) FILTER (WHERE role='PASSENGER' AND driver),count(device),count(DISTINCT device))
+          FROM profiles GROUP BY GROUPING SETS ((cc,name,region,lat,lng,active),(cc),());
+          SELECT json_build_array('shared',count(*),coalesce(sum(n),0),count(*) FILTER (WHERE cities>1),count(*) FILTER(WHERE n<total)) FROM (
+          SELECT count(*) FILTER (WHERE c."countryCode" IN ('RU','KZ') AND u.role<>'ADMIN' AND u."blockedAt" IS NULL AND u.phone NOT LIKE 'erased:%') n,count(*) total,count(DISTINCT c.id) cities
+          FROM "User" u LEFT JOIN "City" c ON c.id=u."cityId" WHERE NULLIF(trim(u."pushToken"),'') IS NOT NULL GROUP BY trim(u."pushToken") HAVING count(*)>1) s WHERE n>0;
+          ROLLBACK;
+          TELEMETRY_SQL
+          REMOTE
+          } | ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes \
+                -o ConnectTimeout=15 -o UserKnownHostsFile="$known_hosts" \
+                -o GlobalKnownHostsFile=/dev/null -o LogLevel=ERROR \
+                -- "$VPS_USER@$VPS_HOST" bash -s 2>/dev/null |
+              openssl cms -encrypt -aes256 -binary -outform DER -recip "$RUNNER_TEMP/public.pem" -keyopt rsa_padding_mode:oaep | base64 | sed 's/^/RESULT /'
