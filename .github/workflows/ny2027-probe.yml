@@ -99,21 +99,29 @@ jobs:
           {
             cat <<'REMOTE'
           set -euo pipefail
-          base=50e4728150e4dc9460913f56da4936dab184f5e8
-          test "$(cat /opt/intercity/current_commit)" = "$base"
-          test "$(docker exec intercity-backend printenv RELEASE_SHA)" = "$base"
-          test "$(readlink -f /opt/intercity/current)" = "/opt/intercity/releases/$base"
-          cd /opt/intercity/current/backend
-          test -w /opt/intercity/backups
-          printf 'ARTIFACTS\n'
-          sha256sum prisma/schema.prisma package-lock.json src/notifications/push.service.ts src/admin/notification-dispatch.service.ts
-          df -Pm /opt/intercity/backups /var/lib/docker |awk 'NR>1 {print "FREE_MB",$4}'
-          awk '/MemAvailable/{print "AVAILABLE_MB",int($2/1024)}' /proc/meminfo
-          test -x /usr/bin/python3
-          docker exec intercity-backend node -e "console.log(JSON.stringify({musl:!process.report.getReport().header.glibcVersionRuntime,node:process.version,dbPresent:!!process.env.DATABASE_URL,providerReady:!!process.env.FIREBASE_SERVICE_ACCOUNT_JSON,prisma:require('@prisma/client').Prisma.prismaVersion.client,platform:process.arch}))"
+          sha=2708424b5588d723ee6cb033061a2c303369e5c7
+          test "$(cat /opt/intercity/current_commit)" = 50e4728150e4dc9460913f56da4936dab184f5e8
+          cd /opt/intercity/ny2027/$sha
+          sha256sum --quiet -c checksums
+          test "$(docker inspect -f '{{index .Config.Labels "intercity.greeting"}}' intercity-ny2027-worker)" = "$sha"
+          date -u
+          timedatectl show -p NTPSynchronized || true
+          docker inspect -f '{{.State.Running}} {{.State.StartedAt}} {{.RestartCount}} {{.HostConfig.RestartPolicy.Name}} {{.HostConfig.RestartPolicy.MaximumRetryCount}}' intercity-ny2027-worker
+          docker ps -aq --filter label=intercity.greeting | wc -l
+          docker inspect -f '{{range .Mounts}}{{.Type}} {{.Destination}}{{println}}{{end}}' intercity-postgres
+          stat -f -c %T /run /opt/intercity
+          systemctl is-enabled docker.service || true
+          systemctl --version|head -1
+          systemd-creds has-tpm2 || true
+          if test -s /var/lib/systemd/credential.secret; then echo HOSTKEY_PRESENT; fi
+          systemctl list-unit-files --no-legend '*ny2027*' |wc -l
           docker exec -i intercity-postgres sh -c 'exec psql -X -U "$POSTGRES_USER" -d "$POSTGRES_DB" -qAt -v ON_ERROR_STOP=1' <<'SQL'
           BEGIN READ ONLY;
-          SELECT json_build_object('clock',clock_timestamp(),'mb',pg_database_size(current_database())/1048576,'major',current_setting('server_version_num')::int/10000,'schemaOwner',has_schema_privilege(current_user,'public','CREATE'),'roleProvision',rolcreaterole OR rolsuper,'schemaClean',NOT EXISTS(SELECT 1 FROM pg_tables WHERE tablename LIKE 'Greeting%'),'noCollision',NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname LIKE 'ny2027%'),'activeMigrating',EXISTS(SELECT 1 FROM "_prisma_migrations" WHERE finished_at IS NULL AND rolled_back_at IS NULL),'latestMigration',(SELECT migration_name FROM "_prisma_migrations" WHERE finished_at IS NOT NULL ORDER BY finished_at DESC LIMIT 1)) FROM pg_roles WHERE rolname=current_user;
+          SELECT clock_timestamp(),current_setting('fsync'),current_setting('synchronous_commit');
+          SELECT count(*),count("closedAt"),min(due) filter(where "closedAt" is null),max(due) FROM "GreetingWindow";
+          SELECT state,count(*) FROM "GreetingAttempt" group by state;
+          SELECT "expiresAt","revokedAt" IS NULL FROM "GreetingAuthorization" WHERE "runId"='52761262634';
+          SELECT relpersistence,count(*) FROM pg_class WHERE relname LIKE 'Greeting%' AND relkind='r' group by 1;
           ROLLBACK;
           SQL
           REMOTE
