@@ -1,9 +1,9 @@
 BEGIN READ ONLY;
 SET LOCAL statement_timeout='15s';
 SET LOCAL TIME ZONE 'UTC';
-WITH windows(w,lo,hi) AS (VALUES ('w1',timestamp '2026-12-28 15:00:00',timestamp '2026-12-28 16:00:00'),
-('w2',timestamp '2026-12-28 17:00:00',timestamp '2026-12-28 18:00:00'),
-('w3',timestamp '2026-12-29 02:00:00',timestamp '2026-12-29 03:00:00')),
+WITH windows(w,lo,hi) AS (VALUES ('w1',timestamp '2026-12-29 03:22:54',timestamp '2026-12-29 04:00:00'),
+('w2',timestamp '2026-12-29 06:00:00',timestamp '2026-12-29 07:00:00'),
+('w3',timestamp '2026-12-29 14:00:00',timestamp '2026-12-29 15:00:00')),
 routes(action,component) AS (VALUES ('POST /api/orders','trips'),
 ('GET /api/orders/my','trips'),
 ('GET /api/orders/active','trips'),
@@ -73,20 +73,21 @@ SELECT 'G',w,component,action,reason,count(*),count(DISTINCT obj),
 count(*) FILTER (WHERE actor IS NOT NULL AND obj IS NOT NULL),
 count(*) FILTER (WHERE prior_success),count(*) FILTER (WHERE prior_aborted),count(*) FILTER (WHERE later_success)
 FROM lineage GROUP BY w,component,action,reason ORDER BY w,component,action,reason;
-WITH windows(w,lo,hi) AS (VALUES ('w1',timestamp '2026-12-28 15:00:00',timestamp '2026-12-28 16:00:00'),
-('w2',timestamp '2026-12-28 17:00:00',timestamp '2026-12-28 18:00:00'),
-('w3',timestamp '2026-12-29 02:00:00',timestamp '2026-12-29 03:00:00'))
+WITH windows(w,lo,hi) AS (VALUES ('w1',timestamp '2026-12-29 03:22:54',timestamp '2026-12-29 04:00:00'),
+('w2',timestamp '2026-12-29 06:00:00',timestamp '2026-12-29 07:00:00'),
+('w3',timestamp '2026-12-29 14:00:00',timestamp '2026-12-29 15:00:00'))
 SELECT 'V',w,COALESCE((SELECT CASE WHEN version ~ '^[0-9a-f]{40}$' THEN version ELSE 'unknown' END FROM public."TechReport" WHERE kind='DEPLOYMENT' AND status='SUCCESS' AND at<=lo ORDER BY at DESC LIMIT 1),'unknown'),
 (SELECT count(*) FROM public."TechReport" WHERE kind='DEPLOYMENT' AND status='SUCCESS' AND at>lo AND at<hi)
 FROM windows ORDER BY w;
 -- Only the six notification routes used by the approved morning report.
 -- Authenticated user or technical account linkage stays inside PostgreSQL.
 WITH windows(w,lo,hi) AS (VALUES
-('n1',timestamp '2026-12-28 09:00:00',timestamp '2026-12-28 10:00:00'),
-('n2',timestamp '2026-12-28 17:00:00',timestamp '2026-12-28 18:00:00'),
-('n3',timestamp '2026-12-28 18:00:00',timestamp '2026-12-28 19:00:00'),
-('n4',timestamp '2026-12-28 20:00:00',timestamp '2026-12-28 21:00:00'),
-('n5',timestamp '2026-12-29 02:00:00',timestamp '2026-12-29 03:00:00')),
+('n1',timestamp '2026-12-29 11:00:00',timestamp '2026-12-29 12:00:00'),
+('n2',timestamp '2026-12-29 13:00:00',timestamp '2026-12-29 14:00:00'),
+('n3',timestamp '2026-12-29 14:00:00',timestamp '2026-12-29 15:00:00'),
+('n4',timestamp '2026-12-29 16:00:00',timestamp '2026-12-29 17:00:00'),
+('n5',timestamp '2026-12-29 18:00:00',timestamp '2026-12-29 19:00:00'),
+('n6',timestamp '2026-12-29 19:00:00',timestamp '2026-12-29 20:00:00')),
 routes(action) AS (VALUES
 ('POST /api/auth/push-token'),
 ('POST /api/admin/attention/push-subscribe'),
@@ -133,4 +134,50 @@ count(*) FILTER (WHERE prior_success),count(*) FILTER (WHERE later_success),
 count(*) FILTER (WHERE linked_refresh),count(*) FILTER (WHERE any_route_success),
 count(*) FILTER (WHERE any_refresh)
 FROM lineage GROUP BY w,action,reason ORDER BY w,action,reason;
+-- Read-only HTTP409 in the exact partial first hour of the monitor.
+WITH windows(w,lo,hi) AS (VALUES ('w1',timestamp '2026-12-29 03:22:54',timestamp '2026-12-29 04:00:00')),
+routes(action,component) AS (VALUES ('POST /api/orders','trips'),
+('GET /api/orders/my','trips'),
+('GET /api/orders/active','trips'),
+('GET /api/orders/:id','trips'),
+('POST /api/orders/:id/offers','trips'),
+('POST /api/orders/offers/:offerId/accept','trip_status'),
+('POST /api/orders/:id/cancel','trip_status'),
+('POST /api/orders/:id/status','trip_status'),
+('PATCH /api/orders/:id/status','trip_status'),
+('POST /api/intercity/requests','trips'),
+('GET /api/intercity/requests/open','trips'),
+('GET /api/intercity/requests/my','trips'),
+('GET /api/intercity/requests/:id','trips'),
+('POST /api/intercity/requests/:id/offers','trips'),
+('POST /api/intercity/requests/:id/accept-passenger-price','trip_status'),
+('POST /api/intercity/offers/:offerId/accept','trip_status'),
+('POST /api/intercity/requests/:id/status','trip_status'),
+('POST /api/intercity/requests/:id/cancel','trip_status'),
+('GET /api/driver/intercity/active','trips'),
+('GET /api/driver/orders/nearby','trips'),
+('GET /api/driver/orders/active','trips'),
+('GET /api/driver/orders/auction','trips'),
+('GET /api/driver/intercity/matching','trips'),
+('POST /api/driver/orders/:id/accept','trip_status'),
+('POST /api/driver/orders/:id/reject','trip_status')),
+failures AS (
+SELECT w.w,e.at,e.action,e."userId" AS actor,e."objectId" AS obj,r.component,
+CASE WHEN e.message='У вас уже есть активный заказ. Завершите или отмените его перед созданием нового.' THEN 'active_order_exists'
+WHEN e.message='На этот маршрут и дату уже есть заявка. Выберите другую дату или откройте существующую заявку.' THEN 'duplicate_intercity_departure'
+WHEN e.message IS NULL THEN 'missing_reason'
+ELSE 'unclassified' END reason
+FROM windows w JOIN public."TechEvent" e ON e.at>=w.lo AND e.at<w.hi
+JOIN routes r ON r.action=e.action WHERE e.stage='FINISH' AND e.status=409
+),
+lineage AS (
+SELECT f.*,
+EXISTS(SELECT 1 FROM public."TechEvent" p WHERE f.actor IS NOT NULL AND p."userId"=f.actor AND p.action=f.action AND p.stage='FINISH' AND p.status BETWEEN 200 AND 299 AND p.at<f.at AND p.at>=f.at-interval '30 minutes') prior_success,
+EXISTS(SELECT 1 FROM public."TechEvent" p WHERE f.actor IS NOT NULL AND p."userId"=f.actor AND p.action=f.action AND p.stage='FINISH' AND p.status BETWEEN 200 AND 299 AND p.at>f.at AND p.at<=f.at+interval '30 minutes') later_success,
+EXISTS(SELECT 1 FROM public."TechEvent" p WHERE f.actor IS NOT NULL AND f.obj IS NOT NULL AND p."userId"=f.actor AND p."objectId"=f.obj AND p.action=f.action AND p.stage='FINISH' AND p.status BETWEEN 200 AND 299 AND p.at>f.at AND p.at<=f.at+interval '30 minutes') later_same_obj
+FROM failures f)
+SELECT 'C',w,component,action,reason,count(*),count(*) FILTER(WHERE actor IS NOT NULL),
+count(*) FILTER(WHERE actor IS NOT NULL AND obj IS NOT NULL),count(*) FILTER(WHERE prior_success),
+count(*) FILTER(WHERE later_success),count(*) FILTER(WHERE later_same_obj)
+FROM lineage GROUP BY w,component,action,reason ORDER BY w,component,action,reason;
 COMMIT;
