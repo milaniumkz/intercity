@@ -1436,6 +1436,8 @@ model WhatsappCode {
 
 // Dedicated windows are deliberately outside the generic retry queue.
 model GreetingWindow {
+  authorizationId String?
+  authorization GreetingAuthorization? @relation(fields:[authorizationId],references:[runId],onDelete:Restrict)
   slot       String @id
   purpose    String
   localDate  String
@@ -1460,4 +1462,28 @@ model GreetingAttempt {
   @@unique([purpose, localDate, userId])
   @@unique([purpose, localDate, deviceHash])
   @@index([slot,state])
+}
+
+// Non-user identity. No bearer credentials or FCM tokens are persisted.
+model GreetingAuthorization {
+  runId       String @id
+  nonceHash   String @unique
+  actorId     String
+  release     String
+  revision    String
+  scope       String
+  approvedAt  DateTime @default(now()) @db.Timestamptz(3)
+  expiresAt   DateTime @db.Timestamptz(3)
+  revokedAt   DateTime? @db.Timestamptz(3)
+  windows     GreetingWindow[]
+}
+
+model GreetingOperatorLog {
+  id          String @id @default(uuid())
+  runId       String
+  action      String
+  target      String
+  details     Json
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  @@unique([runId,action,target])
 }

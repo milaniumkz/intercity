@@ -1,0 +1,41 @@
+# Disabled template. Requires prior approval and a dedicated ephemeral runner with a fixed local broker.
+name: Activate only the two reviewed InterCity greetings
+on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: SHA256 of approved read-only audience preview
+        type: string
+        required: true
+permissions:
+  id-token: write
+jobs:
+  activate:
+    if: github.repository == 'milaniumkz/intercity' && github.ref == 'refs/heads/feature/ny2027-push-isolated' && github.run_attempt == '1'
+    runs-on: [self-hosted, intercity-ny2027-ephemeral]
+    timeout-minutes: 2
+    environment: intercity-ny2027
+    steps:
+      - name: Present one short-lived assertion to the local activation broker
+        env:
+          REVISION: ${{ inputs.revision }}
+        run: |
+          set -euo pipefail
+          node <<'JS'
+          const {spawnSync}=require('node:child_process');
+          async function main(){
+            if(!/^[0-9a-f]{64}$/.test(process.env.REVISION))throw Error();
+            const u=new URL(process.env.ACTIONS_ID_TOKEN_REQUEST_URL);
+            if(u.protocol!=='https:'||!u.hostname.endsWith('.actions.githubusercontent.com'))throw Error();
+            u.searchParams.set('audience','intercity:ny2027:activate:625acf802f4ebb306807c38cbd8108a34da02bdd06ae26e8a33c8f590f2d05f6:'+process.env.REVISION);
+            const r=await fetch(u,{redirect:'error',headers:{Authorization:'Bearer '+process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN},signal:AbortSignal.timeout(5000)});
+            if(!r.ok)throw Error();
+            const {value}=await r.json();
+            if(typeof value!=='string'||value.length>16384)throw Error();
+            const result=spawnSync('/usr/local/libexec/intercity-ny2027-activate',[],{
+              input:value,stdio:['pipe','ignore','ignore'],env:{},timeout:20000
+            });
+            if(result.status!==0)throw Error();
+          }
+          main().catch(()=>{console.error('Inspect the internal audit before taking further action');process.exitCode=1});
+          JS

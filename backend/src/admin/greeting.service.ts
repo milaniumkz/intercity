@@ -1,3 +1,4 @@
+import {verifyActivation,policy,greetingScope,endOfSchedule} from './greeting-operator';
 import { Injectable, ConflictException, ForbiddenException, OnApplicationBootstrap, OnModuleDestroy } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { Prisma, GreetingWindow } from '@prisma/client';
@@ -11,7 +12,7 @@ const digest=(value:string)=>createHash('sha256').update(value).digest('hex');
 type Person={id:string,role:string,driver:boolean,device:string|null,countryCode:string|null,name:string|null,lat:number,lng:number};
 type Scope=Pick<GreetingWindow,'purpose'|'due'>;
 function selected(p:Person,w:Scope) {
-    return ['KZ','RU'].includes(p.countryCode) && (w.purpose==='pre'||midnight(p)===+w.due);
+    return ['KZ','RU'].includes(p.countryCode) && midnight(p)!=null && (w.purpose==='pre'||midnight(p)===+w.due);
 }
 function counts(users:Person[]) {
     const drivers=users.filter(p=>p.driver||p.role==='DRIVER').length;
@@ -78,29 +79,58 @@ export class GreetingService implements OnApplicationBootstrap,OnModuleDestroy {
             const totals=await tx.greetingAttempt.groupBy({by:['slot','state'],_count:true});
             const observed=await tx.adminAuditLog.findMany({where:{action:'notification.greeting.open',targetId:{in:rows.map(x=>x.campaignId)}},
                 select:{targetId:true,createdAt:true,details:true}});
-            return {...snapshot,observed,slots:saved.length?[]:snapshot.slots,saved,totals};
+            const operatorAudit=await tx.greetingOperatorLog.findMany({select:{action:true,target:true,details:true,createdAt:true}});
+            return {...snapshot,observed,operatorAudit,slots:saved.length?[]:snapshot.slots,saved,totals};
         },{isolationLevel:'RepeatableRead'});
     }
     async activate(actor:string,revision:string){
         if(process.env.NY2027_ENABLED!=='1'||!await this.permitted(actor,true)) throw new ForbiddenException();
+        return this.schedule(actor,revision);
+    }
+    // CLI only. No HTTP route accepts an operator assertion.
+    async activateOperator(token:string) {
+        if(process.env.NY2027_ENABLED!=='1') throw new ForbiddenException();
+        const verified=await verifyActivation(token,await this.clock());
+        return this.schedule(null,verified.revision,verified);
+    }
+    private async schedule(actor:string,revision:string,verified?:Awaited<ReturnType<typeof verifyActivation>>){
         return this.db.$transaction(async tx=>{
-            await tx.$executeRaw`LOCK TABLE "NotificationCampaign" IN SHARE ROW EXCLUSIVE MODE`;
+            await tx.$executeRaw`SELECT pg_advisory_xact_lock(20270101,20261230)`;
             const snapshot=await this.snapshot(tx);
             if(!snapshot.slots.length||snapshot.existing.length||snapshot.revision!==revision||await tx.greetingWindow.count())
                 throw new ConflictException('Обновите предпросмотр и проверьте историю');
+            if(verified){
+                const {useBefore,...grant}=verified;
+                if(+snapshot.now>=useBefore||+snapshot.now>=endOfSchedule)throw new ForbiddenException();
+                await tx.greetingAuthorization.create({data:grant});
+            }else if(!actor)throw new ForbiddenException();
             const ids:string[]=[];
             for(const {slot,purpose,localDate,due} of snapshot.slots){
                 const [title,body]=messages[purpose==='pre'?0:1];
                 const campaign=await tx.notificationCampaign.create({data:{
                     title,body,audience:'ALL',createdById:actor,// Never let a legacy dispatcher interpret a managed window as unfiltered ALL.
                     targeting:{managedSlot:slot,countries:['RU','KZ'],cityIds:['ny2027-no-legacy-dispatch']},
-                    greeting:{create:{slot,purpose,localDate,due}}
+                    greeting:{create:{slot,purpose,localDate,due,authorizationId:verified?.runId}}
                 }});
                 ids.push(campaign.id);
             }
-            await tx.adminAuditLog.create({data:{adminId:actor,action:'notification.greeting.activate',details:{revision,ids}}});
+            if(verified){
+                if(+(await this.clock(tx))>=verified.useBefore)throw new ForbiddenException();
+                await tx.greetingOperatorLog.create({data:{runId:verified.runId,action:'activate',target:greetingScope,details:{revision,ids}}});
+            }else await tx.adminAuditLog.create({data:{adminId:actor,action:'notification.greeting.activate',details:{revision,ids}}});
             return ids;
         });
+    }
+    private async authorized(w:GreetingWindow,actor:string){
+        if(!w.authorizationId)return !!this.admin && this.permitted(actor,true);
+        if(actor!==null||process.env.NY2027_ENABLED!=='1')return false;
+        const grant=await this.db.greetingAuthorization.findUnique({where:{runId:w.authorizationId}});
+        if(!grant||grant.revokedAt||grant.scope!==greetingScope||+grant.expiresAt!==endOfSchedule)return false;
+        const p=policy();
+        if(p.run_id!==grant.runId||p.sha!==grant.release||p.actor_id!==grant.actorId||p.revision!==grant.revision)return false;
+        const now=await this.clock();
+        const plan=windows(w.slot==='pre-30'?w.due:new Date('2026-12-30T12:00Z'));
+        return +now<endOfSchedule && plan.some(x=>x.slot===w.slot&&x.purpose===w.purpose&&x.localDate===w.localDate&&+x.due===+w.due);
     }
     private async live(w:GreetingWindow){
         const now=await this.clock();
@@ -116,7 +146,7 @@ export class GreetingService implements OnApplicationBootstrap,OnModuleDestroy {
         // A crash leaves UNKNOWN. Never retry a claim, even after a change of city or token.
         const allowed=async()=>{
             const [fresh]=await this.people(this.db,p.id);
-            if(!fresh||!selected(fresh,w)||fresh.device!==p.device||!await this.permitted(actor,true)) return false;
+            if(!fresh||!selected(fresh,w)||fresh.device!==p.device||!await this.authorized(w,actor)) return false;
             const [owners]=await this.db.$queryRaw<{n:number}[]>`SELECT count(*)::int n FROM "User" WHERE BTRIM("pushToken")=${p.device}`;
             return owners.n===1 && await this.live(w);
         };
@@ -131,6 +161,7 @@ export class GreetingService implements OnApplicationBootstrap,OnModuleDestroy {
             const now=await this.clock();
             const due=await this.db.greetingWindow.findMany({where:{due:{lte:now},closedAt:null},include:{campaign:true}});
             for(const w of due){
+                if(!this.admin&&(!w.authorizationId||w.authorizationId!==policy().run_id))continue;
                 if(+now>=deadline(w)){
                     // Wait for the last in-flight HTTP timeout before publishing final campaign totals.
                     if(+now<deadline(w)+15000)continue;
@@ -144,13 +175,15 @@ export class GreetingService implements OnApplicationBootstrap,OnModuleDestroy {
                 const actor=w.campaign.createdById;
                 const [title,body]=messages[w.purpose==='pre'?0:1];
                 if(w.campaign.title!==title||w.campaign.body!==body||w.campaign.sentAt||
-                    !await this.permitted(actor,true))continue;
+                    !await this.authorized(w,actor))continue;
                 const people=(await this.people(this.db)).filter(p=>selected(p,w));
                 // Save the first observed cohort without exposing identifiers in the audit.
                 await this.db.$transaction(async tx=>{
                     await tx.$executeRaw`SELECT slot FROM "GreetingWindow" WHERE slot=${w.slot} FOR UPDATE`;
                     const audit={action:'notification.greeting.open',targetId:w.campaignId};
-                    if(!await tx.adminAuditLog.findFirst({where:audit,select:{id:true}}))
+                    if(w.authorizationId){
+                        await tx.greetingOperatorLog.createMany({data:[{runId:w.authorizationId,action:'open',target:w.campaignId,details:{slot:w.slot,...counts(people)}}],skipDuplicates:true});
+                    }else if(!await tx.adminAuditLog.findFirst({where:audit,select:{id:true}}))
                         await tx.adminAuditLog.create({data:{...audit,adminId:actor,details:{slot:w.slot,...counts(people)}}});
                 });
                 for(let i=0;i<people.length;i+=8){
