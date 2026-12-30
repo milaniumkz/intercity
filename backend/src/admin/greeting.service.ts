@@ -71,11 +71,14 @@ export class GreetingService implements OnApplicationBootstrap,OnModuleDestroy {
             await tx.$executeRaw`SET TRANSACTION READ ONLY`;
             const snapshot=await this.snapshot(tx);
             const rows=await tx.greetingWindow.findMany({orderBy:{due:'asc'}});
-            const saved=rows.map(w=>({...w,
+            const people=rows.length?await this.people(tx):[];
+            const saved=rows.map(w=>({...w,currentAudience:counts(people.filter(p=>selected(p,w))),
                 status:w.closedAt?'CLOSED':+snapshot.now<+w.due?'PLANNED':+snapshot.now<deadline(w)?'OPEN':'EXPIRED',
                 expiresAt:new Date(deadline(w))}));
             const totals=await tx.greetingAttempt.groupBy({by:['slot','state'],_count:true});
-            return {...snapshot,slots:saved.length?[]:snapshot.slots,saved,totals};
+            const observed=await tx.adminAuditLog.findMany({where:{action:'notification.greeting.open',targetId:{in:rows.map(x=>x.campaignId)}},
+                select:{targetId:true,createdAt:true,details:true}});
+            return {...snapshot,observed,slots:saved.length?[]:snapshot.slots,saved,totals};
         },{isolationLevel:'RepeatableRead'});
     }
     async activate(actor:string,revision:string){
@@ -143,6 +146,13 @@ export class GreetingService implements OnApplicationBootstrap,OnModuleDestroy {
                 if(w.campaign.title!==title||w.campaign.body!==body||w.campaign.sentAt||
                     !await this.permitted(actor,true))continue;
                 const people=(await this.people(this.db)).filter(p=>selected(p,w));
+                // Save the first observed cohort without exposing identifiers in the audit.
+                await this.db.$transaction(async tx=>{
+                    await tx.$executeRaw`SELECT slot FROM "GreetingWindow" WHERE slot=${w.slot} FOR UPDATE`;
+                    const audit={action:'notification.greeting.open',targetId:w.campaignId};
+                    if(!await tx.adminAuditLog.findFirst({where:audit,select:{id:true}}))
+                        await tx.adminAuditLog.create({data:{...audit,adminId:actor,details:{slot:w.slot,...counts(people)}}});
+                });
                 for(let i=0;i<people.length;i+=8){
                     if(!await this.live(w))break;
                     await Promise.all(people.slice(i,i+8).map(p=>this.attempt(w,p,actor)));

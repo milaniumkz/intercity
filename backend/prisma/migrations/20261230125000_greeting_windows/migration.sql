@@ -42,4 +42,3 @@ ALTER TABLE "GreetingWindow" ADD CONSTRAINT "GreetingWindow_campaignId_fkey" FOR
 
 -- AddForeignKey
 ALTER TABLE "GreetingAttempt" ADD CONSTRAINT "GreetingAttempt_slot_fkey" FOREIGN KEY ("slot") REFERENCES "GreetingWindow"("slot") ON DELETE RESTRICT ON UPDATE CASCADE;
-

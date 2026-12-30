@@ -119,13 +119,21 @@ test('HTTP admin -> PostgreSQL -> two workers -> mocked FCM',async t=>{
     await worker().tick();
     assert.deepEqual(sent.map(x=>x.token).sort(),['new','one','stale','timeout']);
     assert.ok(sent.every(x=>x.android.ttl==='0s'&&x.notification.title===messages[0][0]&&x.notification.body===messages[0][1]));
-    const totals=(await report()).totals;
+    const after=await report();
+    assert.equal(after.observed.length,1);
+    assert.equal(after.observed[0].details.users,7);
+    const totals=after.totals;
     assert.deepEqual(Object.fromEntries(totals.map(r=>[r.state,r._count])),{ACCEPTED:2,REJECTED:1,UNKNOWN:1,SKIPPED:1});
     now=new Date('2026-12-31T10:01Z');
     await worker().tick();
     assert.equal(sent.length,4);
     assert.equal(await db.greetingAttempt.count({where:{slot:'pre-31'}}),0);
+    // A crashed worker committed a reservation, but no provider response.
     now=new Date('2026-12-31T17:00Z');
+    await add('crash','PASSENGER',n,'interrupted');
+    const slot=saved.find(w=>Date.parse(w.due)===+now).slot;
+    await db.greetingAttempt.create({data:{slot,userId:'crash',purpose:'ny',localDate:'2027-01-01',
+        deviceHash:require('node:crypto').createHash('sha256').update('interrupted').digest('hex')}});
     await Promise.all([worker().tick(),worker().tick()]);
     assert.equal(sent.length,5);
     assert.equal(sent[4].notification.body,messages[1][1]);
