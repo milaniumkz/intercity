@@ -1,0 +1,72 @@
+name: InterCity signed greeting preflight
+on:
+  push:
+    branches: [ops/ny2027-signed-probe]
+permissions:
+  id-token: write
+  contents: read
+jobs:
+  check:
+    if: github.repository == 'milaniumkz/intercity' && github.actor_id == github.repository_owner_id && github.run_attempt == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    environment: production
+    steps:
+      - name: Verify read-only audience assertion in the existing runtime
+        env:
+          OWNER_ID: ${{ github.repository_owner_id }}
+          VPS_SSH_PRIVATE_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          set -euo pipefail
+          umask 077
+          known_hosts=$(mktemp)
+          trap 'rm -f "$known_hosts"; if [[ -n "${SSH_AGENT_PID:-}" ]]; then ssh-agent -k >/dev/null 2>&1; fi' EXIT
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$known_hosts"
+          eval "$(ssh-agent -s)" >/dev/null
+          ssh-add - <<< "$VPS_SSH_PRIVATE_KEY" >/dev/null 2>&1
+          test "$GITHUB_ACTOR_ID" = "$OWNER_ID"
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          probe=$(cat <<'NODE'
+          const {createPublicKey}=require('crypto');
+          const jwt=require('jsonwebtoken');
+          async function run(){
+           const {token,owner,run,sha}=JSON.parse(require('fs').readFileSync(0,'utf8'));
+           const issuer='https://token.actions.githubusercontent.com';
+           const audience='intercity:ny2027:read-only:'+sha;
+           const header=jwt.decode(token,{complete:true}).header;
+           if(header.alg!=='RS256'||header.jku||header.jwk||header.x5u)throw Error();
+           const r=await fetch(issuer+'/.well-known/jwks',{redirect:'error',signal:AbortSignal.timeout(8000)});
+           if(!r.ok)throw Error();
+           const keys=(await r.json()).keys.filter(k=>k.kid===header.kid&&k.kty==='RSA'&&(!k.use||k.use==='sig')&&(!k.alg||k.alg==='RS256'));
+           if(keys.length!==1)throw Error();
+           const claims=jwt.verify(token,createPublicKey({key:keys[0],format:'jwk'}),{issuer,audience,algorithms:['RS256'],maxAge:90});
+           const repo='milaniumkz/intercity',ref='refs/heads/ops/ny2027-signed-probe';
+           const required={repository:repo,repository_id:'1405844620',actor_id:owner,repository_owner_id:owner,
+             event_name:'push',environment:'production',run_id:run,run_attempt:'1',sha,workflow_sha:sha,ref,
+             workflow_ref:repo+'/.github/workflows/ny2027-probe.yml@'+ref};
+           const mismatches=Object.keys(required).filter(k=>claims[k]!==required[k]);
+           const sub=claims.sub==='repo:'+repo+':environment:production'?'standard':claims.sub==='repo:milaniumkz@'+owner+'/intercity@1405844620:environment:production'?'immutable':'other';
+           console.log(JSON.stringify({signed:true,mismatches,sub,ttl:claims.exp-claims.iat,nonce:!!claims.jti,signing:keys[0].use==='sig',base:process.env.RELEASE_SHA==='50e4728150e4dc9460913f56da4936dab184f5e8'}));
+           if(mismatches.length||sub==='other')process.exitCode=2;
+          }
+          run().catch(()=>{console.log('signature verification unavailable');process.exitCode=1});
+          NODE
+          )
+          script=$(printf '%s' "$probe" | base64 -w0)
+          node <<'NODE' | ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -o UserKnownHostsFile="$known_hosts" -o GlobalKnownHostsFile=/dev/null -o LogLevel=ERROR -- "$VPS_USER@$VPS_HOST" "docker exec -i intercity-backend node -e \"eval(Buffer.from('$script','base64').toString())\"" 2>/dev/null
+          async function run(){
+            const {ACTIONS_ID_TOKEN_REQUEST_URL,ACTIONS_ID_TOKEN_REQUEST_TOKEN,OWNER_ID:owner,GITHUB_RUN_ID:run,GITHUB_SHA:sha}=process.env;
+            const u=new URL(ACTIONS_ID_TOKEN_REQUEST_URL);
+            if(u.protocol!=='https:'||!u.hostname.endsWith('.actions.githubusercontent.com'))throw Error();
+            u.searchParams.set('audience','intercity:ny2027:read-only:'+sha);
+            const r=await fetch(u,{redirect:'error',headers:{Authorization:'Bearer '+ACTIONS_ID_TOKEN_REQUEST_TOKEN},signal:AbortSignal.timeout(7000)});
+            if(!r.ok)throw Error();
+            const token=(await r.json()).value;
+            if(!token)throw Error();
+            process.stdout.write(JSON.stringify({token,owner,run,sha}));
+          }
+          run().catch(()=>{console.error('OIDC request refused');process.exitCode=1});
+          NODE
