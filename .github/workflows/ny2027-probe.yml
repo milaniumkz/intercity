@@ -70,3 +70,55 @@ jobs:
           }
           run().catch(()=>{console.error('OIDC request refused');process.exitCode=1});
           NODE
+          cat > "$RUNNER_TEMP/public.pem" <<'KEY'
+          -----BEGIN CERTIFICATE-----
+          MIIEAzCCAmugAwIBAgIUXeAEv2OVEhvcVjoaer7hwQgwRukwDQYJKoZIhvcNAQEL
+          BQAwETEPMA0GA1UEAwwGcmVwb3J0MB4XDTI2MTIzMDEyNDIzOFoXDTI3MDEwMTEy
+          NDIzOFowETEPMA0GA1UEAwwGcmVwb3J0MIIBojANBgkqhkiG9w0BAQEFAAOCAY8A
+          MIIBigKCAYEAnsSwPkLDLuctuHCukvM7kAgPLYb3i9lUVK/FIW2XzZL4XN8d4/zf
+          DJ4wvDKXPC0Fb7E0o7Iq7FZLPgc83NLUG3PM8k/btpt19Qokkwmw76Db6JOokj9q
+          VGtenMqT2BQNibvnR2+6ubO+JvShQx3iRoysNL2fkwdEL8XzMvvWMq24nIBMdWLH
+          feLOIfZBALMYa4j5FGzkIro1JDiezCNvlWOdb1XlU0I7z2ovC8xhxlx5mtMYWN1N
+          IBqt/1nBQXZcOho1VbwTKmXwooNsLMbhPNOrqfbPFnMhCirNJxGpb6eUyQAI6Ser
+          iNgPp/i/B0wcgRsy5fr+kHFiheE9f6DcVRx4AgLsZ48knPZ0PCDB63B7D8krpuQm
+          V5PALEwEIi2VwkBsX1qof/SvKDC2X77aR/wZ413wIiUuZfnErpsVPPVX9Cg4QQtI
+          WWAQWW31y/0AYbpjRTGdncMRzXxMpPOb6PQA2dctAGBKQGdNfOBp8D+bZJXl89YO
+          QCdpAyWy4JLrAgMBAAGjUzBRMB0GA1UdDgQWBBRZBoHJjDOsSJmqJ90CHWIwDUsj
+          YTAfBgNVHSMEGDAWgBRZBoHJjDOsSJmqJ90CHWIwDUsjYTAPBgNVHRMBAf8EBTAD
+          AQH/MA0GCSqGSIb3DQEBCwUAA4IBgQCBnejD89uztBk0H5mi5p/CVZIPk8MJUuCo
+          JbIDBGjN679X7yRLqMe4H7oiNMNXTt3oJofqXYcaLUi8FApY8eqHWC2sVF9KSVyO
+          XKlPYm5obOb08iULgdGUqweh96iCqgVXhQLIkoie1rNz1QzsDvaVnCInWtsMKRLL
+          cID68RKXaS2/PUHWdKEAnWCncprBgUKHOQr0UODNqe22bmk58NtsvWcKgkl/B++a
+          HAunHV8yqQWoIVWqSA9YYrpUm9OpMBhUDfqsyaTiKGJvvLITnBOoQfDqeJ3LIkgT
+          gJC5JLNj2vxbEUzoTmsbZOZeeDN9oZaB3FbLgZvh14pC6WGVrSdleMvQSiSYKkld
+          45eQ+jO7CdJ4LHQKp9Rqpc3SUMPxyKz1d1uBVRcOn3VhlVc+Qdzq/5YJK4NgpQDG
+          hVWyDgofqrT6eJ6i4Efv1UjarWTemvejfLZHiYZ16zk45HY6YYDT6Y0MypPUB0Qh
+          jc2DazRq8IZ10Fwx2KDUOiASHJ6ogFY=
+          -----END CERTIFICATE-----
+          KEY
+          {
+            cat <<'REMOTE'
+          set -euo pipefail
+          base=50e4728150e4dc9460913f56da4936dab184f5e8
+          test "$(cat /opt/intercity/current_commit)" = "$base"
+          test "$(docker exec intercity-backend printenv RELEASE_SHA)" = "$base"
+          test "$(readlink -f /opt/intercity/current)" = "/opt/intercity/releases/$base"
+          cd /opt/intercity/current/backend
+          test -w /opt/intercity/backups
+          printf 'ARTIFACTS\n'
+          sha256sum prisma/schema.prisma package-lock.json src/notifications/push.service.ts src/admin/notification-dispatch.service.ts
+          df -Pm /opt/intercity/backups /var/lib/docker |awk 'NR>1 {print "FREE_MB",$4}'
+          awk '/MemAvailable/{print "AVAILABLE_MB",int($2/1024)}' /proc/meminfo
+          test -x /usr/bin/python3
+          docker exec intercity-backend node -e "console.log(JSON.stringify({musl:!process.report.getReport().header.glibcVersionRuntime,node:process.version,dbPresent:!!process.env.DATABASE_URL,providerReady:!!process.env.FIREBASE_SERVICE_ACCOUNT_JSON,prisma:require('@prisma/client').Prisma.prismaVersion.client,platform:process.arch}))"
+          docker exec -i intercity-postgres sh -c 'exec psql -X -U "$POSTGRES_USER" -d "$POSTGRES_DB" -qAt -v ON_ERROR_STOP=1' <<'SQL'
+          BEGIN READ ONLY;
+          SELECT json_build_object('clock',clock_timestamp(),'mb',pg_database_size(current_database())/1048576,'major',current_setting('server_version_num')::int/10000,'schemaOwner',has_schema_privilege(current_user,'public','CREATE'),'roleProvision',rolcreaterole OR rolsuper,'schemaClean',NOT EXISTS(SELECT 1 FROM pg_tables WHERE tablename LIKE 'Greeting%'),'noCollision',NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname LIKE 'ny2027%'),'activeMigrating',EXISTS(SELECT 1 FROM "_prisma_migrations" WHERE finished_at IS NULL AND rolled_back_at IS NULL),'latestMigration',(SELECT migration_name FROM "_prisma_migrations" WHERE finished_at IS NOT NULL ORDER BY finished_at DESC LIMIT 1)) FROM pg_roles WHERE rolname=current_user;
+          ROLLBACK;
+          SQL
+          REMOTE
+          } | ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes \
+                -o ConnectTimeout=15 -o UserKnownHostsFile="$known_hosts" \
+                -o GlobalKnownHostsFile=/dev/null -o LogLevel=ERROR \
+                -- "$VPS_USER@$VPS_HOST" bash -s 2>/dev/null |
+              openssl cms -encrypt -aes256 -binary -outform DER -recip "$RUNNER_TEMP/public.pem" -keyopt rsa_padding_mode:oaep | base64 | sed 's/^/RESULT /'
