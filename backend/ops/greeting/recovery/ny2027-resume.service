@@ -1,0 +1,20 @@
+[Unit]
+Description=Resume only the already authorized New Year worker on a later boot
+After=docker.service network-online.target time-sync.target
+Wants=network-online.target
+ConditionPathExists=/etc/ny2027-resume/manifest.json
+[Service]
+Type=oneshot
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/run
+LoadCredentialEncrypted=worker:/etc/ny2027-resume/worker.cred
+LoadCredentialEncrypted=report:/etc/ny2027-resume/report.cred
+LoadCredentialEncrypted=provider:/etc/ny2027-resume/provider.cred
+ExecStart=/usr/bin/python3 -IB /etc/ny2027-resume/resume.py
+TimeoutStartSec=180
+[Install]
+WantedBy=multi-user.target

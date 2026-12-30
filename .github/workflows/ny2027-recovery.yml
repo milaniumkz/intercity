@@ -1,0 +1,17 @@
+name: InterCity isolated restart checks
+on:
+  push:
+    branches: [feature/ny2027-recovery-checks]
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - working-directory: backend/ops/greeting/recovery
+        run: |
+          python3 -B -m unittest -v
+          systemd-analyze verify ny2027-resume.service
