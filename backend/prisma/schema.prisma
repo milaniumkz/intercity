@@ -656,6 +656,7 @@ model Complaint {
 }
 
 model NotificationCampaign {
+  greeting GreetingWindow?
   id           String   @id @default(uuid())
   title        String
   body         String
@@ -1431,4 +1432,32 @@ model WhatsappCode {
   used Boolean @default(false)
   initiatedByAdmin Boolean @default(false)
   @@index([userId,createdAt])
+}
+
+// Dedicated windows are deliberately outside the generic retry queue.
+model GreetingWindow {
+  slot       String @id
+  purpose    String
+  localDate  String
+  due        DateTime @db.Timestamptz(3)
+  campaignId String @unique
+  campaign   NotificationCampaign @relation(fields: [campaignId], references: [id], onDelete: Restrict)
+  closedAt   DateTime?
+  attempts   GreetingAttempt[]
+}
+
+model GreetingAttempt {
+  id         String @id @default(uuid())
+  slot       String
+  window     GreetingWindow @relation(fields: [slot], references: [slot], onDelete: Restrict)
+  purpose    String
+  localDate  String
+  userId     String
+  deviceHash String
+  state      String @default("UNKNOWN")
+  claimedAt  DateTime @default(now())
+  finishedAt DateTime?
+  @@unique([purpose, localDate, userId])
+  @@unique([purpose, localDate, deviceHash])
+  @@index([slot,state])
 }

@@ -1,3 +1,4 @@
+import {GreetingService} from './greeting.service';
 import { NotificationsModule } from '../notifications/notifications.module';
 import {AuthModule} from '../auth/auth.module';
 import {AccountDeletionModule} from '../auth/account-deletion.module';
@@ -15,6 +16,6 @@ import { NotificationDispatchService } from './notification-dispatch.service';
 @Module({
     imports: [RealtimeModule, IdentityModule, IntercityModule, OrdersModule, AccountDeletionModule, NotificationsModule, AuthModule],
     controllers: [AdminController, AdminIdentityController, AdminPeopleController],
-    providers: [AdminService, NotificationDispatchService],
+    providers: [AdminService, NotificationDispatchService, GreetingService],
 })
 export class AdminModule { }

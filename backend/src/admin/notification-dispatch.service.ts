@@ -1,3 +1,4 @@
+import { reserved } from './greeting-plan';
 import { randomUUID } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { campaignRecipients, countCampaignRecipients, storedCampaignTarget } from './campaign-audience';
@@ -47,6 +48,10 @@ export class NotificationDispatchService implements OnApplicationBootstrap, OnMo
 
     onModuleDestroy() { clearInterval(this.poll); }
 
+    sendGreetingOnce(token:string,title:string,body:string,allowed:()=>Promise<boolean>) {
+        return this.pushService.sendCampaignOnce(token,title,body,allowed);
+    }
+
     async enqueue(
         campaignId: string,
         options?: { retryCount?: number; requeuedFromJobId?: string },
@@ -65,6 +70,7 @@ export class NotificationDispatchService implements OnApplicationBootstrap, OnMo
         };
         const selected = await this.prisma.notificationCampaign.findUnique({ where: { id: campaignId } });
         if (!selected) throw new BadRequestException('Рассылка не найдена');
+        if (reserved(selected.title,selected.body)) throw new ConflictException('Только по графику');
         const target = storedCampaignTarget(selected);
         const count = await countCampaignRecipients(this.prisma, target);
         if (!count.devices) throw new BadRequestException('В выбранной аудитории нет устройств с push');
@@ -157,6 +163,7 @@ export class NotificationDispatchService implements OnApplicationBootstrap, OnMo
             throw new Error('Campaign not found');
         }
 
+        if (reserved(campaign.title,campaign.body)) throw new ConflictException('Только по графику');
         const recipients = campaignRecipients(storedCampaignTarget(campaign));
         const seen = new Set<string>();
         let successCount = 0, failCount = 0;

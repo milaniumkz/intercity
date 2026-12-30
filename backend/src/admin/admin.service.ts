@@ -1,3 +1,4 @@
+import { reserved } from './greeting-plan';
 import { campaignTargeting, countCampaignRecipients, storedCampaignTarget, userCities } from './campaign-audience';
 import { driverReviewDocuments } from '../common/driver-review-documents';
 import { APP_UI_KEY, parseAppUiSettings } from '../common/app-ui-settings';
@@ -561,6 +562,7 @@ export class AdminService {
     async createNotificationCampaign(data: Record<string, unknown>, adminId?: string) {
         const title = typeof data.title === 'string' ? data.title.trim() : '';
         const body = typeof data.body === 'string' ? data.body.trim() : '';
+        if (reserved(title,body)) throw new BadRequestException('Используйте график поздравлений');
         if (!title || title.length > 100 || !body || body.length > 500) {
             throw new BadRequestException('Заголовок должен содержать от 1 до 100 символов, текст — от 1 до 500');
         }
@@ -595,6 +597,7 @@ export class AdminService {
 
     async updateNotificationCampaign(id: string, data: Record<string, unknown>) {
         const campaign = await this.prisma.notificationCampaign.findUnique({ where: { id } });
+        if (campaign && reserved(campaign.title,campaign.body)) throw new BadRequestException('Только по графику');
         if (!campaign) throw new NotFoundException('Рассылка не найдена');
         if (await this.prisma.notificationDispatchJob.count({ where: { campaignId: id } })) {
             throw new BadRequestException('Рассылку, поставленную в очередь, нельзя менять');
@@ -605,6 +608,7 @@ export class AdminService {
         });
         const title = data.title == null ? campaign.title : String(data.title).trim();
         const body = data.body == null ? campaign.body : String(data.body).trim();
+        if (reserved(title,body)) throw new BadRequestException('Используйте график поздравлений');
         if (!title || title.length > 100 || !body || body.length > 500) {
             throw new BadRequestException('Проверьте заголовок и текст рассылки');
         }

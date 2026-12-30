@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
 
+export type CampaignResult = "ACCEPTED" | "REJECTED" | "UNKNOWN" | "SKIPPED";
 type PushPayload = {
     title: string;
     body: string;
@@ -110,13 +111,21 @@ export class PushService {
     }
 
     async sendToToken(token: string, payload: PushPayload): Promise<boolean> {
-        if (this.invalidTokens.has(token)) return false;
+        return (await this.transmit(token,payload)) === 'ACCEPTED';
+    }
+
+    async sendCampaignOnce(token:string, title:string, body:string, allowed:()=>Promise<boolean>) {
+        return this.transmit(token, {title,body,data:{type:'campaign'}}, allowed);
+    }
+
+    private async transmit(token:string, payload:PushPayload, allowed?:()=>Promise<boolean>): Promise<CampaignResult> {
+        if (this.invalidTokens.has(token)) return 'REJECTED';
         try {
             const inline = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
             const path = process.env.GOOGLE_APPLICATION_CREDENTIALS;
             if (!inline && !path) {
                 this.logger.warn('Push unavailable: Firebase service account is not configured');
-                return false;
+                return 'SKIPPED';
             }
             const credentials = JSON.parse(inline || readFileSync(path!, 'utf8'));
             if (!credentials.project_id || !credentials.client_email || !credentials.private_key) {
@@ -151,7 +160,8 @@ export class PushService {
             const ttl = offer && Number.isFinite(expiresAt)
                 ? Math.max(0, Math.min(120, Math.floor((expiresAt - Date.now()) / 1000)))
                 : offer ? 30 : 3600;
-            if (offer && ttl === 0) return false;
+            if (offer && ttl === 0) return 'SKIPPED';
+            if (allowed && !(await allowed())) return 'SKIPPED';
             const response = await fetch(`https://fcm.googleapis.com/v1/projects/${encodeURIComponent(credentials.project_id)}/messages:send`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${this.accessToken.value}` },
@@ -159,9 +169,9 @@ export class PushService {
                     token,
                     notification: { title: payload.title, body: payload.body },
                     data: this.stringifyData(payload.data ?? {}),
-                    android: { priority: 'high', ttl: `${ttl}s`, notification: { channel_id: channelId, sound } },
-                    apns: { payload: { aps: { sound: sound === 'default' ? sound : sound + '.wav', ...(offer ? { 'interruption-level': 'time-sensitive' } : {}) } } },
-                    webpush: { headers: { Urgency: 'high', TTL: String(ttl) }, notification: { tag: webNotificationTag(payload), renotify: false, requireInteraction: offer } },
+                    android: { priority: 'high', ttl: allowed ? '0s' : `${ttl}s`, notification: { channel_id: channelId, sound } },
+                    apns: { ...(allowed ? {headers:{'apns-expiration':'0'}} : {}), payload: { aps: { sound: sound === 'default' ? sound : sound + '.wav', ...(offer ? { 'interruption-level': 'time-sensitive' } : {}) } } },
+                    webpush: { headers: { Urgency: 'high', TTL: allowed ? '0' : String(ttl) }, notification: { tag: webNotificationTag(payload), renotify: false, requireInteraction: offer } },
                 } }),
                 signal: AbortSignal.timeout(10000),
             });
@@ -177,15 +187,16 @@ export class PushService {
                 if (code === 'UNREGISTERED' || code === 'SENDER_ID_MISMATCH') {
                     if (this.invalidTokens.size >= 2000) this.invalidTokens.clear();
                     this.invalidTokens.add(token);
+                    if (allowed) return 'REJECTED';
                     const cleared = await this.prisma.user.updateMany({where: {pushToken: token}, data: {pushToken: null}});
                     this.logger.warn(`Invalid Firebase token removed from ${cleared.count} account(s): ${code}`);
                 }
                 this.logger.warn(`Firebase push failed: HTTP ${response.status} (${code})`);
             }
-            return response.ok;
+            return response.ok ? 'ACCEPTED' : response.status >= 500 || response.status === 408 ? 'UNKNOWN' : 'REJECTED';
         } catch (_) {
             this.logger.warn('Firebase push failed: check service account and network configuration');
-            return false;
+            return 'UNKNOWN';
         }
     }
 

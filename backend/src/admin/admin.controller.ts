@@ -1,3 +1,4 @@
+import {GreetingService} from './greeting.service';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { isWhatsappPhoto, photoFormat, whatsappPhoto, whatsappUploadLimit } from '../attention/whatsapp.photos';
 import {randomInt,randomUUID} from 'crypto';
@@ -19,7 +20,7 @@ import { MonthlyBasisDto, RemittanceDto, TaxSettingsDto, VerifyTaxProfileDto } f
 @UseGuards(JwtAuthGuard)
 @ApiBearerAuth()
 export class AdminController {
-    constructor(private adminService: AdminService, private taxService: TaxService, private accountDeletion:AccountDeletionService, private db:PrismaService, private auth:AuthService) { }
+    constructor(private adminService: AdminService, private taxService: TaxService, private accountDeletion:AccountDeletionService, private db:PrismaService, private auth:AuthService, private greetings:GreetingService) { }
 
     private directChat(id:string) {
         if(!isDirectWhatsappChat(id)) throw new BadRequestException('Выберите личный диалог');
@@ -717,6 +718,19 @@ export class AdminController {
         await this.ensurePermission(req, 'support.manage');
         await this.trackAction(req, 'complaint.update', id, body as any);
         return this.adminService.updateComplaint(id, body);
+    }
+
+    @Get('notifications/ny2027/report')
+    @Header('Cache-Control','no-store')
+    async greetingReport(@Request() req) {
+        await this.ensurePermission(req,'notifications.view');
+        return this.greetings.report(req.user.sub);
+    }
+
+    @Post('notifications/ny2027/activate')
+    async activateGreetings(@Request() req,@Body() input:{revision:string}) {
+        await this.ensurePermission(req,'notifications.manage');
+        return this.greetings.activate(req.user.sub,input?.revision);
     }
 
     @Get('notifications')
