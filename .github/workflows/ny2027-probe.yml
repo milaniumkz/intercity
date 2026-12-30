@@ -114,7 +114,7 @@ jobs:
           systemctl --version|head -1
           systemd-creds has-tpm2 || true
           if test -s /var/lib/systemd/credential.secret; then echo HOSTKEY_PRESENT; fi
-          systemctl list-unit-files --no-legend '*ny2027*' |wc -l
+          systemctl list-unit-files --no-legend '*ny2027*' |wc -l || true
           docker exec -i intercity-postgres sh -c 'exec psql -X -U "$POSTGRES_USER" -d "$POSTGRES_DB" -qAt -v ON_ERROR_STOP=1' <<'SQL'
           BEGIN READ ONLY;
           SELECT clock_timestamp(),current_setting('fsync'),current_setting('synchronous_commit');
