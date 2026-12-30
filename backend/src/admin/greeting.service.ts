@@ -55,14 +55,17 @@ export class GreetingService implements OnApplicationBootstrap,OnModuleDestroy {
             ${userId?Prisma.sql`AND u.id=${userId}`:Prisma.empty}
             ORDER BY u.id`);
     }
-    private async snapshot(tx:Prisma.TransactionClient){
+    private async snapshot(tx:Prisma.TransactionClient,previewAt?:number){
         const now=await this.clock(tx);
         const people=await this.people(tx);
         const existing=await tx.notificationCampaign.findMany({where:historyFilter,
             select:{id:true,sentAt:true,createdAt:true,audience:true,greeting:{select:{slot:true}},dispatchJobs:{select:{status:true,successCount:true,failCount:true}}},orderBy:{id:'asc'}});
-        const slots=windows(now).map(w=>({...w,...counts(people.filter(p=>selected(p,w)))}));
+        // A delayed activation must never move the approved immediate slot forward.
+        const anchor=previewAt??+now;
+        const slots=windows(now).map(w=>({...w,due:w.slot==='pre-30'?new Date(anchor):w.due,
+            ...counts(people.filter(p=>selected(p,w)))}));
         const unknown=people.filter(p=>!p.countryCode||(['RU','KZ'].includes(p.countryCode)&&midnight(p)===null));
-        const revision=digest(JSON.stringify([messages,people,existing,slots.map(s=>s.slot)]));
+        const revision=anchor+'.'+digest(JSON.stringify([anchor,messages,people,existing,slots.map(s=>[s.slot,s.due])]));
         return {now,revision,existing,slots,unknown:counts(unknown),
             countries:['KZ','RU'].map(cc=>({cc,...counts(people.filter(p=>p.countryCode===cc))}))};
     }
@@ -112,8 +115,10 @@ export class GreetingService implements OnApplicationBootstrap,OnModuleDestroy {
     private async schedule(actor:string,revision:string,verified?:Awaited<ReturnType<typeof verifyActivation>>){
         return this.db.$transaction(async tx=>{
             await tx.$executeRaw`SELECT pg_advisory_xact_lock(20270101,20261230)`;
-            const snapshot=await this.snapshot(tx);
-            if(!snapshot.slots.length||snapshot.existing.length||snapshot.revision!==revision||await tx.greetingWindow.count())
+            if(typeof revision!=='string'||!/^\d{13}\.[0-9a-f]{64}$/.test(revision))throw new ConflictException();
+            const anchor=Number(revision.split('.')[0]);
+            const snapshot=await this.snapshot(tx,anchor);
+            if(anchor>+snapshot.now||snapshot.slots.some(w=>+snapshot.now>=deadline(w))||!snapshot.slots.length||snapshot.existing.length||snapshot.revision!==revision||await tx.greetingWindow.count())
                 throw new ConflictException('Обновите предпросмотр и проверьте историю');
             if(verified){
                 const {useBefore,...grant}=verified;
@@ -130,8 +135,10 @@ export class GreetingService implements OnApplicationBootstrap,OnModuleDestroy {
                 }});
                 ids.push(campaign.id);
             }
+            const committedAt=+(await this.clock(tx));
+            if(snapshot.slots.some(w=>committedAt>=deadline(w)))throw new ConflictException('Окно отправки закрыто');
             if(verified){
-                if(+(await this.clock(tx))>=verified.useBefore)throw new ForbiddenException();
+                if(committedAt>=verified.useBefore)throw new ForbiddenException();
                 await tx.greetingOperatorLog.create({data:{runId:verified.runId,action:'activate',target:greetingScope,details:{revision,ids}}});
             }else await tx.adminAuditLog.create({data:{adminId:actor,action:'notification.greeting.activate',details:{revision,ids}}});
             return ids;
@@ -162,9 +169,14 @@ export class GreetingService implements OnApplicationBootstrap,OnModuleDestroy {
         // A crash leaves UNKNOWN. Never retry a claim, even after a change of city or token.
         const allowed=async()=>{
             const [fresh]=await this.people(this.db,p.id);
-            if(!fresh||!selected(fresh,w)||fresh.device!==p.device||!await this.authorized(w,actor)) return false;
+            if(!fresh||!selected(fresh,w)||fresh.device!==p.device||!await this.authorized(w,actor)) return 0;
             const [owners]=await this.db.$queryRaw<{n:number}[]>`SELECT count(*)::int n FROM "User" WHERE BTRIM("pushToken")=${p.device}`;
-            return owners.n===1 && await this.live(w);
+            if(owners.n!==1)return 0;
+            // Bound the request by DB time, conservatively subtracting the clock round trip.
+            const started=performance.now();
+            const now=+(await this.clock());
+            if(now<+w.due||process.env.NY2027_ENABLED!=='1')return 0;
+            return Math.max(0,Math.floor(deadline(w)-now-(performance.now()-started)));
         };
         const [title,body]=messages[purpose==='pre'?0:1];
         const state=await this.dispatch.sendGreetingOnce(p.device,title,body,allowed).catch(()=>'UNKNOWN');

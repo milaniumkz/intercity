@@ -114,11 +114,11 @@ export class PushService {
         return (await this.transmit(token,payload)) === 'ACCEPTED';
     }
 
-    async sendCampaignOnce(token:string, title:string, body:string, allowed:()=>Promise<boolean>) {
-        return this.transmit(token, {title,body,data:{type:'campaign'}}, allowed);
+    async sendCampaignOnce(token:string, title:string, body:string, remainingMs:()=>Promise<number>) {
+        return this.transmit(token, {title,body,data:{type:'campaign'}}, remainingMs);
     }
 
-    private async transmit(token:string, payload:PushPayload, allowed?:()=>Promise<boolean>): Promise<CampaignResult> {
+    private async transmit(token:string, payload:PushPayload, remainingMs?:()=>Promise<number>): Promise<CampaignResult> {
         if (this.invalidTokens.has(token)) return 'REJECTED';
         try {
             const inline = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
@@ -161,7 +161,9 @@ export class PushService {
                 ? Math.max(0, Math.min(120, Math.floor((expiresAt - Date.now()) / 1000)))
                 : offer ? 30 : 3600;
             if (offer && ttl === 0) return 'SKIPPED';
-            if (allowed && !(await allowed())) return 'SKIPPED';
+            // Zero TTL means no offline storage. An HTTP timeout after dispatch is still UNKNOWN.
+            const timeout=remainingMs?Math.min(10000,await remainingMs()):10000;
+            if(!Number.isSafeInteger(timeout)||timeout<=0)return 'SKIPPED';
             const response = await fetch(`https://fcm.googleapis.com/v1/projects/${encodeURIComponent(credentials.project_id)}/messages:send`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${this.accessToken.value}` },
@@ -169,12 +171,20 @@ export class PushService {
                     token,
                     notification: { title: payload.title, body: payload.body },
                     data: this.stringifyData(payload.data ?? {}),
-                    android: { priority: 'high', ttl: allowed ? '0s' : `${ttl}s`, notification: { channel_id: channelId, sound } },
-                    apns: { ...(allowed ? {headers:{'apns-expiration':'0'}} : {}), payload: { aps: { sound: sound === 'default' ? sound : sound + '.wav', ...(offer ? { 'interruption-level': 'time-sensitive' } : {}) } } },
-                    webpush: { headers: { Urgency: 'high', TTL: allowed ? '0' : String(ttl) }, notification: { tag: webNotificationTag(payload), renotify: false, requireInteraction: offer } },
+                    android: { priority: 'high', ttl: remainingMs ? '0s' : `${ttl}s`, notification: { channel_id: channelId, sound } },
+                    apns: { ...(remainingMs ? {headers:{'apns-expiration':'0'}} : {}), payload: { aps: { sound: sound === 'default' ? sound : sound + '.wav', ...(offer ? { 'interruption-level': 'time-sensitive' } : {}) } } },
+                    webpush: { headers: { Urgency: 'high', TTL: remainingMs ? '0' : String(ttl) }, notification: { tag: webNotificationTag(payload), renotify: false, requireInteraction: offer } },
                 } }),
-                signal: AbortSignal.timeout(10000),
+                signal: AbortSignal.timeout(timeout),
+                ...(remainingMs ? {redirect:'error' as const} : {}),
             });
+            if (remainingMs && response.ok) {
+                // A valid provider acknowledgement is evidence of acceptance only.
+                const {name}=await response.json() as {name?:string};
+                const prefix='projects/'+credentials.project_id+'/messages/';
+                return typeof name==='string'&&name.startsWith(prefix)&&/^[^/\s]+$/.test(name.slice(prefix.length))
+                    ? 'ACCEPTED':'UNKNOWN';
+            }
             if (!response.ok) {
                 if (response.status === 401) this.accessToken = null;
                 let code = 'UNKNOWN';
@@ -187,7 +197,7 @@ export class PushService {
                 if (code === 'UNREGISTERED' || code === 'SENDER_ID_MISMATCH') {
                     if (this.invalidTokens.size >= 2000) this.invalidTokens.clear();
                     this.invalidTokens.add(token);
-                    if (allowed) return 'REJECTED';
+                    if (remainingMs) return 'REJECTED';
                     const cleared = await this.prisma.user.updateMany({where: {pushToken: token}, data: {pushToken: null}});
                     this.logger.warn(`Invalid Firebase token removed from ${cleared.count} account(s): ${code}`);
                 }

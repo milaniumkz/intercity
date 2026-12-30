@@ -18,7 +18,7 @@ export function policy(){
     // Provisioned out of band in the restricted service, never from the request.
     const {NY_REPO_ID:repository_id,NY_ACTOR_ID:actor_id,NY_RUN_ID:run_id,NY_RELEASE:sha,NY_REVISION:revision}=process.env;
     requireClaim([repository_id,actor_id,run_id].every(v=>v&&/^[1-9]\d{0,19}$/.test(v)));
-    requireClaim(/^[0-9a-f]{40}$/.test(sha||'')&&/^[0-9a-f]{64}$/.test(revision||''));
+    requireClaim(/^[0-9a-f]{40}$/.test(sha||'')&&/^\d{13}\.[0-9a-f]{64}$/.test(revision||''));
     return {repository_id,actor_id,run_id,sha,revision};
 }
 

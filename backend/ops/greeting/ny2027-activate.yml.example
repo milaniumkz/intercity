@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       revision:
-        description: SHA256 of approved read-only audience preview
+        description: Timestamp and SHA256 from the approved read-only preview
         type: string
         required: true
 permissions:
@@ -24,7 +24,7 @@ jobs:
           node <<'JS'
           const {spawnSync}=require('node:child_process');
           async function main(){
-            if(!/^[0-9a-f]{64}$/.test(process.env.REVISION))throw Error();
+            if(!/^\d{13}\.[0-9a-f]{64}$/.test(process.env.REVISION))throw Error();
             const u=new URL(process.env.ACTIONS_ID_TOKEN_REQUEST_URL);
             if(u.protocol!=='https:'||!u.hostname.endsWith('.actions.githubusercontent.com'))throw Error();
             u.searchParams.set('audience','intercity:ny2027:activate:625acf802f4ebb306807c38cbd8108a34da02bdd06ae26e8a33c8f590f2d05f6:'+process.env.REVISION);

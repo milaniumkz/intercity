@@ -67,6 +67,11 @@ test('isolated operator, no user session, single-use authorization and irreversi
     await assert.rejects(verifyActivation(proof.slice(0,-10)+'AAAAAAAAAA',now));
     assert.equal(await seed.greetingAuthorization.count(),0);
     assert.equal(await seed.notificationCampaign.count({where:{id:{not:'fixture'}}}),0);
+    const delayed=new Date(+now+60000);
+    service.clock=async()=>delayed;
+    await assert.rejects(service.activateOperator(proof),/предпросмотр/);
+    assert.equal(await seed.greetingAuthorization.count(),0);
+    service.clock=async()=>now;
     const race=await Promise.allSettled([service.activateOperator(proof),service.activateOperator(proof)]);
     if(!race.some(v=>v.status==='fulfilled'))throw race[0].reason;
     assert.equal(race.filter(v=>v.status==='fulfilled').length,1);

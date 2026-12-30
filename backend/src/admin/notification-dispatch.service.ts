@@ -48,8 +48,8 @@ export class NotificationDispatchService implements OnApplicationBootstrap, OnMo
 
     onModuleDestroy() { clearInterval(this.poll); }
 
-    sendGreetingOnce(token:string,title:string,body:string,allowed:()=>Promise<boolean>) {
-        return this.pushService.sendCampaignOnce(token,title,body,allowed);
+    sendGreetingOnce(token:string,title:string,body:string,remainingMs:()=>Promise<number>) {
+        return this.pushService.sendCampaignOnce(token,title,body,remainingMs);
     }
 
     async enqueue(
