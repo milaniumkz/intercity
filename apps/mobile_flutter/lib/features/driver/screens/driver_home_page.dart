@@ -110,6 +110,7 @@ class _DriverHomePageState extends State<DriverHomePage>
   List<Map<String, dynamic>> _myIntercityTrips = const [];
   Map<String, dynamic>? _activeOrder;
   String _message = '';
+  String? _nearbyGuardMessage;
   String _offerCurrencySymbol = '₸';
   Timer? _locationTimer;
   StreamSubscription<Position>? _positionStream;
@@ -426,14 +427,39 @@ class _DriverHomePageState extends State<DriverHomePage>
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
-  Future<void> _loadDriverProfileState({bool metricsOnly = false}) async {
+  void _restorePendingAuctionWait(Map<String, dynamic> profile) {
+    final pendingPriceOffer = profile['pendingAuctionOffer'];
+    if (pendingPriceOffer is Map &&
+        _activeOrder == null &&
+        _waitingAuctionOrderId == null) {
+      _startAuctionOfferWait('${pendingPriceOffer['orderId']}',
+          offerId: '${pendingPriceOffer['id']}',
+          expiresAt: DateTime.tryParse('${pendingPriceOffer['expiresAt']}'));
+    }
+  }
+
+  Future<void> _loadDriverProfileState({
+    bool metricsOnly = false,
+    bool restorePendingOffer = false,
+  }) async {
     try {
       final res = await _api.get('/driver/profile');
       final profile = Map<String, dynamic>.from(res.data as Map);
       unawaited(_notifyDailyBonus(profile));
       final status = profile['status']?.toString();
       if (metricsOnly && _hasResolvedDriverProfile && status == _driverStatus) {
-        if (mounted) setState(() => _driverProfile = profile);
+        if (mounted) {
+          setState(() => _driverProfile = profile);
+          if (restorePendingOffer) {
+            _restorePendingAuctionWait(profile);
+            if (profile['pendingMarketOffer'] is! Map &&
+                profile['pendingAuctionOffer'] is! Map) {
+              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                content: Text('Предложение больше не ждёт ответа. Проверьте список заказов.'),
+              ));
+            }
+          }
+        }
         return;
       }
       if (isApprovedDriverStatus(status)) {
@@ -471,14 +497,7 @@ class _DriverHomePageState extends State<DriverHomePage>
           _cityIdCtrl.text = online!['cityId'].toString();
         }
       });
-      final pendingPriceOffer = profile['pendingAuctionOffer'];
-      if (pendingPriceOffer is Map &&
-          _activeOrder == null &&
-          _waitingAuctionOrderId == null) {
-        _startAuctionOfferWait('${pendingPriceOffer['orderId']}',
-            offerId: '${pendingPriceOffer['id']}',
-            expiresAt: DateTime.tryParse('${pendingPriceOffer['expiresAt']}'));
-      }
+      _restorePendingAuctionWait(profile);
       if (_isOnline) {
         _startLocationUpdates();
         if (_activeOrder == null && !_isWaitingAuctionDecision) {
@@ -489,7 +508,19 @@ class _DriverHomePageState extends State<DriverHomePage>
       }
       unawaited(_connectDriverRealtime());
     } catch (e) {
-      if (!mounted || metricsOnly) return;
+      if (!mounted) return;
+      if (metricsOnly) {
+        if (restorePendingOffer) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(errorMessageRu(e)),
+            action: SnackBarAction(
+              label: 'Повторить загрузку',
+              onPressed: () => _driverOrderGuardAction(DriverOrderGuard.pendingOffer),
+            ),
+          ));
+        }
+        return;
+      }
       setState(() {
         _hasResolvedDriverProfile = true;
         _driverStatus = null;
@@ -803,6 +834,7 @@ class _DriverHomePageState extends State<DriverHomePage>
           .toList();
       setState(() {
         _nearby = normalized;
+        _nearbyGuardMessage = null;
         if (!silent) {
           _message = _nearby.isEmpty
               ? 'Пока нет ближайших заказов. Оставайтесь онлайн.'
@@ -832,6 +864,13 @@ class _DriverHomePageState extends State<DriverHomePage>
       unawaited(_loadIntercityMainState());
     } catch (e) {
       final message = errorMessageRu(e);
+      final guard = driverOrderGuard(e);
+      if (mounted &&
+          (guard == DriverOrderGuard.offline ||
+              guard == DriverOrderGuard.activity)) {
+        setState(() => _nearbyGuardMessage = message);
+        _stopOfferAlarm();
+      }
       if (mounted && !silent) {
         setState(() => _message = message);
       }
@@ -982,6 +1021,35 @@ class _DriverHomePageState extends State<DriverHomePage>
     return departure != null && departure.isAfter(DateTime.now());
   }
 
+  void _driverOrderGuardAction(DriverOrderGuard guard) {
+    if (!mounted) return;
+    if (guard == DriverOrderGuard.balance) {
+      context.push('/driver/wallet');
+    } else if (guard == DriverOrderGuard.pendingOffer) {
+      // Existing profile owns the pending offer identity, never guess from
+      // the failed request. The existing revoke button is explicit and owned.
+      unawaited(_loadDriverProfileState(
+        metricsOnly: true, restorePendingOffer: true));
+    }
+  }
+
+  void _showDriverOrderError(Object error) {
+    if (!mounted) return;
+    final guard = driverOrderGuard(error);
+    final label = driverOrderGuardActionLabel(guard);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(errorMessageRu(error)),
+        action: label == null
+            ? null
+            : SnackBarAction(
+                label: label,
+                onPressed: () => _driverOrderGuardAction(guard!),
+              ),
+      ),
+    );
+  }
+
   Future<void> _acceptMatchedPassengerPrice(
       Map<String, dynamic> request) async {
     final id = '${request['id']}';
@@ -994,10 +1062,7 @@ class _DriverHomePageState extends State<DriverHomePage>
       if (_activeOrder != null) _startActiveOrderPolling(id);
       await _loadIntercityMainState();
     } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(errorMessageRu(error))));
-      }
+      _showDriverOrderError(error);
       await _loadIntercityMainState();
     } finally {
       if (mounted) setState(() => _acceptingIntercityRequests.remove(id));
@@ -1009,6 +1074,7 @@ class _DriverHomePageState extends State<DriverHomePage>
         context: context,
         builder: (_) => IntercityPriceProposalDialog(
             request: request,
+            onGuardAction: _driverOrderGuardAction,
             onSubmit: (price, departureAt) async {
               await _api
                   .post('/intercity/requests/${request['id']}/offers', data: {
@@ -2280,6 +2346,9 @@ class _DriverHomePageState extends State<DriverHomePage>
       if (!mounted) return;
       final message = errorMessageRu(e);
       setState(() => _message = message);
+      if (driverOrderGuardActionLabel(driverOrderGuard(e)) != null) {
+        _showDriverOrderError(e);
+      }
       if (message.contains('недоступ')) {
         await _loadNearby(silent: true);
       }
@@ -2308,6 +2377,9 @@ class _DriverHomePageState extends State<DriverHomePage>
     } catch (e) {
       if (!mounted) return;
       setState(() => _message = errorMessageRu(e));
+      if (driverOrderGuardActionLabel(driverOrderGuard(e)) != null) {
+        _showDriverOrderError(e);
+      }
     }
   }
 
@@ -4911,10 +4983,11 @@ class _DriverHomePageState extends State<DriverHomePage>
   List<Map<String, dynamic>> _feedOrders() {
     final byId = <String, Map<String, dynamic>>{};
     final source = [
-      ..._nearby.whereType<Map>().map(Map<String, dynamic>.from),
+      if (_nearbyGuardMessage == null)
+        ..._nearby.whereType<Map>().map(Map<String, dynamic>.from),
       ..._matchingIntercityRequests
           .map((order) => {'requestType': 'INTERCITY', ...order}),
-      if (_isOnline) ..._cityFeedOrders,
+      if (_isOnline && _nearbyGuardMessage == null) ..._cityFeedOrders,
     ];
     for (final order in source) {
       final type = '${order['requestType'] ?? order['mode'] ?? ''}';
@@ -5116,6 +5189,7 @@ class _DriverHomePageState extends State<DriverHomePage>
               )
             else if (pendingMarketOfferId != null)
               ListTile(
+                key: const ValueKey('driver-pending-market-offer'),
                 dense: true,
                 title: const Text('Ждём ответа на предложение'),
                 trailing: TextButton(
@@ -5126,7 +5200,18 @@ class _DriverHomePageState extends State<DriverHomePage>
                   child: const Text('Отозвать'),
                 ),
               ),
-            Expanded(
+            if (_feedTab == 0 && _nearbyGuardMessage != null)
+                Padding(
+                  key: const ValueKey('driver-nearby-guard'),
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Text(
+                    _nearbyGuardMessage!,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+                ),
+              Expanded(
               child: LayoutBuilder(builder: (context, constraints) {
                 final extent = (constraints.maxHeight / 5).clamp(48.0, 72.0);
                 return RefreshIndicator(
@@ -5139,7 +5224,9 @@ class _DriverHomePageState extends State<DriverHomePage>
                           physics: const AlwaysScrollableScrollPhysics(),
                           children: [
                             ListTile(
-                                title: Text(online
+                                title: Text(_feedTab == 0 && _nearbyGuardMessage != null
+                                    ? 'Получение ближайших заказов недоступно'
+                                    : online
                                     ? 'В этом разделе пока нет заказов'
                                     : 'Выйдите на линию, чтобы получать заказы')),
                           ],
@@ -5274,11 +5361,9 @@ class _DriverHomePageState extends State<DriverHomePage>
           'seats': order['seats'] ?? 1,
         });
         await _loadIntercityMainState();
+        await _loadDriverProfileState(metricsOnly: true);
       } catch (error) {
-        if (mounted) {
-          ScaffoldMessenger.of(context)
-              .showSnackBar(SnackBar(content: Text(errorMessageRu(error))));
-        }
+        _showDriverOrderError(error);
       }
     }
     if (action == 'accept') await _acceptMatchedPassengerPrice(order);

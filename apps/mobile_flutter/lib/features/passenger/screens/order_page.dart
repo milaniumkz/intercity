@@ -3,6 +3,7 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:go_router/go_router.dart';
 import '../../../core/api/api_client.dart';
 import '../../../core/utils/error_message_ru.dart';
+import '../../../core/utils/passenger_trip_route.dart';
 import '../../home/screens/order_screen.dart';
 
 class OrderPage extends StatefulWidget {
@@ -37,20 +38,24 @@ class _OrderPageState extends State<OrderPage> {
       _checking = true;
       _error = null;
     });
+    final session = _api.sessionSignals.generation;
     try {
       final openingIntercity =
           widget.routeStage?.startsWith('intercity_') == true;
-      final response = await _api.get('/orders/active',
-          queryParameters:
-              openingIntercity ? {'requestType': 'INTERCITY'} : null);
+      final response = await _api.get(
+        '/orders/active',
+        queryParameters: openingIntercity ? {'requestType': 'INTERCITY'} : null,
+      );
       if (!mounted) return;
+      if (!_api.sessionSignals.isCurrent(session)) {
+        setState(() {
+          _checking = false;
+          _error = 'Сессия изменилась. Повторите проверку.';
+        });
+        return;
+      }
       final data = response.data;
       if (data is Map && (data['id'] ?? '').toString().isNotEmpty) {
-        final id = Uri.encodeComponent(data['id'].toString());
-        if (data['type'] == 'CITY') {
-          context.go('/order/searching/$id');
-          return;
-        }
         if (data['type'] == 'INTERCITY') {
           if (!openingIntercity &&
               data['requestType'] == 'INTERCITY' &&
@@ -58,10 +63,11 @@ class _OrderPageState extends State<OrderPage> {
             setState(() => _checking = false);
             return;
           }
-          context.go('/market/request/$id');
-          return;
         }
-        throw StateError('Unexpected active order type');
+        final route = passengerTripRoute(data['id'], data['type']);
+        if (route == null) throw StateError('Unexpected active order type');
+        context.go(route);
+        return;
       }
       setState(() => _checking = false);
     } catch (e) {

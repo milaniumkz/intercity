@@ -12,6 +12,7 @@ import '../constants/app_constants.dart';
 import '../services/secure_store.dart';
 import 'platform_api_adapter.dart';
 import 'review_demo.dart';
+import 'auth_session_signals.dart';
 
 abstract class ApiTokenStore {
   Future<String?> read(String key);
@@ -44,9 +45,12 @@ class ApiClient {
     Dio? refreshDio,
     Dio? loginFallbackDio,
     ApiTokenStore? tokenStore,
+    AuthSessionSignals? authSessionSignals,
     String? baseUrl,
   })  : _usesSharedEndpoint = baseUrl == null,
-        _storage = tokenStore ?? SecureApiTokenStore() {
+        _storage = tokenStore ?? SecureApiTokenStore(),
+        sessionSignals = authSessionSignals ??
+            (tokenStore == null ? sharedSessionSignals : AuthSessionSignals()) {
     final resolvedBaseUrl = _normalizeBaseUrl(baseUrl ?? _resolvedBaseUrl);
     _dio = dio ?? Dio();
     _recoveredTransport = dio == null &&
@@ -102,6 +106,9 @@ class ApiClient {
   }
 
   static final ApiTokenStore _globalStorage = SecureApiTokenStore();
+  static final sharedSessionSignals = AuthSessionSignals();
+  final AuthSessionSignals sessionSignals;
+  static const _pushRegistrationGenerationKey = 'intercity.auth.push_generation';
   static const String _retriedRequestKey = 'intercity.auth.retried';
   static const String _skipRefreshKey = 'intercity.auth.skip_refresh';
   static const String _tokenSnapshotKey = 'intercity.auth.token_snapshot';
@@ -299,8 +306,23 @@ class ApiClient {
     options.headers['X-App-Version'] = const String.fromEnvironment(
         'INTERCITY_APP_VERSION',
         defaultValue: 'unknown');
+    final pushGeneration = options.path == '/auth/push-token'
+        ? options.extra[_pushRegistrationGenerationKey]
+        : null;
+    if (pushGeneration is int && !sessionSignals.isCurrent(pushGeneration)) {
+      handler.reject(DioException(
+          requestOptions: options, type: DioExceptionType.cancel));
+      return;
+    }
     if (_shouldAttachAuthorization(options)) {
       final token = await _storage.read(AppConstants.accessTokenKey);
+      if (pushGeneration is int &&
+          (!sessionSignals.isCurrent(pushGeneration) ||
+              token == null || token.isEmpty)) {
+        handler.reject(DioException(
+            requestOptions: options, type: DioExceptionType.cancel));
+        return;
+      }
       if (token != null && token.isNotEmpty) {
         options.headers['Authorization'] = 'Bearer $token';
         options.extra[_tokenSnapshotKey] = token;
@@ -358,6 +380,12 @@ class ApiClient {
 
   bool _shouldAttemptRefresh(DioException error) {
     if (error.response?.statusCode != 401) return false;
+    // Optional push registration must not compete with a foreground refresh
+    // or clear the active session on its own.
+    if (error.requestOptions.path == '/auth/push-token' &&
+        error.requestOptions.extra[_pushRegistrationGenerationKey] is int) {
+      return false;
+    }
     if (error.requestOptions.path.endsWith('/auth/identity/enroll') ||
         error.requestOptions.path.endsWith('/auth/identity/driver-consent')) {
       return false;
@@ -430,6 +458,7 @@ class ApiClient {
     final completer = Completer<void>();
     _refreshFuture = completer.future;
 
+    final generation = sessionSignals.generation;
     () async {
       try {
         final refreshToken = await _storage.read(AppConstants.refreshTokenKey);
@@ -443,7 +472,8 @@ class ApiClient {
           options: Options(extra: <String, dynamic>{_skipRefreshKey: true}),
         );
         final tokens = _extractTokens(response.data);
-        await setTokens(tokens.$1, tokens.$2);
+        await _storeTokens(tokens.$1, tokens.$2);
+        sessionSignals.confirmRefresh(generation);
         completer.complete();
       } catch (error, stackTrace) {
         final status =
@@ -696,6 +726,15 @@ class ApiClient {
   }
 
   Future<void> setTokens(String accessToken, String refreshToken) async {
+    final generation = sessionSignals.beginReplacement();
+    try {
+      await _storeTokens(accessToken, refreshToken);
+    } finally {
+      sessionSignals.finishReplacement(generation);
+    }
+  }
+
+  Future<void> _storeTokens(String accessToken, String refreshToken) async {
     if (ReviewDemo.active.value) {
       await _storage.write(ReviewDemo.storageKey, 'true');
     } else {
@@ -707,12 +746,32 @@ class ApiClient {
   }
 
   Future<void> clearTokens() async {
-    ReviewDemo.reset();
-    await _storage.delete(ReviewDemo.storageKey);
-    IdentitySession.required.value = false;
-    await _storage.delete(AppConstants.accessTokenKey);
-    await _storage.delete(AppConstants.refreshTokenKey);
-    PwaSupport.refresh();
+    final generation = sessionSignals.beginReplacement();
+    try {
+      ReviewDemo.reset();
+      await _storage.delete(ReviewDemo.storageKey);
+      IdentitySession.required.value = false;
+      await _storage.delete(AppConstants.accessTokenKey);
+      await _storage.delete(AppConstants.refreshTokenKey);
+      PwaSupport.refresh();
+    } finally {
+      sessionSignals.finishReplacement(generation);
+    }
+  }
+
+  Future<void> registerPushToken({
+    required String token,
+    required String platform,
+    required int generation,
+  }) async {
+    if (!sessionSignals.isCurrent(generation) || token.isEmpty) {
+      throw DioException(
+          requestOptions: RequestOptions(path: '/auth/push-token'),
+          type: DioExceptionType.cancel);
+    }
+    await post('/auth/push-token',
+        data: <String, dynamic>{'token': token, 'platform': platform},
+        options: Options(extra: {_pushRegistrationGenerationKey: generation}));
   }
 
   Future<String?> getAccessToken() {

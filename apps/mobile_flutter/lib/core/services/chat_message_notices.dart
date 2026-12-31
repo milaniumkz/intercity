@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 import 'push_notifications_service.dart';
 import 'trip_status_sound.dart';
+import '../utils/passenger_trip_route.dart';
 
 /// FCM, realtime and chat polling share message IDs, so each message rings once.
 class ChatMessageNotices {
@@ -32,21 +33,12 @@ class ChatMessageNotices {
       return;
     }
     if (_seen.length > 500) _seen.remove(_seen.first);
-    final driver = payload['recipientRole'] == 'DRIVER';
-    final fallback = driver
-        ? Uri(path: '/driver/home', queryParameters: {
-            kind == 'INTERCITY' ? 'intercityRequestId' : 'orderId': tripId,
-            'chat': '1',
-            'chatMessageId': id
-          }).toString()
-        : Uri(
-            path:
-                '${kind == 'INTERCITY' ? '/intercity/request/' : '/order/searching/'}$tripId',
-            queryParameters: {'chat': '1', 'chatMessageId': id}).toString();
+    final route = typedChatNoticeRoute(payload);
+    if (route == null) return;
     final notice = <String, dynamic>{
       ...payload,
       'type': 'chat_message',
-      'route': payload['route'] ?? fallback
+      'route': route,
     };
     _events.add(notice);
     await Future.wait([
