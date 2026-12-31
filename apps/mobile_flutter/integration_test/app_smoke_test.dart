@@ -99,7 +99,8 @@ void main() {
 
     expect(find.text('Что нужно заказать?'), findsOneWidget);
     expect(find.text('Межгород'), findsWidgets);
-    expect(find.text('Аукцион'), findsWidgets);
+    expect(find.text('Город'), findsWidgets);
+    expect(find.text('Цену выбираете вы'), findsWidgets);
   });
 }
 
