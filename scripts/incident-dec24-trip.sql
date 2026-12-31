@@ -1,9 +1,9 @@
 BEGIN READ ONLY;
 SET LOCAL statement_timeout='15s';
 SET LOCAL TIME ZONE 'UTC';
-WITH windows(w,lo,hi) AS (VALUES ('w1',timestamp '2026-12-29 03:22:54',timestamp '2026-12-29 04:00:00'),
-('w2',timestamp '2026-12-29 06:00:00',timestamp '2026-12-29 07:00:00'),
-('w3',timestamp '2026-12-29 14:00:00',timestamp '2026-12-29 15:00:00')),
+WITH windows(w,lo,hi) AS (VALUES ('w1',timestamp '2026-12-30 15:00:00',timestamp '2026-12-30 16:00:00'),
+('w2',timestamp '2026-12-30 16:00:00',timestamp '2026-12-30 16:30:00'),
+('w3',timestamp '2026-12-30 16:30:00',timestamp '2026-12-30 17:00:00')),
 routes(action,component) AS (VALUES ('POST /api/orders','trips'),
 ('GET /api/orders/my','trips'),
 ('GET /api/orders/active','trips'),
@@ -73,22 +73,23 @@ SELECT 'G',w,component,action,reason,count(*),count(DISTINCT obj),
 count(*) FILTER (WHERE actor IS NOT NULL AND obj IS NOT NULL),
 count(*) FILTER (WHERE prior_success),count(*) FILTER (WHERE prior_aborted),count(*) FILTER (WHERE later_success)
 FROM lineage GROUP BY w,component,action,reason ORDER BY w,component,action,reason;
-WITH windows(w,lo,hi) AS (VALUES ('w1',timestamp '2026-12-29 03:22:54',timestamp '2026-12-29 04:00:00'),
-('w2',timestamp '2026-12-29 06:00:00',timestamp '2026-12-29 07:00:00'),
-('w3',timestamp '2026-12-29 14:00:00',timestamp '2026-12-29 15:00:00'))
+WITH windows(w,lo,hi) AS (VALUES ('w1',timestamp '2026-12-30 15:00:00',timestamp '2026-12-30 16:00:00'),
+('w2',timestamp '2026-12-30 16:00:00',timestamp '2026-12-30 16:30:00'),
+('w3',timestamp '2026-12-30 16:30:00',timestamp '2026-12-30 17:00:00'))
 SELECT 'V',w,COALESCE((SELECT CASE WHEN version ~ '^[0-9a-f]{40}$' THEN version ELSE 'unknown' END FROM public."TechReport" WHERE kind='DEPLOYMENT' AND status='SUCCESS' AND at<=lo ORDER BY at DESC LIMIT 1),'unknown'),
 (SELECT count(*) FROM public."TechReport" WHERE kind='DEPLOYMENT' AND status='SUCCESS' AND at>lo AND at<hi)
 FROM windows ORDER BY w;
 -- Only the six notification routes used by the approved morning report.
 -- Authenticated user or technical account linkage stays inside PostgreSQL.
 WITH windows(w,lo,hi) AS (VALUES
-('n1',timestamp '2026-12-29 11:00:00',timestamp '2026-12-29 12:00:00'),
-('n2',timestamp '2026-12-29 13:00:00',timestamp '2026-12-29 14:00:00'),
-('n3',timestamp '2026-12-29 14:00:00',timestamp '2026-12-29 15:00:00'),
-('n4',timestamp '2026-12-29 16:00:00',timestamp '2026-12-29 17:00:00'),
-('n5',timestamp '2026-12-29 18:00:00',timestamp '2026-12-29 19:00:00'),
-('n6',timestamp '2026-12-29 19:00:00',timestamp '2026-12-29 20:00:00')),
-routes(action) AS (VALUES
+('n1',timestamp '2026-12-30 04:00:00',timestamp '2026-12-30 05:00:00'),
+('n2',timestamp '2026-12-30 05:00:00',timestamp '2026-12-30 06:00:00'),
+('n3',timestamp '2026-12-30 10:00:00',timestamp '2026-12-30 11:00:00'),
+('n4',timestamp '2026-12-30 11:00:00',timestamp '2026-12-30 12:00:00'),
+('n5',timestamp '2026-12-30 15:00:00',timestamp '2026-12-30 16:00:00'),
+('n6',timestamp '2026-12-31 02:00:00',timestamp '2026-12-31 03:00:00'),
+('n7',timestamp '2026-12-31 03:00:00',timestamp '2026-12-31 03:22:42'))
+,routes(action) AS (VALUES
 ('POST /api/auth/push-token'),
 ('POST /api/admin/attention/push-subscribe'),
 ('POST /api/admin/attention/native-push'),
@@ -134,8 +135,8 @@ count(*) FILTER (WHERE prior_success),count(*) FILTER (WHERE later_success),
 count(*) FILTER (WHERE linked_refresh),count(*) FILTER (WHERE any_route_success),
 count(*) FILTER (WHERE any_refresh)
 FROM lineage GROUP BY w,action,reason ORDER BY w,action,reason;
--- Read-only HTTP409 in the exact partial first hour of the monitor.
-WITH windows(w,lo,hi) AS (VALUES ('w1',timestamp '2026-12-29 03:22:54',timestamp '2026-12-29 04:00:00')),
+-- Read-only HTTP409 in exact incident window 21h KZ.
+WITH windows(w,lo,hi) AS (VALUES ('w2',timestamp '2026-12-30 16:00:00',timestamp '2026-12-30 16:30:00'),('w3',timestamp '2026-12-30 16:30:00',timestamp '2026-12-30 17:00:00')),
 routes(action,component) AS (VALUES ('POST /api/orders','trips'),
 ('GET /api/orders/my','trips'),
 ('GET /api/orders/active','trips'),
@@ -179,6 +180,63 @@ EXISTS(SELECT 1 FROM public."TechEvent" p WHERE f.actor IS NOT NULL AND p."userI
 EXISTS(SELECT 1 FROM public."TechEvent" p WHERE f.actor IS NOT NULL AND p."userId"=f.actor AND p.action='GET /api/intercity/requests/:id' AND p.stage='FINISH' AND (p.status BETWEEN 200 AND 299 OR p.status=304) AND p.at>f.at AND p.at<=f.at+interval '5 minutes') later_intercity_detail
 FROM failures f)
 SELECT 'C',w,component,action,reason,count(*),count(*) FILTER(WHERE actor IS NOT NULL),
+count(*) FILTER(WHERE actor IS NOT NULL AND obj IS NOT NULL),count(*) FILTER(WHERE prior_success),
+count(*) FILTER(WHERE later_success),count(*) FILTER(WHERE later_same_obj),
+count(*) FILTER(WHERE later_city_detail),count(*) FILTER(WHERE later_intercity_detail)
+FROM lineage GROUP BY w,component,action,reason ORDER BY w,component,action,reason;
+
+
+-- Read-only 404 classification.
+WITH windows(w,lo,hi) AS (VALUES ('w2',timestamp '2026-12-30 16:00:00',timestamp '2026-12-30 16:30:00'),('w3',timestamp '2026-12-30 16:30:00',timestamp '2026-12-30 17:00:00')),
+routes(action,component) AS (VALUES ('POST /api/orders','trips'),
+('GET /api/orders/my','trips'),
+('GET /api/orders/active','trips'),
+('GET /api/orders/:id','trips'),
+('POST /api/orders/:id/offers','trips'),
+('POST /api/orders/offers/:offerId/accept','trip_status'),
+('POST /api/orders/:id/cancel','trip_status'),
+('POST /api/orders/:id/status','trip_status'),
+('PATCH /api/orders/:id/status','trip_status'),
+('POST /api/intercity/requests','trips'),
+('GET /api/intercity/requests/open','trips'),
+('GET /api/intercity/requests/my','trips'),
+('GET /api/intercity/requests/:id','trips'),
+('POST /api/intercity/requests/:id/offers','trips'),
+('POST /api/intercity/requests/:id/accept-passenger-price','trip_status'),
+('POST /api/intercity/offers/:offerId/accept','trip_status'),
+('POST /api/intercity/requests/:id/status','trip_status'),
+('POST /api/intercity/requests/:id/cancel','trip_status'),
+('GET /api/driver/intercity/active','trips'),
+('GET /api/driver/orders/nearby','trips'),
+('GET /api/driver/orders/active','trips'),
+('GET /api/driver/orders/auction','trips'),
+('GET /api/driver/intercity/matching','trips'),
+('POST /api/driver/orders/:id/accept','trip_status'),
+('POST /api/driver/orders/:id/reject','trip_status')),
+failures AS (
+SELECT w.w,e.at,e.action,e."userId" AS actor,e."objectId" AS obj,r.component,
+CASE WHEN e.message IN ('Order not found','Заказ не найден','Поездка не найдена') THEN 'order_missing'
+WHEN e.message IN ('Request not found','Заявка не найдена') THEN 'request_missing'
+WHEN e.message='Request not found or not open' THEN 'request_missing_or_closed'
+WHEN e.message IN ('Offer not found','Предложение не найдено') THEN 'offer_missing'
+WHEN e.message IN ('Driver profile not found','Профиль водителя не найден','Анкета водителя не найдена','Анкета водителя ещё не создана') THEN 'driver_profile_missing'
+WHEN e.message IN ('Route application not found','Маршрут не найден') THEN 'route_missing'
+WHEN e.message='Аккаунт удалён' THEN 'account_removed'
+WHEN e.message IN ('Ссылка на поездку недействительна','Срок действия ссылки истёк') THEN 'link_unavailable'
+WHEN e.message IS NULL THEN 'missing_reason'
+ELSE 'unclassified' END reason
+FROM windows w JOIN public."TechEvent" e ON e.at>=w.lo AND e.at<w.hi
+JOIN routes r ON r.action=e.action WHERE e.stage='FINISH' AND e.status=404
+),
+lineage AS (
+SELECT f.*,
+EXISTS(SELECT 1 FROM public."TechEvent" p WHERE f.actor IS NOT NULL AND p."userId"=f.actor AND p.action=f.action AND p.stage='FINISH' AND (p.status BETWEEN 200 AND 299 OR (f.action LIKE 'GET %' AND p.status=304)) AND p.at<f.at AND p.at>=f.at-interval '30 minutes') prior_success,
+EXISTS(SELECT 1 FROM public."TechEvent" p WHERE f.actor IS NOT NULL AND p."userId"=f.actor AND p.action=f.action AND p.stage='FINISH' AND (p.status BETWEEN 200 AND 299 OR (f.action LIKE 'GET %' AND p.status=304)) AND p.at>f.at AND p.at<=f.at+interval '30 minutes') later_success,
+EXISTS(SELECT 1 FROM public."TechEvent" p WHERE f.actor IS NOT NULL AND f.obj IS NOT NULL AND p."userId"=f.actor AND p."objectId"=f.obj AND p.action=f.action AND p.stage='FINISH' AND (p.status BETWEEN 200 AND 299 OR (f.action LIKE 'GET %' AND p.status=304)) AND p.at>f.at AND p.at<=f.at+interval '30 minutes') later_same_obj,
+EXISTS(SELECT 1 FROM public."TechEvent" p WHERE f.actor IS NOT NULL AND p."userId"=f.actor AND p.action='GET /api/orders/:id' AND p.stage='FINISH' AND (p.status BETWEEN 200 AND 299 OR p.status=304) AND p.at>f.at AND p.at<=f.at+interval '5 minutes') later_city_detail,
+EXISTS(SELECT 1 FROM public."TechEvent" p WHERE f.actor IS NOT NULL AND p."userId"=f.actor AND p.action='GET /api/intercity/requests/:id' AND p.stage='FINISH' AND (p.status BETWEEN 200 AND 299 OR p.status=304) AND p.at>f.at AND p.at<=f.at+interval '5 minutes') later_intercity_detail
+FROM failures f)
+SELECT 'D',w,component,action,reason,count(*),count(*) FILTER(WHERE actor IS NOT NULL),
 count(*) FILTER(WHERE actor IS NOT NULL AND obj IS NOT NULL),count(*) FILTER(WHERE prior_success),
 count(*) FILTER(WHERE later_success),count(*) FILTER(WHERE later_same_obj),
 count(*) FILTER(WHERE later_city_detail),count(*) FILTER(WHERE later_intercity_detail)
