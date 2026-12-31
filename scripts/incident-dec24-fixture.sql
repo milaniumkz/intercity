@@ -13,3 +13,6 @@ INSERT INTO "TechEvent" VALUES
  ('2026-12-30 14:59','POST /api/orders','FINISH',400,'fixture-secret',null,null),
  ('2026-12-30 17:00','POST /api/orders','FINISH',400,'fixture-secret',null,null);
 ALTER TABLE public."TechEvent" ADD COLUMN "actorId" text;
+
+CREATE TABLE public."Order" (id text PRIMARY KEY);
+CREATE TABLE public."IntercityRequest" (id text PRIMARY KEY);

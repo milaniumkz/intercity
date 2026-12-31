@@ -24,6 +24,10 @@ try:
    if not all(re.fullmatch("[0-9]{1,8}",v) for v in values):raise ValueError()
    n,linked,object_linked,prior,later,later_obj,city_detail,intercity_detail=map(int,values)
    if n<1 or linked>n or object_linked>linked or max(prior,later,city_detail,intercity_detail)>linked or later_obj>min(later,object_linked):raise ValueError()
+  elif p[0]=="X":
+   if len(p)!=11 or p[1]!="w3" or not all(re.fullmatch("[0-9]{1,8}",v) for v in p[2:]):raise ValueError()
+   n,objects,actors,city,intercity,neither,prior_city,prior_intercity,later_intercity=map(int,p[2:])
+   if n<1 or max(objects,actors,city,intercity,neither,prior_city,prior_intercity,later_intercity)>n or city+neither>n or intercity+neither>n or city+intercity+neither<n:raise ValueError()
   elif p[0]=="N":
    if len(p)!=11:raise ValueError()
    _,w,route,reason,*values=p

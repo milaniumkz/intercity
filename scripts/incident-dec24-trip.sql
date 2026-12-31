@@ -241,4 +241,26 @@ count(*) FILTER(WHERE actor IS NOT NULL AND obj IS NOT NULL),count(*) FILTER(WHE
 count(*) FILTER(WHERE later_success),count(*) FILTER(WHERE later_same_obj),
 count(*) FILTER(WHERE later_city_detail),count(*) FILTER(WHERE later_intercity_detail)
 FROM lineage GROUP BY w,component,action,reason ORDER BY w,component,action,reason;
+
+-- Exact 404 city-detail cohort only: compare existence, never return data or IDs.
+WITH failures AS (
+ SELECT e.at,e."objectId" obj,e."userId" actor
+ FROM public."TechEvent" e
+ WHERE e.at>=timestamp '2026-12-30 16:30:00' AND e.at<timestamp '2026-12-30 17:00:00'
+   AND e.action='GET /api/orders/:id' AND e.stage='FINISH' AND e.status=404
+   AND e.message IN ('Order not found','Заказ не найден','Поездка не найдена')
+),
+checks AS (
+ SELECT f.*,
+  EXISTS(SELECT 1 FROM public."Order" o WHERE o.id=f.obj) city_exists,
+  EXISTS(SELECT 1 FROM public."IntercityRequest" r WHERE r.id=f.obj) intercity_exists,
+  EXISTS(SELECT 1 FROM public."TechEvent" p WHERE p."objectId"=f.obj AND p."userId"=f.actor AND p.action='GET /api/orders/:id' AND p.stage='FINISH' AND (p.status BETWEEN 200 AND 299 OR p.status=304) AND p.at>=f.at-interval '24 hours' AND p.at<f.at) prior_city,
+  EXISTS(SELECT 1 FROM public."TechEvent" p WHERE p."objectId"=f.obj AND p."userId"=f.actor AND p.action='GET /api/intercity/requests/:id' AND p.stage='FINISH' AND (p.status BETWEEN 200 AND 299 OR p.status=304) AND p.at>=f.at-interval '24 hours' AND p.at<f.at) prior_intercity,
+  EXISTS(SELECT 1 FROM public."TechEvent" p WHERE p."objectId"=f.obj AND p."userId"=f.actor AND p.action='GET /api/intercity/requests/:id' AND p.stage='FINISH' AND (p.status BETWEEN 200 AND 299 OR p.status=304) AND p.at>f.at AND p.at<=f.at+interval '30 minutes') later_intercity
+ FROM failures f
+)
+SELECT 'X','w3',count(*),count(DISTINCT obj),count(DISTINCT actor),count(*) FILTER (WHERE city_exists),
+ count(*) FILTER (WHERE intercity_exists),count(*) FILTER (WHERE NOT city_exists AND NOT intercity_exists),
+ count(*) FILTER (WHERE prior_city),count(*) FILTER (WHERE prior_intercity),count(*) FILTER (WHERE later_intercity)
+FROM checks HAVING count(*)>0;
 COMMIT;
