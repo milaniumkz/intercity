@@ -55,3 +55,18 @@ test('intercity tab restores an open ride even when another mode is active', asy
         id: 'planned', status: 'OPEN', requestType: 'INTERCITY', type: 'INTERCITY',
     });
 });
+
+test('active-order recovery does not return another passenger’s intercity request', async () => {
+    const records = [{ id: 'same-stale-id', passengerId: 'other-account', status: 'OPEN' }];
+    const service = new OrdersService({
+        order: { findFirst: async ({ where }) => {
+            assert.equal(where.passengerId, 'signed-in-account');
+            return null;
+        } },
+        intercityRequest: { findFirst: async ({ where }) => {
+            assert.equal(where.passengerId, 'signed-in-account');
+            return records.find(row => row.passengerId === where.passengerId) ?? null;
+        } },
+    }, null, null, null, null);
+    assert.equal(await service.getActivePassengerOrder('signed-in-account'), null);
+});

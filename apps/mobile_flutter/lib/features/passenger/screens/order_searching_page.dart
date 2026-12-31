@@ -4,6 +4,8 @@ import '../../../core/widgets/passenger_map_tiles.dart';
 import '../../../core/utils/route_query.dart';
 import '../widgets/passenger_offers_panel.dart';
 import 'package:flutter/foundation.dart';
+import 'package:dio/dio.dart';
+import '../../../core/utils/passenger_trip_route.dart';
 import '../../../core/services/payment_fallback_notifier.dart';
 import 'dart:async';
 import 'dart:math' as math;
@@ -68,11 +70,14 @@ class _OrderSearchingPageState extends State<OrderSearchingPage> {
   bool _loading = true;
   bool _refreshing = false;
   bool _refreshQueued = false;
+  bool _orderUnavailable = false;
+  bool _checkingUnavailable = false;
   int _orderVersion = 0;
   bool _cancelling = false;
   bool _leavingBusy = false;
   Timer? _pollTimer;
   Timer? _offerTickTimer;
+  int _streamGeneration = 0;
   SseConnection? _orderSse;
   StreamSubscription<Map<String, dynamic>>? _orderSseSub;
   DateTime? _lastSseRefreshAt;
@@ -122,6 +127,7 @@ class _OrderSearchingPageState extends State<OrderSearchingPage> {
 
   @override
   void dispose() {
+    _streamGeneration++;
     _pollTimer?.cancel();
     _offerTickTimer?.cancel();
     _orderSseSub?.cancel();
@@ -269,12 +275,13 @@ class _OrderSearchingPageState extends State<OrderSearchingPage> {
   }
 
   Future<void> _connectOrderStream() async {
-    _orderSseSub?.cancel();
-    await _orderSse?.close();
+    await _closeOrderStream();
+    if (!mounted || _orderUnavailable) return;
+    final generation = ++_streamGeneration;
     final conn = await widget.realtimeConnector(
-      '/realtime/orders/${widget.orderId}/stream',
+      '/realtime/orders/${Uri.encodeComponent(widget.orderId)}/stream',
     );
-    if (!mounted) {
+    if (!mounted || _orderUnavailable || generation != _streamGeneration) {
       await conn?.close();
       return;
     }
@@ -285,6 +292,7 @@ class _OrderSearchingPageState extends State<OrderSearchingPage> {
     _orderSse = conn;
     _orderSseSub = conn.stream.listen(
       (event) async {
+        if (generation != _streamGeneration || _orderUnavailable) return;
         final eventType = (event['event'] ?? '').toString();
         if (eventType != 'order-event') return;
         final payload = event['data'];
@@ -301,10 +309,14 @@ class _OrderSearchingPageState extends State<OrderSearchingPage> {
         await _loadOrder(urgent: offerChanged);
       },
       onError: (_, __) {
-        unawaited(_activatePollingFallback());
+        if (generation == _streamGeneration) {
+          unawaited(_activatePollingFallback());
+        }
       },
       onDone: () {
-        unawaited(_activatePollingFallback());
+        if (generation == _streamGeneration) {
+          unawaited(_activatePollingFallback());
+        }
       },
     );
   }
@@ -330,17 +342,29 @@ class _OrderSearchingPageState extends State<OrderSearchingPage> {
         _ => requestTypeCityAuction,
       };
 
-  Future<void> _loadOrder({bool urgent = false}) async {
-    if (!mounted) return;
+  Future<void> _loadOrder({
+    bool urgent = false,
+    bool manualRetry = false,
+  }) async {
+    if (!mounted || (_orderUnavailable && !manualRetry)) return;
     if (_refreshing) {
       _refreshQueued = _refreshQueued || urgent;
       return;
     }
     _refreshing = true;
     final version = _orderVersion;
+    final session = _api.sessionSignals.generation;
+    bool detailFetched = false;
+    bool current() =>
+        mounted &&
+        version == _orderVersion &&
+        _api.sessionSignals.isCurrent(session);
     try {
-      final res = await _api.get('/orders/${widget.orderId}');
-      if (!mounted || version != _orderVersion) return;
+      final res = await _api.get(
+        '/orders/${Uri.encodeComponent(widget.orderId)}',
+      );
+      detailFetched = true;
+      if (!current()) return;
       final order = Map<String, dynamic>.from(res.data as Map);
       order['passengerLeavingAt'] ??= _order?['passengerLeavingAt'];
       final status = _effectiveStatus(
@@ -360,7 +384,10 @@ class _OrderSearchingPageState extends State<OrderSearchingPage> {
 
       if (!mounted) return;
       unawaited(_paymentNotifier.notify(context, order, 'PASSENGER'));
+      final recovering = _orderUnavailable;
       setState(() {
+        _orderUnavailable = false;
+        _checkingUnavailable = false;
         _order = order;
         _loading = false;
         _message = _statusRu(status);
@@ -369,6 +396,10 @@ class _OrderSearchingPageState extends State<OrderSearchingPage> {
         _driverPoint = points.$3;
       });
 
+      if (recovering && !_isFinal(status)) {
+        _startPollingFallback();
+        unawaited(_connectOrderStream());
+      }
       _openLinkedChatIfNeeded();
       _notifyPassengerStatusIfNeeded(order, status, previousStatus);
 
@@ -380,22 +411,81 @@ class _OrderSearchingPageState extends State<OrderSearchingPage> {
         await _promptDriverRatingIfNeeded(order);
       }
     } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _loading = false;
-        _message = errorMessageRu(e);
-      });
+      if (!mounted || version != _orderVersion) return;
+      if (!detailFetched &&
+          e is DioException &&
+          e.response?.statusCode == 404) {
+        await _recoverMissingCityOrder(session, version);
+      } else {
+        if (!current()) return;
+        setState(() {
+          _loading = false;
+          _checkingUnavailable = false;
+          _message = errorMessageRu(e);
+        });
+      }
     } finally {
       _refreshing = false;
-      if (_refreshQueued) {
+      if (_refreshQueued && !_orderUnavailable) {
         _refreshQueued = false;
         if (mounted) unawaited(_loadOrder());
       }
     }
   }
 
+  Future<void> _recoverMissingCityOrder(int session, int version) async {
+    // A definitive 404 is not a transient network failure. Stop both the timer
+    // and live stream before checking the current authenticated active trip.
+    _stopPollingFallback();
+    _refreshQueued = false;
+    setState(() {
+      _orderUnavailable = true;
+      _checkingUnavailable = true;
+      _loading = false;
+      _order = null;
+      _fromPoint = null;
+      _toPoint = null;
+      _driverPoint = null;
+    });
+    bool current() =>
+        mounted &&
+        version == _orderVersion &&
+        _api.sessionSignals.isCurrent(session);
+    try {
+      await _closeOrderStream();
+      if (!current()) return;
+      final response = await _api.get('/orders/active');
+      if (!mounted || !current()) return;
+      final target = recoverStaleCityTrip(
+        response.data,
+        widget.orderId,
+        source: Uri.tryParse(currentRouteText(context)),
+      );
+      if (target != null) {
+        context.go(target);
+        return;
+      }
+    } catch (_) {
+      // No blind fallback to another ID/account or unauthenticated API. A user
+      // may manually retry exactly once per tap after a transient check failure.
+    } finally {
+      if (mounted && version == _orderVersion) {
+        setState(() => _checkingUnavailable = false);
+      }
+    }
+  }
+
+  Future<void> _retryUnavailableOrder() async {
+    if (_refreshing || _checkingUnavailable) return;
+    setState(() => _checkingUnavailable = true);
+    await _loadOrder(manualRetry: true);
+    if (mounted && _checkingUnavailable) {
+      setState(() => _checkingUnavailable = false);
+    }
+  }
+
   void _startPollingFallback() {
-    if (_pollTimer?.isActive == true) return;
+    if (!mounted || _orderUnavailable || _pollTimer?.isActive == true) return;
     _pollTimer = Timer.periodic(widget.pollingInterval, (_) => _loadOrder());
   }
 
@@ -406,17 +496,20 @@ class _OrderSearchingPageState extends State<OrderSearchingPage> {
 
   Future<void> _activatePollingFallback() async {
     await _closeOrderStream();
-    if (!mounted) return;
+    if (!mounted || _orderUnavailable) return;
     final status = (_order?['status'] ?? '').toString();
     if (_isFinal(status)) return;
     _startPollingFallback();
   }
 
   Future<void> _closeOrderStream() async {
-    await _orderSseSub?.cancel();
-    await _orderSse?.close();
+    _streamGeneration++;
+    final subscription = _orderSseSub;
+    final connection = _orderSse;
     _orderSseSub = null;
     _orderSse = null;
+    await subscription?.cancel();
+    await connection?.close();
   }
 
   Future<void> _promptDriverRatingIfNeeded(Map<String, dynamic> order) async {
@@ -770,6 +863,46 @@ class _OrderSearchingPageState extends State<OrderSearchingPage> {
 
   @override
   Widget build(BuildContext context) {
+    if (_orderUnavailable) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Поездка')),
+        body: SafeArea(
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (_checkingUnavailable) const CircularProgressIndicator(),
+                  const SizedBox(height: 16),
+                  Text(
+                    _checkingUnavailable
+                        ? 'Проверяем активную поездку…'
+                        : 'Поездка недоступна',
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Вернитесь к заказам или повторите проверку.',
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 24),
+                  FilledButton(
+                    onPressed:
+                        _checkingUnavailable ? null : _retryUnavailableOrder,
+                    child: const Text('Повторить проверку'),
+                  ),
+                  TextButton(
+                    onPressed: () => context.go('/order/auction'),
+                    child: const Text('К заказам'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     if (_isActiveTripBoard) {
       return _boardActiveTripScreen();
     }

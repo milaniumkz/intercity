@@ -35,6 +35,7 @@ import '../../../core/utils/browser_location.dart';
 import '../../../core/utils/error_message_ru.dart';
 import '../../../core/utils/navigation_back.dart';
 import '../../../core/utils/request_flow_utils.dart';
+import '../../../core/utils/passenger_trip_route.dart';
 import '../../../core/utils/route_query.dart';
 import '../../../core/widgets/ic_premium.dart';
 import '../../../core/widgets/intercity_map_fallback.dart';
@@ -13477,7 +13478,10 @@ class _OrderScreenState extends State<OrderScreen> {
           data: _buildMarketRequestPayload(),
         );
         if (!mounted) return;
-        final requestId = (response.data['id'] ?? '').toString();
+        final route = passengerTripRoute(response.data['id'], 'INTERCITY');
+        if (route == null) {
+          throw StateError('Сервер не вернул идентификатор поездки');
+        }
         final tripDateText = _formatIntercityDate(_intercityTripDate);
         setState(() {
           final effectiveType = _effectiveCreateRequestType();
@@ -13489,7 +13493,7 @@ class _OrderScreenState extends State<OrderScreen> {
         });
         if (!mounted) return;
         _clearRoute();
-        context.go('/market/request/$requestId');
+        context.go(route);
       } else {
         if (_fromLocation == null || _toLocation == null) return;
         final response = await _api.post(
@@ -13520,10 +13524,13 @@ class _OrderScreenState extends State<OrderScreen> {
                 : _commentController.text.trim(),
           },
         );
-        final orderId = (response.data['id'] ?? '').toString();
+        final route = passengerTripRoute(response.data['id'], 'CITY');
+        if (route == null) {
+          throw StateError('Сервер не вернул идентификатор поездки');
+        }
         if (!mounted) return;
         _clearRoute();
-        context.go('/order/searching/$orderId');
+        context.go(route);
       }
     } catch (e) {
       if (!mounted) return;
@@ -13534,11 +13541,9 @@ class _OrderScreenState extends State<OrderScreen> {
             data['code'] == 'ACTIVE_ORDER_EXISTS') {
           final id = (data['activeOrderId'] ?? '').toString();
           final type = data['activeOrderType'];
-          if (id.isNotEmpty && (type == 'CITY' || type == 'INTERCITY')) {
-            final encodedId = Uri.encodeComponent(id);
-            context.go(type == 'CITY'
-                ? '/order/searching/$encodedId'
-                : '/market/request/$encodedId');
+          final route = passengerTripRoute(id, type);
+          if (route != null) {
+            context.go(route);
             return;
           }
         }

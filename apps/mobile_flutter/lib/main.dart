@@ -50,11 +50,13 @@ import 'features/auth/screens/onboarding_screen.dart';
 import 'features/auth/screens/forgot_password_screen.dart';
 import 'features/referral/screens/referral_landing_page.dart';
 import 'core/services/install_referral.dart';
+import 'core/utils/passenger_trip_route.dart';
 
 GoRouter createRouter({
   String initialLocation = '/startup',
   bool disableAuthRedirect = false,
   ApiClient? orderApiClient,
+  OrderRealtimeConnector? orderRealtimeConnector,
   ApiClient? driverVerificationApiClient,
   TileProvider? mapTileProvider,
   DriverInvitationNavigation? driverInvitationNavigation,
@@ -174,6 +176,9 @@ GoRouter createRouter({
           builder: (context, state) => OrderSearchingPage(
             key: ValueKey(state.uri.toString()),
             orderId: state.pathParameters['id'] ?? '',
+            apiClient: orderApiClient,
+            realtimeConnector: orderRealtimeConnector ?? SseService.connect,
+            mapTileProvider: mapTileProvider,
           ),
         ),
         GoRoute(
@@ -520,8 +525,9 @@ class _ModeSwitcherOverlayState extends State<_ModeSwitcherOverlay>
     _chatNoticeSub = ChatMessageNotices.shared.events.listen(_showChatNotice);
     _chatTapSub = PushNotificationsService.instance.onNotificationPayload
         .listen((payload) {
-      if (payload['type'] == 'chat_message' && payload['route'] is String) {
-        _openChatNotice(payload['route'] as String);
+      if (payload['type'] == 'chat_message') {
+        final route = typedChatNoticeRoute(payload);
+        if (route != null) _openChatNotice(route);
       } else if (payload['type'] == 'intercity_invitation') {
         unawaited(
             widget.driverInvitationNavigation.open(widget.router, payload));
