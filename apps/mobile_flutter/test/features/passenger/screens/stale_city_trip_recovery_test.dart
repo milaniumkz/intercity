@@ -20,7 +20,7 @@ class _Tokens implements ApiTokenStore {
 }
 
 class _Api extends ApiClient {
-  _Api({this.active, this.detailStatus = 404, this.activeWait})
+  _Api({this.active, this.detailStatus = 404, this.activeWait, this.detailWait})
       : super(
           dio: Dio(),
           refreshDio: Dio(),
@@ -31,6 +31,7 @@ class _Api extends ApiClient {
   dynamic active;
   int detailStatus;
   Completer<dynamic>? activeWait;
+  Completer<void>? detailWait;
   int activeChecks = 0;
   int cityReads = 0;
   int intercityReads = 0;
@@ -44,6 +45,7 @@ class _Api extends ApiClient {
       {Map<String, dynamic>? queryParameters, Options? options}) async {
     if (path == '/orders/stale') {
       cityReads++;
+      if (detailWait != null) await detailWait!.future;
       if (detailStatus != 200) {
         final req = RequestOptions(path: path);
         throw DioException(
@@ -212,17 +214,27 @@ void main() {
   });
 
   testWidgets('late live stream cannot re-enable 404 polling', (tester) async {
-    final api = _Api(active: null);
+    final detail = Completer<void>();
+    final api = _Api(active: null, detailWait: detail);
     final connection = Completer<SseConnection?>();
+    var connectionAttempts = 0;
     final router = _fakeRouter(api,
-        connect: (String _, {Map<String, dynamic>? queryParameters}) =>
-            connection.future);
+        connect: (String _, {Map<String, dynamic>? queryParameters}) {
+      connectionAttempts++;
+      return connection.future;
+    });
     await mount(tester, router);
+    expect(connectionAttempts, 1);
+    detail.complete();
+    await tester.pump();
+    expect(find.text('Поездка недоступна'), findsOneWidget);
     var closed = 0;
     final stream = StreamController<Map<String, dynamic>>.broadcast();
     connection.complete(SseConnection(
       stream: stream.stream,
-      close: () async { closed++; },
+      close: () async {
+        closed++;
+      },
     ));
     await tester.pump();
     expect(closed, 1);
